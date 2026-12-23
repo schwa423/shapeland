@@ -221,7 +221,6 @@ fn the_markers_fall_in_their_command_buffers() {
 /// from another clock. (Where both halves are the same number, halves
 /// swapped are not told apart.)
 #[test]
-#[ignore = "t7"]
 fn the_hook_reads_both_clocks() {
     if skip("the_hook_reads_both_clocks") {
         return;
@@ -244,7 +243,6 @@ fn the_hook_reads_both_clocks() {
 /// Fault: a host that reads no pair, or reads it and does not hand it to
 /// the placing.
 #[test]
-#[ignore = "t7"]
 fn the_host_places_the_stages_by_its_pairs() {
     if skip("the_host_places_the_stages_by_its_pairs") {
         return;
@@ -331,7 +329,6 @@ fn the_host_places_the_stages_by_its_pairs() {
 /// is no more than the error the block states. Fault: `clamped` hiding
 /// stages that are far off.
 #[test]
-#[ignore = "t7"]
 fn a_real_blocks_stages_are_cut_by_the_error_at_most() {
     if skip("a_real_blocks_stages_are_cut_by_the_error_at_most") {
         return;

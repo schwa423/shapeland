@@ -150,9 +150,10 @@ slice is a diff of this file; a test holds the sites to it both ways
 
 The GPU's work of a timed frame of the `bench` and `bench-second` blocks,
 and of the blocks that share their frame, on tracks that are no threads.
-The slices are the harness's (`timing`), written after the frame from the
-command buffers' times, and `names.rs` does not scan them: the constants
-of `src/trace/gpu.rs` name them, and its test holds them to this table.
+The slices are the harness's (`timing`), written at the block's end from
+the command buffers' times, and `names.rs` does not scan them: the
+constants of `src/trace/gpu.rs` name them, and its test holds them to this
+table.
 
 | Track | Slice | Arguments |
 |---|---|---|
@@ -170,13 +171,27 @@ of `src/trace/gpu.rs` name them, and its test holds them to this table.
   named `gpu flush cb`; with a tenth at once the write of the trace is an
   error.
 - The stages (`tid` 111) are in the blocks with stage markers alone, and
-  only of a render of one pass. The markers have GPU ticks and no host
-  time, so the stages are placed as if the last marker ended with the
-  command buffer: their durations and distances are measured, their place
-  in the command buffer is not. `cb_outside_span_us` is the command
-  buffer's time that the markers' span leaves over, the most they can be
-  off by. A stage that would start before the command buffer is cut at its
-  start; `clamped`, only then, is the time cut off in microseconds.
+  only of a render of one pass. A stage runs from the end of one marker to
+  the start of the next. The markers have GPU ticks and no host time, so
+  the harness reads the CPU's and the GPU's clocks together
+  (`sampleTimestamps:gpuTimestamp:`, the tightest of eight readings) before
+  the run's first block and after each block's last frame, and the line
+  through the first reading and the block's own places its markers.
+  `cb_outside_span_us` is the command buffer's time that the markers' span
+  leaves over. What of a stage would lie before the command buffer or after
+  it is cut off; `clamped`, only then, is the time cut off in microseconds.
+- The file's metadata has `gpu_clock_error_ns`, how far a stage's place may
+  be off by those readings: the time between the two reads of the host's
+  clock around a reading and one tick of that clock more, of the worse of a
+  block's two readings, the largest over the blocks. `clock_slack_ns`, the
+  host's clock against the recorder's, moves the command buffers and the
+  stages alike.
+- A block whose readings are of no use (a device that does not answer, or
+  whose CPU time is not between the two reads) has its stages placed as if
+  the last marker ended with the command buffer and a tick were a
+  nanosecond: their durations and distances are measured, their place is
+  not, and they can be off by `cb_outside_span_us`. The metadata of a file
+  with such a block has no `gpu_clock_error_ns`.
 - A flow (`commit`) joins the `submit` and the GPU slice of one `value`.
   It starts at the earlier of the `submit`'s middle and the GPU slice's
   start, but never before the `submit` starts, and ends at the GPU

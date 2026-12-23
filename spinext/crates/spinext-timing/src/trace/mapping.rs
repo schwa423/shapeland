@@ -75,7 +75,12 @@ impl Mapping {
     /// nanoseconds, rounded to the nearest; negative before the clock's
     /// zero.
     pub fn at(&self, host_s: f64) -> i64 {
-        self.c_ns as i64 + ((host_s * 1e9).round() as i64 - self.h_ns as i64)
+        self.at_ns((host_s * 1e9).round() as i64)
+    }
+
+    /// [`at`](Mapping::at) of a host time in nanoseconds.
+    pub fn at_ns(&self, host_ns: i64) -> i64 {
+        self.c_ns as i64 + (host_ns - self.h_ns as i64)
     }
 
     /// The host time, nanoseconds, of the recorder's time `clock_ns`:

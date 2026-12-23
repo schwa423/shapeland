@@ -43,7 +43,6 @@ fn pair(host_ns: u64, gpu: u64, error_ns: u64) -> Pair {
 /// halves of two readings mixed, or the bracket's midpoint taken for the
 /// CPU half.
 #[test]
-#[ignore = "t7"]
 fn the_tightest_reading_is_kept() {
     let widths = [48, 30, 12, 36, 6, 24, 6, 60];
     let readings: Vec<Reading> = (0..)
@@ -66,7 +65,6 @@ fn the_tightest_reading_is_kept() {
 /// of a tick open. Fault: an error of 0 written for a clock that steps by
 /// 42 ns.
 #[test]
-#[ignore = "t7"]
 fn a_bracket_of_no_width_has_an_error_of_a_tick() {
     let r = Reading {
         before: 24_000_000,
@@ -88,7 +86,6 @@ fn a_bracket_of_no_width_has_an_error_of_a_tick() {
 /// scale (Mach ticks, or 0 from a device that does not answer) taken as
 /// host nanoseconds.
 #[test]
-#[ignore = "t7"]
 fn a_cpu_half_outside_its_bracket_is_of_no_use() {
     // 1,000,000,041 2/3 ns, and a tick more; the next is 1,000,000,125.
     let at = |cpu_ns| Reading {
@@ -125,7 +122,6 @@ fn a_cpu_half_outside_its_bracket_is_of_no_use() {
 /// another scale than the CPU half.
 #[cfg(target_os = "macos")]
 #[test]
-#[ignore = "t7"]
 fn a_pair_read_now() {
     use crate::profile::{now_ticks, timebase};
     let tb = timebase().unwrap();
@@ -153,7 +149,6 @@ fn a_pair_read_now() {
 /// offset, also before the first pair and after the last. Fault: the
 /// offset's sign.
 #[test]
-#[ignore = "t7"]
 fn a_clock_of_nanoseconds_is_an_offset() {
     // The same number in both halves, as Apple silicon gives it.
     let same = [4_300_904_104_366_666, 4_300_905_362_170_208].map(|t| pair(t, t, 42));
@@ -182,7 +177,6 @@ fn a_clock_of_nanoseconds_is_an_offset() {
 /// upside down, a tick read as a nanosecond, rounding toward zero, or a
 /// product in doubles, which step by 2 ns there.
 #[test]
-#[ignore = "t7"]
 fn a_tick_has_the_length_the_pairs_give() {
     const H: u64 = 9_600_000_000_000_001;
     const G: u64 = 230_400_000_000_000;
@@ -210,7 +204,6 @@ fn a_tick_has_the_length_the_pairs_give() {
 /// goes back. Fault: a division by zero, or stages placed on a line that
 /// runs backwards.
 #[test]
-#[ignore = "t7"]
 fn pairs_out_of_order_give_no_clock() {
     let a = pair(10_000, 500, 42);
     for (host, gpu, what) in [
@@ -230,7 +223,6 @@ fn pairs_out_of_order_give_no_clock() {
 /// The error is the larger of the two pairs'. Fault: the first's alone, or
 /// the smaller.
 #[test]
-#[ignore = "t7"]
 fn a_clocks_error_is_its_worse_pairs() {
     for (first, last) in [(42, 292), (292, 42)] {
         let c = GpuClock::between(pair(0, 0, first), pair(9, 9, last)).unwrap();
@@ -304,7 +296,6 @@ fn stages(r: &Render, c: Option<&GpuClock>) -> Vec<GpuSlice> {
 /// `clamped`. Fault: the stages still counted back from the end, or placed
 /// on the host's clock instead of the recorder's.
 #[test]
-#[ignore = "t7"]
 fn the_stages_are_where_the_clock_puts_them() {
     let r = render(2.0, 2.001_021_9, marks(1_000_000));
     let got = stages(&r, Some(&clock(500)));
@@ -325,7 +316,6 @@ fn the_stages_are_where_the_clock_puts_them() {
 /// GPU ticks of 41 2/3 ns: the stages' lengths and the markers' span are
 /// host time too. Fault: a tick read as a nanosecond in a duration.
 #[test]
-#[ignore = "t7"]
 fn the_stages_lengths_are_host_time() {
     let marks: Marks = [
         [3_000, 3_003],
@@ -359,7 +349,6 @@ fn the_stages_lengths_are_host_time() {
 /// Fault: a stage moved instead of cut, one that ends after its command
 /// buffer, or `clamped` on a stage that was not cut.
 #[test]
-#[ignore = "t7"]
 fn a_stage_is_cut_at_its_command_buffers_ends() {
     // By the first marker's start after the command buffer's, and the
     // buffer's length, nanoseconds: each stage's start from the buffer's,
@@ -456,7 +445,6 @@ fn a_stage_is_cut_at_its_command_buffers_ends() {
 /// `clamped` make the mapped length; one not cut starts where its marker
 /// ended. Fault: two roundings that make neighbours overlap by 1 ns.
 #[test]
-#[ignore = "t7"]
 fn the_stages_never_overlap() {
     let mut state = 0x7_u64;
     // Below `n`.
@@ -510,7 +498,6 @@ fn the_stages_never_overlap() {
 /// counted back from the end. Fault: no stages, or stages at a clock of
 /// zeros, on a device that gives no pair.
 #[test]
-#[ignore = "t7"]
 fn without_a_clock_the_placing_stays() {
     let flushes = [Flush {
         value: 4,
@@ -533,7 +520,6 @@ fn without_a_clock_the_placing_stays() {
 /// one without markers have no stage. Fault: a command buffer moved to the
 /// GPU's clock, or the first pass's markers shown for two.
 #[test]
-#[ignore = "t7"]
 fn a_clock_places_the_stages_alone() {
     let flushes = [Flush {
         value: 6,
@@ -570,7 +556,6 @@ fn a_clock_places_the_stages_alone() {
 /// without it is read. Fault: an error of 0 or `null` written where there
 /// is none, or a reader that drops it.
 #[test]
-#[ignore = "t7"]
 fn the_error_is_in_the_metadata() {
     for error in [Some(42), Some(1_250), None] {
         let file = TraceFile {
@@ -673,7 +658,6 @@ mod session {
     /// stages counted back from the end after all, or an error that is
     /// not the file's worst.
     #[test]
-    #[ignore = "t7"]
     fn a_blocks_stages_are_placed_by_its_pairs() {
         if !alone("trace::clocks::tests::session::a_blocks_stages_are_placed_by_its_pairs") {
             return;
@@ -711,7 +695,6 @@ mod session {
     /// panic or no stages on such a device, or an error stated for stages
     /// it does not hold for.
     #[test]
-    #[ignore = "t7"]
     fn without_a_usable_pair_the_placing_stays() {
         if !alone("trace::clocks::tests::session::without_a_usable_pair_the_placing_stays") {
             return;
@@ -759,7 +742,6 @@ mod session {
 /// `TRACE.md` names the metadata's key. Fault: the placing changed and its
 /// description not.
 #[test]
-#[ignore = "t7"]
 fn trace_md_names_the_error() {
     let md = concat!(env!("CARGO_MANIFEST_DIR"), "/../../TRACE.md");
     let text = std::fs::read_to_string(md).unwrap();

@@ -13,6 +13,7 @@ use objc2::rc::autoreleasepool;
 use spinext_metal::metal::Device;
 
 use spinext_metal::metal::Buffer;
+use spinext_metal::renderer::testing::sample_clocks;
 use spinext_trace::span;
 
 use super::busy::{self, plan_item};
@@ -27,6 +28,7 @@ use super::{
 use crate::profile::{
     self, Membership, PolicyReadback, QosClass, TimeConstraint, Timebase, Workgroup,
 };
+use crate::trace::clocks::Pair;
 use crate::trace::gpu;
 use crate::trace::session::Tracer;
 use crate::window::Display;
@@ -169,6 +171,14 @@ fn fixed_loop() -> f64 {
     x
 }
 
+/// A pair of the CPU's and `device`'s clocks read now, for the tracer.
+fn read_clocks(device: &Device) -> Option<Pair> {
+    Pair::read(|| {
+        let p = sample_clocks(device);
+        (p.cpu, p.gpu)
+    })
+}
+
 /// The host of one run's blocks, on the measuring thread.
 pub(super) struct Host<'w> {
     pub params: Params,
@@ -289,10 +299,8 @@ impl Host<'_> {
             root.arg("host_cpu_us", thread_cpu_ns.unwrap_or(0) as f64 / 1e3);
             drop(root);
             // After the frame's slice and its reads.
-            if let Some(w) = &out.traced {
-                for s in gpu::slices(w.render.as_ref(), &w.flushes, &t.mapping) {
-                    spinext_trace::track_slice(s.track, s.name, s.start_ns, s.dur_ns, &s.args);
-                }
+            if let Some(w) = out.traced {
+                t.gpu_work(w);
             }
             t.record(false);
         }
@@ -492,6 +500,9 @@ impl Host<'_> {
         mut items: Vec<(String, String)>,
     ) -> Result<(), String> {
         self.ensure_probe(device)?;
+        if let Some(t) = self.tracer.as_mut().filter(|t| t.blocks.is_empty()) {
+            t.clocks(read_clocks(device));
+        }
         let period_ns = match pace {
             Pace::B2b | Pace::Display { .. } => self.display_period_ns,
             Pace::Paced { period_ns, .. } => period_ns,
@@ -705,6 +716,7 @@ impl Host<'_> {
             );
         }
         if let Some(t) = &mut self.tracer {
+            t.clocks(read_clocks(device));
             t.end_block(&name);
         }
         self.blocks.push(BlockResult {
