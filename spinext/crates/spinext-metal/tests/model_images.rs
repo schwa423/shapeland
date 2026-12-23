@@ -10,9 +10,6 @@
 //! no valid frame gives: the kernels have the same clamp at the same
 //! place, and no kernel ever runs without one. Taking a clamp out is a
 //! mutation made in the model only.
-//!
-//! The tests are ignored until step i5 fills in the model
-//! (`#[ignore = "i5"]`).
 
 mod image_cases;
 mod stage_check;
@@ -118,7 +115,6 @@ fn clip_of(row: &InstanceRow) -> Rect {
 /// A row's stride is a word a texel for a colour image, and four texels a
 /// word, padded, for a coverage image.
 #[test]
-#[ignore = "i5"]
 fn image_rows_have_the_strides_of_their_kinds() {
     for (w, h, color, coverage) in [
         (1, 1, 1, 1),
@@ -152,7 +148,6 @@ fn image_rows_have_the_strides_of_their_kinds() {
 /// one given alpha 255; the coverage image's own colour left out of the
 /// paint row; an image row's index taken for its id.
 #[test]
-#[ignore = "i5"]
 fn painted_instances_get_their_rows() {
     let size = SurfaceSize::new(90, 70);
     let (mut marked, mut coverage, mut cut) = (0, 0, 0);
@@ -275,7 +270,6 @@ fn random_paint(rng: &mut Rng, d: ImageDesc, m: u8) -> Paint {
 /// taken at the image's edge and not the source's; the clamp to alpha
 /// before the mark; the coverage texel's byte taken from the wrong end.
 #[test]
-#[ignore = "i5"]
 fn paint_values_are_r50() {
     let mut rng = Rng::new(0x1AA_0051);
     for m in 0..=8u8 {
@@ -321,7 +315,6 @@ fn paint_values_are_r50() {
 ///
 /// Mutation: the weights multiplied in 16 bits.
 #[test]
-#[ignore = "i5"]
 fn the_largest_weights_do_not_wrap() {
     let image = ImageContent::new(desc(3, 3, ImageKind::Color, false), vec![255; 36]);
     let rows = bases(std::slice::from_ref(&image));
@@ -404,7 +397,6 @@ impl Clamps {
 ///
 /// Mutation (model only): the clamp of the paint index left out.
 #[test]
-#[ignore = "i5"]
 fn a_paint_index_is_clamped_to_the_rows() {
     let c = Clamps::new();
     let last = c.value(1, 3, 2);
@@ -418,7 +410,6 @@ fn a_paint_index_is_clamped_to_the_rows() {
 ///
 /// Mutation (model only): the clamp of the image index left out.
 #[test]
-#[ignore = "i5"]
 fn an_image_index_is_clamped_to_the_rows() {
     let mut c = Clamps::new();
     let last = c.value(1, 4, 3);
@@ -434,7 +425,6 @@ fn an_image_index_is_clamped_to_the_rows() {
 /// Mutations (model only): the clamp to the image left out; the clamp to
 /// the pool left out; either one past the end.
 #[test]
-#[ignore = "i5"]
 fn a_texel_word_is_clamped_to_the_image_and_the_pool() {
     let mut c = Clamps::new();
     let row = c.tables.images[0];
@@ -468,7 +458,6 @@ fn a_texel_word_is_clamped_to_the_image_and_the_pool() {
 /// Mutation (model only): the pool's clamp on the first of the four
 /// texels only.
 #[test]
-#[ignore = "i5"]
 fn no_row_reads_outside_the_pool() {
     let mut rng = Rng::new(0x1AA_0053);
     for n in 0..20_000 {
@@ -510,7 +499,6 @@ fn no_row_reads_outside_the_pool() {
 ///
 /// Mutation (model only): the clamp of m left out.
 #[test]
-#[ignore = "i5"]
 fn an_enlargement_is_clamped_to_eight() {
     let mut c = Clamps::new();
     let mut at = |form: u32| {
@@ -531,7 +519,6 @@ fn an_enlargement_is_clamped_to_eight() {
 ///
 /// Mutation: the test of `reserved0` inverted.
 #[test]
-#[ignore = "i5"]
 fn the_image_form_draws_plain_frames_as_the_plain_form() {
     let c = Clamps::new();
     let images = ImageInputs {
@@ -554,7 +541,6 @@ fn the_image_form_draws_plain_frames_as_the_plain_form() {
 /// model gives through its public calls: these are the buffers the GPU's
 /// image form is compared with.
 #[test]
-#[ignore = "i5"]
 fn the_stages_give_the_models_frames() {
     let mut r = ModelRenderer::new();
     for scene in goldens::image_scenes() {
@@ -577,7 +563,6 @@ fn the_stages_give_the_models_frames() {
 /// Each staged word lands at its destination and nowhere else, in any
 /// order.
 #[test]
-#[ignore = "i5"]
 fn an_upload_writes_its_words_only() {
     let mut rng = Rng::new(0x1AA_0054);
     for n in [0, 1, 2, 700] {
@@ -606,7 +591,6 @@ fn an_upload_writes_its_words_only() {
 /// Mutations (model only): the test left out; `at` clamped to the pool's
 /// last word instead.
 #[test]
-#[ignore = "i5"]
 fn an_upload_past_the_pool_is_not_written() {
     let mut pool = vec![7; 10];
     let words = [9, 10, 11, 1 << 31, u32::MAX].map(|at| UploadWord { at, value: at });
@@ -635,7 +619,6 @@ fn copy_rows(ranges: &[(u32, u32)]) -> (Vec<CopyRow>, u32) {
 /// Mutations: the search ending one row early; a range's last word left
 /// out; the words between two ranges copied too.
 #[test]
-#[ignore = "i5"]
 fn a_growth_copies_the_live_ranges() {
     let old: Vec<u32> = (0..600).map(|i| 1000 + i).collect();
     let mut rng = Rng::new(0x1AA_0055);
@@ -670,7 +653,6 @@ fn a_growth_copies_the_live_ranges() {
 /// Mutations (model only): the test against the old pool left out; the
 /// test against the new pool left out.
 #[test]
-#[ignore = "i5"]
 fn a_growth_copies_nothing_past_either_pool() {
     let old: Vec<u32> = (0..10).collect();
     let rows = [(2, 1), (8, 5), (1 << 31, 4), (4, 1)];
@@ -697,7 +679,6 @@ fn a_growth_copies_nothing_past_either_pool() {
 /// its value runs taken again; two free neighbours not joined; the words
 /// skipped for the alignment lost.
 #[test]
-#[ignore = "i5"]
 fn ranges_are_first_fit_and_wait_for_their_values() {
     /// Each word: free, taken, or free once this value is complete.
     #[derive(Clone, Copy, PartialEq)]
@@ -776,7 +757,6 @@ fn ranges_are_first_fit_and_wait_for_their_values() {
 
 /// Giving back a range that is not taken, or twice, panics.
 #[test]
-#[ignore = "i5"]
 fn a_range_is_given_back_once() {
     let give = |bases: &[u32]| {
         let mut r = Ranges::new(64);
@@ -800,7 +780,6 @@ fn a_range_is_given_back_once() {
 /// write's words dropped instead; another image's words dropped; a
 /// coverage row's last word carrying bytes of the next row.
 #[test]
-#[ignore = "i5"]
 fn staged_writes_keep_call_order_and_no_word_twice() {
     for seed in 0..200 {
         let mut rng = Rng::new(0x1AA_0070 + seed);
@@ -857,7 +836,6 @@ fn staged_writes_keep_call_order_and_no_word_twice() {
 /// Three overlapping writes by hand: the second covers a part of the
 /// first, the third a part of both.
 #[test]
-#[ignore = "i5"]
 fn three_overlapping_writes_by_hand() {
     let d = desc(4, 1, ImageKind::Color, false);
     let row = image::image_row(d, 10);
@@ -884,7 +862,6 @@ fn three_overlapping_writes_by_hand() {
 ///
 /// Mutations: `take` of every image; `forget` of nothing.
 #[test]
-#[ignore = "i5"]
 fn uploads_are_taken_and_dropped_by_image() {
     let d = desc(2, 2, ImageKind::Coverage, false);
     let ids = [ImageId(0), ImageId(1), ImageId(2)];
@@ -907,7 +884,6 @@ fn uploads_are_taken_and_dropped_by_image() {
 
 /// The last word of a coverage row holds 0 past the image's edge.
 #[test]
-#[ignore = "i5"]
 fn a_coverage_row_is_padded_with_zero() {
     let d = desc(6, 2, ImageKind::Coverage, false);
     let row = image::image_row(d, 0);
@@ -925,7 +901,6 @@ fn a_coverage_row_is_padded_with_zero() {
 /// The order of a render into an image's errors (a ruling the owner has
 /// not seen; `image_cases::into_error_order`).
 #[test]
-#[ignore = "i5"]
 fn a_refused_render_into_an_image_reports_the_first_error() {
     into_error_order(&mut ModelRenderer::new());
 }

@@ -399,6 +399,19 @@ pub fn dispatch(
     encoder.endEncoding();
 }
 
+/// [`dispatch`] with each buffer bound at a byte offset.
+pub(crate) fn dispatch_at(
+    command_buffer: &CommandBuffer,
+    pipeline: &Pipeline,
+    buffers: &[(&Buffer, usize)],
+    groups: usize,
+    threads: usize,
+) {
+    let encoder = compute_encoder(command_buffer);
+    dispatch_at_in(&encoder, pipeline, buffers.iter().copied(), groups, threads);
+    encoder.endEncoding();
+}
+
 /// Encodes one dispatch, as [`dispatch`] does, into an open compute
 /// encoder. The encoder is serial, so a dispatch after it in the same
 /// encoder sees its writes.
@@ -409,13 +422,26 @@ pub fn dispatch_in(
     groups: usize,
     threads: usize,
 ) {
+    let buffers = buffers.iter().map(|&b| (b, 0));
+    dispatch_at_in(encoder, pipeline, buffers, groups, threads);
+}
+
+/// [`dispatch_in`] with each buffer bound at a byte offset.
+fn dispatch_at_in<'a>(
+    encoder: &ComputeEncoder,
+    pipeline: &Pipeline,
+    buffers: impl Iterator<Item = (&'a Buffer, usize)> + Clone,
+    groups: usize,
+    threads: usize,
+) {
     encoder.setComputePipelineState(pipeline);
-    for (index, buffer) in buffers.iter().enumerate() {
-        // SAFETY: the buffer is a live Metal buffer; the kernel's accesses
-        // are the kernel's contract, checked by shader validation in tests.
-        unsafe { encoder.setBuffer_offset_atIndex(Some(buffer), 0, index) };
+    for (index, (buffer, offset)) in buffers.clone().enumerate() {
+        // SAFETY: the buffer is a live Metal buffer, and the offset is 0 or
+        // that of an image inside it; the kernel's accesses are the
+        // kernel's contract, checked by shader validation in tests.
+        unsafe { encoder.setBuffer_offset_atIndex(Some(buffer), offset, index) };
     }
-    let bound = buffers.iter().map(|b| Bound::Buffer(b, 0));
+    let bound = buffers.map(|(b, offset)| Bound::Buffer(b, offset));
     record_dispatch(pipeline, bound, groups, threads);
     let size = |n| MTLSize {
         width: n,

@@ -12,10 +12,15 @@
 
 use core::ops::Range;
 
+use objc2_metal::MTLCommandEncoder;
 use spinext_core::ImageId;
 
+use crate::batch::{Arg, run};
+use crate::kernels::{Kernels, KeyShifts, bytes_of, upload, values_of};
+use crate::metal::{Buffer, Pipeline, commit_and_wait, compute_encoder, read_shared};
 use crate::model::composite::CompositeInputs;
 use crate::model::image::{CopyRow, ImageInputs, UploadWord};
+use crate::msl::{CopyParams, UploadParams};
 use crate::renderer::MetalRenderer;
 
 /// What a renderer did with its image pool since it was made.
@@ -82,27 +87,25 @@ pub trait ImageHooks {
 
 impl ImageHooks for MetalRenderer {
     fn force_image_pool(&mut self, words: u32) {
-        let _ = words;
-        todo!("i5")
+        self.images.force_words(&self.kernels.device, words);
     }
 
     fn image_log(&self) -> ImageLog {
-        todo!("i5")
+        self.images.log()
     }
 
     fn image_words(&self, image: ImageId) -> Option<Range<u32>> {
-        let _ = image;
-        todo!("i5")
+        self.images.desc(image)?;
+        let (row, _) = self.images.row(image);
+        Some(row.base..row.base + row.words)
     }
 
     fn hold_images(&mut self, held: bool) {
-        let _ = held;
-        todo!("i5")
+        self.images.hold(held);
     }
 
     fn force_image_form(&mut self, on: bool) {
-        let _ = on;
-        todo!("i5")
+        self.images.force_form = on;
     }
 
     fn run_composite_images(
@@ -112,17 +115,60 @@ impl ImageHooks for MetalRenderer {
         target: &mut [u32],
         counts: &mut [u32],
     ) {
-        let _ = (inputs, images, target, counts);
-        todo!("i5")
+        self.composite_forms_alone(inputs, &KeyShifts::key(), Some(images), target, counts);
     }
 
     fn run_upload(&mut self, words: &[UploadWord], pool: &mut [u32]) {
-        let _ = (words, pool);
-        todo!("i5")
+        let k = &self.kernels;
+        let params = UploadParams {
+            words: words.len() as u32,
+            pool_words: pool.len() as u32,
+        };
+        let (staged, after) = (upload(&k.device, words), upload(&k.device, pool));
+        let args = [
+            Arg::Buf(&staged),
+            Arg::Bytes(bytes_of(core::slice::from_ref(&params))),
+            Arg::Buf(&after),
+        ];
+        run_alone(k, &k.image_upload, &args, words.len());
+        pool.copy_from_slice(&words_of(&after)[..pool.len()]);
     }
 
     fn run_copy_live(&mut self, rows: &[CopyRow], words: u32, old: &[u32], new: &mut [u32]) {
-        let _ = (rows, words, old, new);
-        todo!("i5")
+        let k = &self.kernels;
+        let params = CopyParams {
+            rows: rows.len() as u32,
+            words,
+            old_words: old.len().min(new.len()) as u32,
+            pad: 0,
+        };
+        let table = upload(&k.device, rows);
+        let (before, after) = (upload(&k.device, old), upload(&k.device, new));
+        let args = [
+            Arg::Buf(&table),
+            Arg::Bytes(bytes_of(core::slice::from_ref(&params))),
+            Arg::Buf(&before),
+            Arg::Buf(&after),
+        ];
+        run_alone(k, &k.image_copy, &args, words as usize);
+        new.copy_from_slice(&words_of(&after)[..new.len()]);
     }
+}
+
+/// The words of a buffer whose command buffer has completed.
+fn words_of(buffer: &Buffer) -> Vec<u32> {
+    // SAFETY: shared storage that no GPU work uses any more, as above.
+    values_of(&unsafe { read_shared(buffer) })
+}
+
+/// Runs `pipeline` alone over `threads` threads and waits; nothing for none.
+fn run_alone(k: &Kernels, pipeline: &Pipeline, args: &[Arg<'_>], threads: usize) {
+    if threads == 0 {
+        return;
+    }
+    let command_buffer = k.command_buffer();
+    let encoder = compute_encoder(&command_buffer);
+    run(&encoder, pipeline, args, threads);
+    encoder.endEncoding();
+    commit_and_wait(&command_buffer).unwrap_or_else(|e| panic!("an image kernel: {e}"));
 }

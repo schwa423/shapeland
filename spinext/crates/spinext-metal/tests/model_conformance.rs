@@ -177,7 +177,6 @@ fn check_14_clipped_frames() {
 /// Check 15: frames with images (R47 item 12), each frame compared with
 /// `cpu`'s too.
 #[test]
-#[ignore = "i5"]
 fn check_15_images() {
     let mut cpu = spinext_cpu::CpuRenderer::new();
     let report =
@@ -187,7 +186,6 @@ fn check_15_images() {
 
 /// Renders into images (check 15's part for renderers that have them).
 #[test]
-#[ignore = "i5"]
 fn check_15_renders_into_images() {
     let mut r = AsKit(renderer());
     let report = conformance::check_renders_into_images(spinext_core::prepare, &mut r);

@@ -13,9 +13,8 @@
 //! among the inputs; the kernels clamp every index they take from them,
 //! as the model does.
 //!
-//! The cases are ignored until step i5 writes the kernels
-//! (`#[ignore = "i5"]`). They are in the order to run them the first time:
-//! the smallest dispatches first.
+//! The cases are in the order to run them the first time: the smallest
+//! dispatches first.
 
 mod harness;
 mod image_cases;
@@ -46,7 +45,6 @@ fn child() {
 /// Mutations: the value and the destination exchanged; the last word of a
 /// threadgroup's 256 left out.
 #[test]
-#[ignore = "i5"]
 fn a_upload() {
     run_in_child("image_kernels/upload", SMALL);
 }
@@ -56,7 +54,6 @@ fn a_upload() {
 ///
 /// Mutations: the search one step short; `first` added and not taken off.
 #[test]
-#[ignore = "i5"]
 fn b_copy() {
     run_in_child("image_kernels/copy", SMALL);
 }
@@ -66,7 +63,6 @@ fn b_copy() {
 /// Mutations: a shift of m in place of m + 1; an arithmetic shift in place
 /// of a logical one, or the reverse, on a negative coordinate.
 #[test]
-#[ignore = "i5"]
 fn c_composite_small() {
     run_in_child("image_kernels/composite_small", SMALL);
 }
@@ -78,7 +74,6 @@ fn c_composite_small() {
 /// Mutations: the test of the opaque mark dropped; a coverage image's
 /// colour read from the instance's row; the opacity applied twice.
 #[test]
-#[ignore = "i5"]
 fn d_composite_scenes() {
     run_in_child("image_kernels/composite_scenes", COMPOSITE);
 }
@@ -86,14 +81,12 @@ fn d_composite_scenes() {
 /// The image form on frames without paints writes what the plain form
 /// writes.
 #[test]
-#[ignore = "i5"]
 fn e_composite_plain() {
     run_in_child("image_kernels/composite_plain", COMPOSITE);
 }
 
 /// The image form on rows past every table.
 #[test]
-#[ignore = "i5"]
 fn f_composite_clamps() {
     run_in_child("image_kernels/composite_clamps", SMALL);
 }

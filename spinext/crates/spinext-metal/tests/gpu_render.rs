@@ -265,14 +265,12 @@ macro_rules! selection {
 
             /// Check 15: frames with images, each compared with `cpu`'s.
             #[test]
-            #[ignore = "i5"]
             fn conformance_15_images() {
                 run_in_child(concat!($selection, "/conformance_15"), CHECK_15);
             }
 
             /// Check 15's renders into images.
             #[test]
-            #[ignore = "i5"]
             fn conformance_15_renders_into_images() {
                 run_in_child(concat!($selection, "/into_images"), CHECK_MEDIUM);
             }

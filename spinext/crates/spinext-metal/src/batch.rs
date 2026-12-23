@@ -255,6 +255,31 @@ pub(crate) fn fill_at<T: Plain>(buffer: &Buffer, offset: usize, n: usize, value:
     write_each(buffer, offset, n, |_| value);
 }
 
+/// Writes `bytes` bytes of 0 at byte `offset` of `buffer`.
+///
+/// # Panics
+///
+/// If the buffer is too short.
+pub(crate) fn zero_at(buffer: &Buffer, offset: usize, bytes: usize) {
+    let end = offset.checked_add(bytes).expect("a range within usize");
+    assert!(
+        end <= buffer.length(),
+        "bytes {offset}..{end} of a buffer of {}",
+        buffer.length()
+    );
+    // SAFETY: shared storage holding `end` bytes (checked above, and every
+    // buffer the CPU writes is shared), of which no pending GPU work uses
+    // these (the callers wait for any that used them) and no Rust
+    // reference covers any.
+    unsafe {
+        core::ptr::write_bytes(
+            buffer.contents().as_ptr().cast::<u8>().add(offset),
+            0,
+            bytes,
+        );
+    }
+}
+
 /// The value of `T` at byte `offset` of `buffer`, whose writers have
 /// completed, read through a pointer into its mapped storage and counted
 /// in the thread's [`crate::metal::Tally`].

@@ -18,8 +18,6 @@
 //! the CPU goes on; such a case is repeated, and counts how often F was
 //! seen running after the call it is about, so that it cannot pass without
 //! having shown anything.
-//!
-//! The cases are ignored until step i5 (`#[ignore = "i5"]`).
 
 mod harness;
 mod image_cases;
@@ -48,7 +46,6 @@ macro_rules! cases {
     ($($(#[$doc:meta])* $name:ident;)*) => {
         $($(#[$doc])*
         #[test]
-        #[ignore = "i5"]
         fn $name() {
             run_in_child(concat!("image_pool/", stringify!($name)), TIMEOUT);
         })*

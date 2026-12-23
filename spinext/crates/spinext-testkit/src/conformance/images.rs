@@ -53,8 +53,7 @@ pub trait RendersIntoImages: Renderer {
     ) -> Result<(), Error>;
 }
 
-/// Check 15: frames with images. Not in [`Check::ALL`] or
-/// [`super::run_all`].
+/// Check 15: frames with images.
 ///
 /// - R50, R38, R37: every image fixture
 ///   ([`fixtures::frame_image_cases`]) with each tile size, byte for
