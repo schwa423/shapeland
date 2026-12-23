@@ -27,17 +27,17 @@
 //! prepared whole. [`build_frame`] alone does neither: every fill is
 //! prepared as specified, and one R17 refuses is an error.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use spinext_core::flat::{CheckedFlat, CheckedPlaced, place_figures};
+use spinext_core::flat::{CheckedFlat, CheckedPlaced, FlatFigures, place_figures};
 use spinext_core::flat_renderer::FlatRenderer;
 use spinext_core::{
-    Color, Fill, Frame, Group, GroupClip, Instance, Intermediates, Path, PathCommand, Point,
-    PreparedFill, Preparer, RasterId, Rect, Renderer, SurfaceSize, Target, TileSize, Transform,
-    flatten,
+    Color, Error, Fill, Frame, Group, GroupClip, Instance, Intermediates, Path, PathCommand,
+    Placed as FlatPlaced, Point, PreparedFill, Preparer, RasterId, Rect, Renderer, SurfaceSize,
+    Target, TileSize, Transform, flatten,
 };
 use spinext_cpu::CpuRenderer;
 use spinext_metal::renderer::MetalRenderer;
@@ -90,6 +90,13 @@ pub struct DemoScene {
     /// no point. Computed by [`load_scene`] and [`multiapp_scene`] for
     /// every fill of `desc.fills`, culled or not.
     pub control_boxes: BTreeMap<FillId, [f64; 4]>,
+    /// design/027: the fills whose path has no curve command, as
+    /// [`curve_free_fills`] finds them, group clips' fills included.
+    /// Found once, by [`load_scene`] and [`multiapp_scene`]; a caller
+    /// that replaces a fill's path in place finds them again, and clears
+    /// the stages that drew the scene. Read only with
+    /// [`Stage::set_shared_levels`] on.
+    pub curve_free: BTreeSet<FillId>,
 }
 
 /// Loads the SVG document `text` as the scene `name`: the corpus loader
@@ -118,6 +125,8 @@ pub fn load_scene(name: &str, text: &str, home: Home, level: i32) -> Result<Demo
         clips: Clips::Surface,
         background: Color::WHITE,
         control_boxes,
+        // sl1: `curve_free_fills` of `desc`.
+        curve_free: BTreeSet::new(),
     })
 }
 
@@ -158,6 +167,8 @@ pub fn multiapp_scene(
         clips: Clips::Windows,
         background,
         control_boxes,
+        // sl1: `curve_free_fills` of `desc`.
+        curve_free: BTreeSet::new(),
     })
 }
 
@@ -169,6 +180,34 @@ fn control_boxes(desc: &SceneDesc) -> BTreeMap<FillId, [f64; 4]> {
         .iter()
         .filter_map(|(&id, f)| path_box(&f.path).map(|b| (id, b)))
         .collect()
+}
+
+/// design/027, "Terms": the fills of `desc` whose path is curve-free,
+/// one with no `QuadTo` and no `CubicTo` command: a path of no command,
+/// of moves only, or closed without a line is one; a curve whose points
+/// are on one line is a curve.
+pub fn curve_free_fills(desc: &SceneDesc) -> BTreeSet<FillId> {
+    let _ = desc;
+    todo!("sl1")
+}
+
+/// design/027 section 1, "G2 under S": the placement at (`m`, `t`) of a
+/// flat held at the shared level (`figures`, whose level is
+/// `spinext_retain::SHARED_LEVEL`) in a frame of level `level`:
+/// `place_figures`' answer, and once that succeeds
+/// `Error::Refused(Refusal::Level)` for a flat that is not `empty` and
+/// whose ‖M‖_F, computed as G2 computes it, exceeds `level`. It succeeds
+/// exactly when placing the same path flattened at `level` does, with the
+/// same placement. The demo's frames never take the refusal: M = L, and
+/// the level is at least ‖L‖_F.
+pub fn place_shared(
+    figures: &FlatFigures,
+    m: Transform,
+    t: [f64; 2],
+    level: f64,
+) -> Result<FlatPlaced, Error> {
+    let _ = (figures, m, t, level);
+    todo!("sl1")
 }
 
 /// F3's box of `path`'s points, (x0, y0, x1, y1); `None` with no point.
@@ -1398,6 +1437,30 @@ impl Stage {
     /// design/018 section 2 (a): the stage's levels kept, its layer's.
     pub fn levels_kept(&self) -> u8 {
         self.cache.rasters.levels_kept()
+    }
+
+    /// design/027 section 5: sets, between frames, `Layer::set_shared_levels`
+    /// on the stage's layer: with `Some(cap)`, the second preparation holds
+    /// each fill of [`DemoScene::curve_free`] flattened once for every
+    /// level, under a cap in bytes; `None`, the default, is off. The
+    /// setting is kept by [`Stage::switch`], [`Stage::clear`] and
+    /// [`Stage::set_preparation`]. It changes no frame's bytes, only the
+    /// flat counts of [`Stage::second`]. Going off retires the shared
+    /// flats, which the next frame that is not a move releases.
+    pub fn set_shared_levels(&mut self, cap: Option<u64>) {
+        let _ = cap;
+        todo!("sl1")
+    }
+
+    /// design/027: the cap in bytes when the setting is on, else `None`.
+    pub fn shared_levels(&self) -> Option<u64> {
+        self.cache.rasters.shared_levels()
+    }
+
+    /// design/027: the shared flats the stage's layer holds, which
+    /// [`SecondBuilt::flats_held`] includes.
+    pub fn flats_shared(&self) -> usize {
+        self.cache.rasters.flats_shared()
     }
 
     /// Tests: the fills `fills` are treated as refused by the second
