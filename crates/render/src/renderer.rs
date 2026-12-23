@@ -10,14 +10,19 @@
 //! untouched. v1 makes no promise this trait is final; it exists to keep
 //! Vello types from leaking, not to be the forever abstraction.
 
+use std::collections::HashMap;
+use std::mem;
+
 use shapeland_damage::{Damage, PixelRect};
+use vello_common::TextureId;
 use vello_common::color::AlphaColor;
 use vello_common::geometry::RectU16;
-use vello_common::kurbo::{Circle, Rect, Shape as KurboShape};
+use vello_common::kurbo::{Affine, Circle, Rect, Shape as KurboShape};
+use vello_common::peniko::ImageQuality;
 
 use crate::gpu::Gpu;
 use crate::scene::{Color, Scene, SceneItem, Shape};
-use crate::scene_image::{ImageDesc, ImageError, ImageSupport, SceneImageId};
+use crate::scene_image::{ImageDesc, ImageError, ImageItem, ImageKind, ImageSupport, SceneImageId};
 
 /// Everything a backend needs to draw one frame into one target. Opaque
 /// outside this crate: constructed by the engine, never by callers.
@@ -85,10 +90,19 @@ pub trait Renderer {
 }
 
 /// The vendored vello_hybrid backend (upstream PR #1737 stack; design/002).
+///
+/// Each image is a texture of its own, which Vello samples as an external
+/// texture, and not a part of Vello's image atlas. The atlas holds no side
+/// above 4096 and 8 pages in all, its public upload panics when it is full,
+/// it cannot rewrite an image in place, and it ends with the renderer that
+/// [`resize`](Renderer::resize) replaces.
 pub(crate) struct VelloRenderer {
     renderer: vello_hybrid::Renderer,
     resources: vello_hybrid::Resources,
     scene: vello_hybrid::Scene,
+    /// The images' textures, to write to.
+    images: HashMap<SceneImageId, wgpu::Texture>,
+    /// The same textures as Vello finds them, by [`texture_id`].
     bindings: vello_hybrid::TextureBindings,
     format: wgpu::TextureFormat,
     /// Reused disjoint-rect scratch, converted from the damage each frame.
@@ -113,6 +127,7 @@ impl VelloRenderer {
             renderer,
             resources,
             scene: vello_hybrid::Scene::new(width as u16, height as u16),
+            images: HashMap::new(),
             bindings: vello_hybrid::TextureBindings::new(),
             format,
             rects: Vec::new(),
@@ -127,7 +142,10 @@ impl VelloRenderer {
         for item in &scene.items {
             let item = match item {
                 SceneItem::Fill(item) => item,
-                SceneItem::Image(_) => todo!("i6"),
+                SceneItem::Image(item) => {
+                    self.draw_image(item);
+                    continue;
+                }
             };
             self.scene.set_paint(to_vello_color(item.color));
             match item.shape {
@@ -136,11 +154,96 @@ impl VelloRenderer {
                 }
                 Shape::Circle { cx, cy, radius } => {
                     self.scene
-                        .fill_path(&Circle::new((cx, cy), radius).to_path(0.1));
+                        .fill_path(&Circle::new((cx, cy), radius).to_path(CURVE_TOLERANCE));
                 }
             }
         }
     }
+
+    /// Adds a plain image item, cut to the target and to what it may change:
+    /// the rest of the source rectangle never reaches Vello, whose
+    /// coordinates are narrower than an item's.
+    ///
+    /// The item's `opaque` goes unused: Vello blends every external texture,
+    /// so a true statement changes nothing and a false one shows the texels
+    /// as they are.
+    fn draw_image(&mut self, item: &ImageItem) {
+        let target = PixelRect::new(0, 0, self.scene.width().into(), self.scene.height().into());
+        let shown = item.bounds().clamped_to(target);
+        if shown.is_empty() {
+            return;
+        }
+        let clipped = match item.shape {
+            None => false,
+            Some(Shape::Rect { x0, y0, x1, y1 }) => {
+                let shown = Rect::new(
+                    shown.x0.into(),
+                    shown.y0.into(),
+                    shown.x1.into(),
+                    shown.y1.into(),
+                );
+                let clip = Rect::new(x0, y0, x1, y1).abs().intersect(shown);
+                if clip.is_zero_area() {
+                    return;
+                }
+                self.scene.push_clip_rect(&clip);
+                true
+            }
+            Some(Shape::Circle { cx, cy, radius }) => {
+                self.scene
+                    .push_clip_path(&Circle::new((cx, cy), radius).to_path(CURVE_TOLERANCE));
+                true
+            }
+        };
+        // `shown` lies in the footprint, one texel a pixel, so these are
+        // texels of the source rectangle, at most MAX_IMAGE_SIDE.
+        let u = |x: i32| (item.source.u0 + (x - item.origin.0) as u32) as u16;
+        let v = |y: i32| (item.source.v0 + (y - item.origin.1) as u32) as u16;
+        let texels = vello_hybrid::SampleRect {
+            source_region: RectU16::new(u(shown.x0), v(shown.y0), u(shown.x1), v(shown.y1)),
+            transform: Affine::translate((f64::from(shown.x0), f64::from(shown.y0))),
+        };
+        // Low is the nearest texel: at whole pixels, the texel itself.
+        self.scene
+            .draw_texture_rects(texture_id(item.image), ImageQuality::Low, [texels]);
+        if clipped {
+            self.scene.pop_clip_path();
+        }
+    }
+}
+
+/// How far a curve handed to Vello may stray from the true one, in pixels.
+const CURVE_TOLERANCE: f64 = 0.1;
+
+/// The name Vello knows an image's texture by.
+fn texture_id(id: SceneImageId) -> TextureId {
+    TextureId(id.0)
+}
+
+/// Runs `work`, or gives `None` if the GPU's memory did not suffice for it.
+/// Unasked, wgpu panics then.
+fn within_memory<T>(gpu: &Gpu, work: impl FnOnce() -> T) -> Option<T> {
+    let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    let done = work();
+    match pollster::block_on(scope.pop()) {
+        None => Some(done),
+        Some(_) => None,
+    }
+}
+
+/// Writes all of a colour image's texels. The queue orders the write after
+/// the frames submitted so far and before the next one.
+fn write_texels(gpu: &Gpu, texture: &wgpu::Texture, bytes: &[u8]) {
+    gpu.queue.write_texture(
+        texture.as_image_copy(),
+        bytes,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4 * texture.width()),
+            rows_per_image: None,
+        },
+        texture.size(),
+    );
 }
 
 fn to_vello_color(c: Color) -> AlphaColor<vello_common::color::Srgb> {
@@ -201,11 +304,17 @@ impl Renderer for VelloRenderer {
     }
 
     fn resize(&mut self, gpu: &Gpu, width: u32, height: u32) {
-        *self = Self::new(gpu, self.format, width, height);
+        // The images are the device's, not the old renderer's: they stay.
+        *self = Self {
+            images: mem::take(&mut self.images),
+            bindings: mem::take(&mut self.bindings),
+            ..Self::new(gpu, self.format, width, height)
+        };
     }
 
+    /// Plain: Vello has no opacity for an image (design/024, section 8).
     fn image_support(&self) -> ImageSupport {
-        todo!("i6")
+        ImageSupport::Plain
     }
 
     fn put_image(
@@ -215,12 +324,44 @@ impl Renderer for VelloRenderer {
         desc: ImageDesc,
         bytes: &[u8],
     ) -> Result<(), ImageError> {
-        let _ = (gpu, id, desc, bytes);
-        todo!("i6")
+        debug_assert_eq!(desc.kind, ImageKind::Color, "beyond a plain renderer");
+        let ImageDesc { width, height, .. } = desc;
+        let no_room = ImageError::Size { width, height };
+        if let Some(texture) = self.images.get(&id) {
+            return within_memory(gpu, || write_texels(gpu, texture, bytes)).ok_or(no_room);
+        }
+
+        if width.max(height) > gpu.device.limits().max_texture_dimension_2d {
+            return Err(no_room);
+        }
+        let texture = within_memory(gpu, || {
+            gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("shapeland scene image"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                // As the frame images' formats: encoded bytes, no conversion.
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            })
+        })
+        .ok_or(no_room)?;
+        within_memory(gpu, || write_texels(gpu, &texture, bytes)).ok_or(no_room)?;
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        self.bindings.insert(texture_id(id), view);
+        self.images.insert(id, texture);
+        Ok(())
     }
 
-    fn drop_image(&mut self, gpu: &Gpu, id: SceneImageId) {
-        let _ = (gpu, id);
-        todo!("i6")
+    fn drop_image(&mut self, _: &Gpu, id: SceneImageId) {
+        // wgpu frees the texture once no submitted frame needs it.
+        self.bindings.remove(texture_id(id));
+        self.images.remove(&id);
     }
 }

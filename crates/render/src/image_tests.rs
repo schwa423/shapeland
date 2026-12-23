@@ -191,7 +191,6 @@ fn support_words_are_in_order() {
 }
 
 #[test]
-#[ignore = "i6"]
 fn an_item_needs_the_least_word_that_draws_it() {
     for item in plain_items() {
         assert_eq!(
@@ -218,7 +217,6 @@ fn an_item_needs_the_least_word_that_draws_it() {
 }
 
 #[test]
-#[ignore = "i6"]
 fn check_takes_what_the_word_covers_and_refuses_the_rest() {
     let cases = plain_items()
         .into_iter()
@@ -245,7 +243,6 @@ fn check_takes_what_the_word_covers_and_refuses_the_rest() {
 }
 
 #[test]
-#[ignore = "i6"]
 fn check_refuses_a_faulty_item_on_every_renderer() {
     for (item, refusal) in faulty_items() {
         for support in ALL_SUPPORT {
@@ -259,7 +256,6 @@ fn check_refuses_a_faulty_item_on_every_renderer() {
 }
 
 #[test]
-#[ignore = "i6"]
 fn check_names_the_first_item_refused_and_passes_fills() {
     let mut scene = scene_of(&[photo(), glyph(), ImageItem { m: 9, ..photo() }]);
     scene.items.insert(0, fill().into());
@@ -284,7 +280,6 @@ fn check_names_the_first_item_refused_and_passes_fills() {
 
 /// An empty source is in order wherever it lies, but the other checks hold.
 #[test]
-#[ignore = "i6"]
 fn check_takes_an_empty_source_rectangle() {
     let empty = |u0, v0, u1, v1| ImageItem {
         source: TexelRect::new(u0, v0, u1, v1),
@@ -331,7 +326,6 @@ fn covers(damage: &Damage, r: PixelRect) -> bool {
 }
 
 #[test]
-#[ignore = "i6"]
 fn bounds_are_the_footprint() {
     assert_eq!(photo().bounds(), PixelRect::new(10, 7, 22, 16));
     let cut = ImageItem {
@@ -347,7 +341,6 @@ fn bounds_are_the_footprint() {
 }
 
 #[test]
-#[ignore = "i6"]
 fn bounds_with_a_shape_hold_its_pixels_inside_the_footprint() {
     // The disc spans x 8.5 to 19.5 and y 6.5 to 17.5.
     let item = ImageItem {
@@ -399,7 +392,6 @@ fn bounds_with_a_shape_hold_its_pixels_inside_the_footprint() {
 }
 
 #[test]
-#[ignore = "i6"]
 fn bounds_of_an_extreme_item_do_not_panic() {
     let widest = ImageItem {
         source: TexelRect::new(0, 0, MAX_IMAGE_SIDE, MAX_IMAGE_SIDE),
@@ -425,7 +417,6 @@ fn bounds_of_an_extreme_item_do_not_panic() {
 }
 
 #[test]
-#[ignore = "i6"]
 fn damage_covers_the_old_and_the_new_place() {
     let old = photo();
     let near = ImageItem {
@@ -451,7 +442,6 @@ fn damage_covers_the_old_and_the_new_place() {
 }
 
 #[test]
-#[ignore = "i6"]
 fn damage_of_adding_removing_and_rewriting_is_the_items_place() {
     let item = photo();
     let screen = PixelRect::new(-1000, -1000, 1000, 1000);
@@ -467,7 +457,6 @@ fn damage_of_adding_removing_and_rewriting_is_the_items_place() {
 }
 
 #[test]
-#[ignore = "i6"]
 fn an_empty_source_rectangle_damages_nothing() {
     for source in [
         TexelRect::new(4, 4, 4, 9),
@@ -627,7 +616,6 @@ fn run_frame_passes_its_fills_on() {
 }
 
 #[test]
-#[ignore = "i6"]
 fn a_refused_scene_never_reaches_the_renderer() {
     for support in [ImageSupport::Plain, ImageSupport::Scaled] {
         let Some((mut engine, log)) = recorder(support) else {
@@ -707,7 +695,6 @@ fn good_item(scene: &Scene) -> ImageItem {
 
 /// On a renderer that can do it, an item arrives with every field as given.
 #[test]
-#[ignore = "i6"]
 fn a_scaled_renderer_gets_each_item_unchanged() {
     let Some((mut engine, log)) = recorder(ImageSupport::Scaled) else {
         return;
@@ -736,7 +723,6 @@ fn a_scaled_renderer_gets_each_item_unchanged() {
 }
 
 #[test]
-#[ignore = "i6"]
 fn coverage_images_are_refused_at_creation() {
     use ImageKind::{Color, Coverage};
     use ImageSupport::{None, Plain, Scaled};
@@ -764,7 +750,6 @@ fn coverage_images_are_refused_at_creation() {
 }
 
 #[test]
-#[ignore = "i6"]
 fn a_faulty_image_never_reaches_the_renderer() {
     let Some((mut engine, log)) = recorder(ImageSupport::Scaled) else {
         return;
@@ -811,7 +796,6 @@ fn a_faulty_image_never_reaches_the_renderer() {
 }
 
 #[test]
-#[ignore = "i6"]
 fn an_image_is_put_written_and_released_by_one_id() {
     let Some((mut engine, log)) = recorder(ImageSupport::Plain) else {
         return;
@@ -849,7 +833,6 @@ fn an_image_is_put_written_and_released_by_one_id() {
 /// A renderer without room refuses: a new image is then not held, and an
 /// old one keeps its texels and can still be drawn.
 #[test]
-#[ignore = "i6"]
 fn a_renderer_without_room_leaves_the_images_as_they_were() {
     let Some((mut engine, log)) = recorder(ImageSupport::Plain) else {
         return;
@@ -873,7 +856,6 @@ fn a_renderer_without_room_leaves_the_images_as_they_were() {
 
 /// A window's surface is often BGRA; the image's bytes are RGBA on both.
 #[test]
-#[ignore = "i6"]
 fn an_image_keeps_its_channels_on_a_bgra_target() {
     let Some(gpu) = gpu() else {
         return;

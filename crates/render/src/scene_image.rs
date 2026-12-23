@@ -49,6 +49,14 @@ impl ImageKind {
             Self::Coverage => 1,
         }
     }
+
+    /// The least [`ImageSupport`] of a renderer that holds such an image.
+    pub(crate) const fn needs(self) -> ImageSupport {
+        match self {
+            Self::Color => ImageSupport::Plain,
+            Self::Coverage => ImageSupport::Scaled,
+        }
+    }
 }
 
 /// What an image is, apart from its texels. Whether it is opaque is not
@@ -163,8 +171,11 @@ impl ImageItem {
     /// not 1, a colour is given or the image is a coverage image, else
     /// [`ImageSupport::Plain`].
     pub fn needs(&self, kind: ImageKind) -> ImageSupport {
-        let _ = kind;
-        todo!("i6")
+        if self.m > 0 || self.opacity != 1.0 || self.color.is_some() {
+            ImageSupport::Scaled
+        } else {
+            kind.needs()
+        }
     }
 
     /// Every pixel the item may change: its footprint, cut to the pixels
@@ -172,16 +183,92 @@ impl ImageItem {
     /// included). Not clamped to any target. Empty when the source rectangle
     /// is. Never panics: an edge beyond the range of `i32` is held at it.
     pub fn bounds(&self) -> PixelRect {
-        todo!("i6")
+        let source = self.source;
+        if source.is_empty() {
+            return PixelRect::EMPTY;
+        }
+        // Beyond 32 the shift changes nothing: one texel already reaches
+        // past the range of i32 from anywhere in it.
+        let scale = 1_i64 << self.m.min(32);
+        let end = |origin: i32, texels: u32| {
+            let end = i64::from(texels)
+                .saturating_mul(scale)
+                .saturating_add(i64::from(origin));
+            i32::try_from(end).unwrap_or(i32::MAX)
+        };
+        let (x, y) = self.origin;
+        let footprint = PixelRect::new(
+            x,
+            y,
+            end(x, source.u1 - source.u0),
+            end(y, source.v1 - source.v0),
+        );
+        match self.shape {
+            Some(shape) => footprint.intersection(reach(shape)),
+            None => footprint,
+        }
     }
 
     /// The damage of replacing `before` by `after`, `None` being no item:
     /// both places. An item whose image was given new texels, though it did
     /// not move itself, is passed as both.
     pub fn damage(before: Option<&Self>, after: Option<&Self>) -> Damage {
-        let _ = (before, after);
-        todo!("i6")
+        let mut damage = Damage::EMPTY;
+        for item in [before, after].into_iter().flatten() {
+            damage.add(item.bounds());
+        }
+        damage
     }
+
+    /// Checks the item as [`Scene::check`](crate::Scene::check) does.
+    pub(crate) fn check(
+        &self,
+        support: ImageSupport,
+        desc: Option<ImageDesc>,
+    ) -> Result<(), Refusal> {
+        let desc = desc.ok_or(Refusal::UnknownImage(self.image))?;
+        let source = self.source;
+        if !source.is_empty() && (source.u1 > desc.width || source.v1 > desc.height) {
+            return Err(Refusal::SourceOutsideImage);
+        }
+        if self.m > MAX_IMAGE_M {
+            return Err(Refusal::Enlargement(self.m));
+        }
+        let (x, y) = self.origin;
+        if x.unsigned_abs().max(y.unsigned_abs()) > MAX_IMAGE_ORIGIN.unsigned_abs() {
+            return Err(Refusal::Origin);
+        }
+        // Not a number is in no range.
+        if !(0.0..=1.0).contains(&self.opacity) {
+            return Err(Refusal::Opacity);
+        }
+        if self.color.is_some() != (desc.kind == ImageKind::Coverage) {
+            return Err(Refusal::Color);
+        }
+        let needs = self.needs(desc.kind);
+        if needs > support {
+            return Err(Refusal::Unsupported { needs, support });
+        }
+        Ok(())
+    }
+}
+
+/// The pixels a shape may touch: its edges rounded outward, and one pixel
+/// more. The conversions to `i32` hold at its limits.
+fn reach(shape: Shape) -> PixelRect {
+    let (x0, y0, x1, y1) = match shape {
+        Shape::Rect { x0, y0, x1, y1 } => (x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)),
+        Shape::Circle { cx, cy, radius } => {
+            let radius = radius.abs();
+            (cx - radius, cy - radius, cx + radius, cy + radius)
+        }
+    };
+    PixelRect::new(
+        (x0.floor() - 1.0) as i32,
+        (y0.floor() - 1.0) as i32,
+        (x1.ceil() + 1.0) as i32,
+        (y1.ceil() + 1.0) as i32,
+    )
 }
 
 /// Why an image was not made or not written. Nothing was changed.

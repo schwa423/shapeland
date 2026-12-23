@@ -206,7 +206,6 @@ const USES: [(Alpha, bool); 3] = [
 
 /// Added, moved by whole pixels near and far, and removed.
 #[test]
-#[ignore = "i6"]
 fn an_image_added_moved_and_removed_equals_a_full_redraw() {
     let Some(mut pair) = Pair::new() else {
         return;
@@ -240,7 +239,6 @@ fn an_image_added_moved_and_removed_equals_a_full_redraw() {
 /// New content three ways: written into the image, another image of another
 /// size in its place, and another part of the same image.
 #[test]
-#[ignore = "i6"]
 fn an_image_replaced_by_new_content_equals_a_full_redraw() {
     let Some(mut pair) = Pair::new() else {
         return;
@@ -288,7 +286,6 @@ fn an_image_replaced_by_new_content_equals_a_full_redraw() {
 
 /// Partly and wholly beyond each edge of the surface, and back.
 #[test]
-#[ignore = "i6"]
 fn an_image_across_the_surfaces_edge_equals_a_full_redraw() {
     let Some(mut pair) = Pair::new() else {
         return;
@@ -328,7 +325,6 @@ fn an_image_across_the_surfaces_edge_equals_a_full_redraw() {
 /// Other items move over and under an image that stays, so that the damage
 /// cuts through it, in one rectangle and in several.
 #[test]
-#[ignore = "i6"]
 fn damage_that_cuts_through_an_image_equals_a_full_redraw() {
     let Some(mut pair) = Pair::new() else {
         return;
@@ -375,7 +371,6 @@ fn damage_that_cuts_through_an_image_equals_a_full_redraw() {
 /// old stays outside, to the pixel. A target of at most 64 pixels a side is
 /// redrawn in exactly the damage given.
 #[test]
-#[ignore = "i6"]
 fn an_image_is_redrawn_inside_the_damage_and_nowhere_else() {
     let (w, h) = (64, 48);
     let Some(mut e) = engine(w, h) else {
@@ -411,7 +406,6 @@ fn an_image_is_redrawn_inside_the_damage_and_nowhere_else() {
 /// An image cut to a shape, smaller than its footprint and reaching beyond
 /// it, moved with its shape and then the picture moved behind it.
 #[test]
-#[ignore = "i6"]
 fn an_image_with_a_shape_equals_a_full_redraw() {
     let Some(mut pair) = Pair::new() else {
         return;
@@ -483,7 +477,6 @@ fn draw(e: &mut Engine, scene: &Scene) -> Pixels {
 /// Vello is plain, and a plain item shows the source rectangle's texels as
 /// they are, at the origin, with none of their neighbours in the image.
 #[test]
-#[ignore = "i6"]
 fn an_opaque_image_shows_its_texels() {
     let Some(mut e) = engine(W, H) else {
         return;
@@ -524,7 +517,6 @@ fn an_opaque_image_shows_its_texels() {
 
 /// Two images and two uses of one, in one frame, in list order.
 #[test]
-#[ignore = "i6"]
 fn images_are_drawn_in_list_order() {
     let Some(mut e) = engine(W, H) else {
         return;
@@ -569,7 +561,6 @@ fn images_are_drawn_in_list_order() {
 /// The use's word changes nothing when it is true, and a texel of alpha 0
 /// or 128 is blended when it is not said.
 #[test]
-#[ignore = "i6"]
 fn a_translucent_image_is_blended_and_a_true_opaque_changes_nothing() {
     let Some(mut e) = engine(W, H) else {
         return;
@@ -611,7 +602,6 @@ fn a_translucent_image_is_blended_and_a_true_opaque_changes_nothing() {
 /// A false `opaque` may show anything where the image is, but the same in
 /// a redraw inside the damage as in a full one.
 #[test]
-#[ignore = "i6"]
 fn a_false_opaque_still_equals_a_full_redraw() {
     let Some(mut pair) = Pair::new() else {
         return;
@@ -633,7 +623,6 @@ fn a_false_opaque_still_equals_a_full_redraw() {
 
 /// Outside the footprint nothing is drawn, however far the shape reaches.
 #[test]
-#[ignore = "i6"]
 fn a_shape_cuts_the_footprint_and_never_widens_it() {
     let Some(mut e) = engine(W, H) else {
         return;
@@ -676,7 +665,6 @@ fn a_shape_cuts_the_footprint_and_never_widens_it() {
 }
 
 #[test]
-#[ignore = "i6"]
 fn an_empty_source_rectangle_draws_nothing() {
     let Some(mut pair) = Pair::new() else {
         return;
@@ -712,7 +700,6 @@ fn an_empty_source_rectangle_draws_nothing() {
 
 /// `Engine::resize` makes a renderer anew today; the images outlive it.
 #[test]
-#[ignore = "i6"]
 fn images_are_kept_over_a_resize() {
     let Some(mut e) = engine(W, H) else {
         return;
@@ -749,7 +736,6 @@ fn images_are_kept_over_a_resize() {
 /// The interface's limits are wider than a renderer's may be: a long image
 /// is drawn, or refused with an error, and never a panic.
 #[test]
-#[ignore = "i6"]
 fn the_longest_image_is_drawn_or_refused() {
     let Some(mut e) = engine(W, H) else {
         return;

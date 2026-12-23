@@ -141,7 +141,16 @@ impl Scene {
         support: ImageSupport,
         desc_of: impl Fn(SceneImageId) -> Option<ImageDesc>,
     ) -> Result<(), SceneError> {
-        let _ = (support, &desc_of);
-        todo!("i6")
+        for (index, item) in self.items.iter().enumerate() {
+            if let SceneItem::Image(image) = item {
+                image
+                    .check(support, desc_of(image.image))
+                    .map_err(|refusal| SceneError {
+                        item: index,
+                        refusal,
+                    })?;
+            }
+        }
+        Ok(())
     }
 }

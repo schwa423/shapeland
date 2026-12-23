@@ -4,6 +4,8 @@
 //! The engine: owns the GPU, the A/B images, and a renderer, and executes
 //! the frameloop's pixel operations (design/002 loop steps 3-6).
 
+use std::collections::HashMap;
+
 use shapeland_damage::{Damage, PixelRect};
 use shapeland_frameloop::{FrameLoop, FrameOps, FrameReport, ImageId};
 
@@ -12,7 +14,9 @@ use crate::images::FrameImages;
 use crate::pixels::{Pixels, pixels_match, read_texture};
 use crate::renderer::{RenderTarget, Renderer, VelloRenderer};
 use crate::scene::{Scene, SceneSpec};
-use crate::scene_image::{ImageDesc, ImageError, ImageSupport, SceneError, SceneImageId};
+use crate::scene_image::{
+    ImageDesc, ImageError, ImageSupport, MAX_IMAGE_SIDE, MAX_IMAGE_TEXELS, SceneError, SceneImageId,
+};
 
 /// Cumulative frame-work counters (skeleton for the M5 measurements; the
 /// design's "pixels blitted / rendered / copied per frame").
@@ -38,6 +42,10 @@ pub struct Engine {
     gpu: Gpu,
     images: FrameImages,
     renderer: Box<dyn Renderer>,
+    /// The images the renderer has, for use in scenes.
+    scene_images: HashMap<SceneImageId, ImageDesc>,
+    /// The number of the next image; only ever counted up.
+    next_scene_image: u64,
     counters: Counters,
     check_blits: bool,
 }
@@ -71,6 +79,8 @@ impl Engine {
             gpu,
             images,
             renderer,
+            scene_images: HashMap::new(),
+            next_scene_image: 0,
             counters: Counters::default(),
             check_blits: false,
         }
@@ -155,8 +165,10 @@ impl Engine {
         scene: &Scene,
         frame_damage: Damage,
     ) -> Result<FrameReport, SceneError> {
-        let _ = (fl, scene, frame_damage);
-        todo!("i6")
+        scene.check(self.renderer.image_support(), |id| {
+            self.scene_images.get(&id).copied()
+        })?;
+        Ok(self.draw(fl, scene, frame_damage))
     }
 
     /// What the renderer can do with an image.
@@ -179,23 +191,49 @@ impl Engine {
         desc: ImageDesc,
         bytes: &[u8],
     ) -> Result<SceneImageId, ImageError> {
-        let _ = (desc, bytes);
-        todo!("i6")
+        let ImageDesc {
+            width,
+            height,
+            kind,
+        } = desc;
+        let sides = 1..=MAX_IMAGE_SIDE;
+        // The product cannot overflow once the sides are within bounds.
+        if !sides.contains(&width) || !sides.contains(&height) || width * height > MAX_IMAGE_TEXELS
+        {
+            return Err(ImageError::Size { width, height });
+        }
+        let support = self.renderer.image_support();
+        if kind.needs() > support {
+            return Err(ImageError::Unsupported { kind, support });
+        }
+        check_length(desc, bytes)?;
+        let id = SceneImageId(self.next_scene_image);
+        self.renderer.put_image(&self.gpu, id, desc, bytes)?;
+        self.next_scene_image += 1;
+        self.scene_images.insert(id, desc);
+        Ok(id)
     }
 
     /// Gives a held image new texels, all of them, for every later frame;
     /// frames already run keep their pixels. The caller damages every place
     /// the image is drawn ([`ImageItem::damage`](crate::ImageItem::damage)).
     pub fn write_image(&mut self, image: SceneImageId, bytes: &[u8]) -> Result<(), ImageError> {
-        let _ = (image, bytes);
-        todo!("i6")
+        let desc = *self
+            .scene_images
+            .get(&image)
+            .ok_or(ImageError::Unknown(image))?;
+        check_length(desc, bytes)?;
+        self.renderer.put_image(&self.gpu, image, desc, bytes)
     }
 
     /// Releases an image: a later scene that names it is refused. Frames
     /// already run keep their pixels.
     pub fn release_image(&mut self, image: SceneImageId) -> Result<(), ImageError> {
-        let _ = image;
-        todo!("i6")
+        self.scene_images
+            .remove(&image)
+            .ok_or(ImageError::Unknown(image))?;
+        self.renderer.drop_image(&self.gpu, image);
+        Ok(())
     }
 
     fn draw(&mut self, fl: &mut FrameLoop<2>, scene: &Scene, frame_damage: Damage) -> FrameReport {
@@ -254,6 +292,17 @@ impl Engine {
     /// Reads a frame image back to the CPU (tests, goldens, eyeballing).
     pub fn read_image(&self, id: ImageId) -> Pixels {
         read_texture(&self.gpu, self.images.texture(id))
+    }
+}
+
+/// Whether `bytes` is as long as the texels of an image of `desc`.
+fn check_length(desc: ImageDesc, bytes: &[u8]) -> Result<(), ImageError> {
+    let expected = desc.width as usize * desc.height as usize * desc.kind.texel_bytes();
+    let got = bytes.len();
+    if got == expected {
+        Ok(())
+    } else {
+        Err(ImageError::Bytes { expected, got })
     }
 }
 
