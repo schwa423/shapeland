@@ -50,7 +50,7 @@
 //! before it and of the target's writers. The holders keep values: a
 //! frame slot its busy-until, each staging set and the compaction's table
 //! theirs, the pool each slot's ready-at, its layout value and last
-//! writer, the target its ready-at. In debug builds the CPU's writes of a
+//! writer, the target its ready-at. The CPU's writes of a
 //! frame slot, a staging set and the compaction's table assert I2
 //! (completed at least their busy-until), and its reads of a header, a
 //! raster's entries and the `PoolState` assert I3 (completed at least
@@ -440,7 +440,7 @@ struct FrameSlot {
     /// reclaimed.
     busy_until: Option<TimelineValue>,
     /// The busy-until the last reclaim waited for: the CPU writes the
-    /// frame slot only once it is complete (I2, checked in debug builds).
+    /// frame slot only once it is complete (I2, checked).
     reclaimed: TimelineValue,
     /// When the render of `busy_until` was issued, in the renderer's
     /// count of passes.
@@ -2057,7 +2057,7 @@ impl MetalRenderer {
             None => (0, 0),
         };
         self.flush_set_waits = blocked;
-        debug_assert!(
+        assert!(
             !chained || self.staging_busy_until[set].is_none_or(|b| b <= self.timeline.completed()),
             "internal error: I2: staging set {set} written at completed {:?}, busy until {:?}",
             self.timeline.completed(),
@@ -3230,7 +3230,7 @@ impl MetalRenderer {
         };
         let ranges = ranges.reserve(device, log, most_tiles * size_of::<TileRange>());
         let frame_slot = &mut frame_slots[index];
-        debug_assert!(
+        assert!(
             frame_slot.busy_until.is_none() && frame_slot.reclaimed <= timeline.completed(),
             "internal error: I2: frame slot {index} written at completed {:?}, busy until {:?}",
             timeline.completed(),

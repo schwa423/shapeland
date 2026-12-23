@@ -9,7 +9,8 @@
 //! the rule it tests, the case, and expected versus actual. A check never
 //! panics on a wrong answer. [`run_all`] runs the conformance checks
 //! ([`Check::ALL`]: checks 1 to 12, 14 and 15), not the goldens check (13),
-//! which [`crate::goldens::check_goldens`] runs; [`assert_conforms`] panics with a readable summary if a report has
+//! which [`crate::goldens::check_goldens`] runs; [`assert_conforms`]
+//! panics with a readable summary if a report has
 //! failures, for implementation crates to call from their tests:
 //!
 //! ```ignore

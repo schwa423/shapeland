@@ -1261,9 +1261,9 @@ impl GpuPool {
 
     /// I3 (design/014): a CPU read of the pool's memory guarded by
     /// `ready_at` happens only when `completed` is at least it and the
-    /// layout value. Checked in debug builds.
-    fn debug_check_read(&self, what: &str, ready_at: TimelineValue, completed: TimelineValue) {
-        debug_assert!(
+    /// layout value.
+    fn check_read(&self, what: &str, ready_at: TimelineValue, completed: TimelineValue) {
+        assert!(
             ready_at.max(self.layout_at) <= completed,
             "internal error: I3: {what} read at completed {}, ready at {}, layout {}",
             completed.get(),
@@ -1368,10 +1368,10 @@ impl GpuPool {
     /// as `completed`, the timeline's completed value, covers it: the
     /// header and entry count of each unlearned slot (held or pending)
     /// whose ready-at and the layout value are complete, and the state if
-    /// its last writer is. Returns the slots learned. Debug builds check
-    /// each read (I3).
+    /// its last writer is. Returns the slots learned. Each read is checked
+    /// (I3).
     pub(crate) fn learn(&mut self, completed: TimelineValue) -> Vec<u32> {
-        debug_assert!(
+        assert!(
             self.uncommitted.slots.is_empty() && !self.uncommitted.layout,
             "internal error: the pool learned with a flush not yet given a value"
         );
@@ -1383,7 +1383,7 @@ impl GpuPool {
                 kept.push(slot);
                 continue;
             }
-            self.debug_check_read("a header", self.info[slot as usize].ready_at, completed);
+            self.check_read("a header", self.info[slot as usize].ready_at, completed);
             let h: RasterHeader = headers.read(slot as usize * size_of::<RasterHeader>());
             let n: u32 = rows.read(4 * (h.row_base + h.rows) as usize);
             self.mirror[slot as usize] = h;
@@ -1398,7 +1398,7 @@ impl GpuPool {
         drop((headers, rows));
         self.unlearned = kept;
         if !self.exact && self.last_writer <= completed {
-            self.debug_check_read("the pool's state", self.last_writer, completed);
+            self.check_read("the pool's state", self.last_writer, completed);
             let s: PoolState = read_one(&self.state, 0);
             self.end = (s.entry_end.into(), s.row_end.into());
             self.exact = true;
@@ -1717,13 +1717,13 @@ impl GpuPool {
 
     /// The header, row table and entries of `slot`'s raster, learned, read
     /// at `completed`, the timeline's completed value (I3, checked in
-    /// debug builds).
+    /// every build).
     pub(crate) fn raster(
         &self,
         slot: u32,
         completed: TimelineValue,
     ) -> (RasterHeader, Vec<u32>, Vec<Entry>) {
-        self.debug_check_read("a raster", self.info[slot as usize].ready_at, completed);
+        self.check_read("a raster", self.info[slot as usize].ready_at, completed);
         let h = self.mirror[slot as usize];
         let starts: Vec<u32> = read_at(&self.rows, 4 * h.row_base as usize, h.rows as usize + 1);
         let n = starts[h.rows as usize] as usize;
@@ -1734,9 +1734,9 @@ impl GpuPool {
     /// The pool read back: entries and row words to the state's ends, and
     /// the headers of every slot. Every command buffer that writes the
     /// pool must have completed: `completed` is the timeline's completed
-    /// value (I3, checked in debug builds).
+    /// value (I3, checked).
     pub(crate) fn read_all(&self, completed: TimelineValue) -> PoolBuffers {
-        self.debug_check_read("the pool", self.last_writer, completed);
+        self.check_read("the pool", self.last_writer, completed);
         let state: PoolState = read_at(&self.state, 0, 1)[0];
         PoolBuffers {
             entries: read_at(&self.entries, 0, state.entry_end as usize),
