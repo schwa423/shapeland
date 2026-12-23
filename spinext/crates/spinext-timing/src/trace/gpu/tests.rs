@@ -335,6 +335,59 @@ fn a_blocks_gpu_tracks_have_their_tids() {
     assert!(slices.all(|s| s.cat == CATEGORY));
 }
 
+/// A flush takes the lowest lane free at its start: one that starts as the
+/// last of a lane ends goes in that lane, one that starts 1 ns earlier in
+/// the next, and a later one goes back to the lowest.
+#[test]
+fn a_flush_takes_the_lowest_free_lane() {
+    // Each case's flushes, start and end, with the lane each takes.
+    let cases: [&[(u64, u64, u32)]; 4] = [
+        &[(100, 200, 0), (200, 300, 0)],
+        &[(100, 200, 0), (199, 300, 1)],
+        // As the second lane's last ends, the first still taken.
+        &[(100, 900, 0), (150, 250, 1), (250, 300, 1), (299, 400, 2)],
+        // Back to the first as it ends, and again once all are free.
+        &[
+            (100, 300, 0),
+            (110, 200, 1),
+            (120, 210, 2),
+            (300, 400, 0),
+            (310, 350, 1),
+            (500, 600, 0),
+        ],
+    ];
+    for flushes in cases {
+        let slices = flushes.iter().map(|&(start_ns, end_ns, _)| rec::Slice {
+            name: FLUSH_CB,
+            cat: "",
+            start_ns,
+            dur_ns: end_ns - start_ns,
+            args: vec![],
+        });
+        let drained = rec::Drained {
+            tracks: vec![rec::TrackSlices {
+                name: FLUSH_TRACK.0.into(),
+                thread: false,
+                slices: slices.collect(),
+            }],
+            ..rec::Drained::default()
+        };
+        let b = Block::of("block", &drained);
+        let mut got: Vec<(u64, u64, u32)> = b
+            .tracks
+            .iter()
+            .filter(|t| t.name == FLUSH_TRACK.0)
+            .flat_map(|t| t.slices.iter().map(|s| (s.start_ns, s.end_ns(), t.tid)))
+            .collect();
+        got.sort_unstable();
+        let want: Vec<_> = flushes
+            .iter()
+            .map(|&(start, end, lane)| (start, end, FLUSH_TID + lane))
+            .collect();
+        assert_eq!(got, want);
+    }
+}
+
 /// Nine flushes at once take the `tid`s 102 to 110; a tenth has none (111
 /// is the stages'), and the run's write ends with an error that says so,
 /// no file written.
