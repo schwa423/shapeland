@@ -117,7 +117,10 @@ item when he has gone over it. He may undo any of them.
       refused, for plain fills too; a circle beyond about 1.7 million
       pixels in radius is drawn with a coarser curve, since Vello's
       numbers could not place it to a tenth of a pixel. Before, both used
-      memory without end.
+      memory without end. Two rare gaps are left: a circle whose centre and
+      radius are both about 10^50 is not drawn where its edge should cross
+      the screen; many tiny images made and released without a frame hold
+      their memory until 4 MB of updates wait.
 
 - [ ] **Soft shadows in the demo are computed on the CPU** (e5,
       2026-12-23; `spinext/steps/e5.md`, "Rulings"), where design/022 has
