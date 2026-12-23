@@ -1218,3 +1218,4 @@ them are in the log below (search for "S2").
 - 2026-12-23 12:53 PST: **One more dispatch in a real frame costs 1.65 us** (Tiger, 16 runs an arm): the one-dispatch scan is not built; j7 (direct sizes for the sort, D-83 item 1) starts on `spinext-direct`.
 - 2026-12-23 12:53 PST: GPU clock recordings: two pairs of three fit the reading, the third, disturbed by other GPU work, does not: **not confirmed** by the rule set before. Three more pairs with a validity limit fixed beforehand (`research/spinext-per-tile-open-points.md`).
 - 2026-12-23 12:59 PST: design/030 ready for Josh (three questions, in the walkthrough).
+- 2026-12-23 13:00 PST: j7's tests written (not compiled); its builder writes.
