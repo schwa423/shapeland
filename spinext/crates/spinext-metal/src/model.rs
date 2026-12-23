@@ -22,6 +22,7 @@ pub mod band;
 pub mod batch;
 pub mod composite;
 pub mod flat;
+pub mod image;
 pub mod packed;
 pub mod place;
 pub mod pool;
@@ -36,7 +37,7 @@ use spinext_core::layout::{
     COUNT_ERROR, COUNT_ROWS, COUNT_TOTAL, MAX_KEY_CAPACITY, PlaceItem, TILE, TileRange,
 };
 use spinext_core::{
-    Error, Frame, PreparedFill, RasterId, RasterValue, Renderer, Target, TileSize,
+    Error, Frame, ImageId, PreparedFill, RasterId, RasterValue, Rect, Renderer, Target, TileSize,
     validate_prepared_fill, validate_render,
 };
 
@@ -191,6 +192,31 @@ impl ModelRenderer {
             sorted,
             ranges,
         }
+    }
+}
+
+impl ModelRenderer {
+    /// Renders `frame` into the colour image `image` as
+    /// `MetalRenderer::render_to_image` does, with `damage` in place of
+    /// the frame's own: the pixels of D_T become the image's texels
+    /// (R6's four bytes a pixel), and every other texel is left as it is.
+    ///
+    /// # Errors
+    ///
+    /// The first of: the frame's (`validate_frame_with_images`); more than
+    /// `MAX_DAMAGE_RECTS` rectangles in `damage`, then the first out of
+    /// range; [`Error::UnknownImage`] for an image not held;
+    /// [`Error::ImageSizeMismatch`]; [`Error::RenderIntoCoverage`];
+    /// [`Error::PaintReadsTarget`]. The image is then unchanged.
+    pub fn render_into_image(
+        &mut self,
+        frame: &Frame,
+        tile: TileSize,
+        damage: &[Rect],
+        image: ImageId,
+    ) -> Result<(), Error> {
+        let _ = (frame, tile, damage, image);
+        todo!("i5")
     }
 }
 

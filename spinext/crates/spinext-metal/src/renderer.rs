@@ -3988,6 +3988,8 @@ impl Intermediates for MetalRenderer {
 pub mod testing {
     pub use crate::batch_hooks::{FlushLog, PoolLog};
     pub use crate::frame_hooks::{CHAIN_COUNT_BYTES, KeyLog, KeyPass};
+    pub use crate::image_hooks::{ImageHooks, ImageLog};
+    pub use crate::metal::{Encoded, EncodedArg, Recording, record, take_recording};
     pub use crate::raster::{LoopKernel, LoopOutput, TAIL_FLOOR};
 
     use spinext_core::layout::{

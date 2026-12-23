@@ -72,6 +72,7 @@
 
 mod batch_hooks;
 mod frame_hooks;
+mod image_hooks;
 pub mod model;
 pub mod msl;
 #[doc(hidden)]
@@ -81,6 +82,8 @@ pub mod xform_hooks;
 mod batch;
 #[cfg(target_os = "macos")]
 mod flat;
+#[cfg(target_os = "macos")]
+pub mod images;
 #[cfg(target_os = "macos")]
 mod kernels;
 #[cfg(target_os = "macos")]

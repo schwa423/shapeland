@@ -14,6 +14,10 @@
 //! by the test kit. Every failure message prints the report, which names
 //! the rule and the case.
 
+mod image_cases;
+mod stage_check;
+
+use image_cases::AsKit;
 use spinext_metal::model::ModelRenderer;
 use spinext_testkit::conformance::{self, Check, Report};
 
@@ -168,6 +172,26 @@ fn check_12_corpus() {
 fn check_14_clipped_frames() {
     let report = conformance::check_clipped_frames(spinext_core::prepare, &mut renderer());
     assert_clean(&report, &[Check::ClippedFrames]);
+}
+
+/// Check 15: frames with images (R47 item 12), each frame compared with
+/// `cpu`'s too.
+#[test]
+#[ignore = "i5"]
+fn check_15_images() {
+    let mut cpu = spinext_cpu::CpuRenderer::new();
+    let report =
+        conformance::check_images_against(spinext_core::prepare, &mut renderer(), &mut cpu);
+    assert_clean(&report, &[Check::Images]);
+}
+
+/// Renders into images (check 15's part for renderers that have them).
+#[test]
+#[ignore = "i5"]
+fn check_15_renders_into_images() {
+    let mut r = AsKit(renderer());
+    let report = conformance::check_renders_into_images(spinext_core::prepare, &mut r);
+    assert_clean(&report, &[Check::Images]);
 }
 
 /// The whole suite through `run_all()`: all conformance checks

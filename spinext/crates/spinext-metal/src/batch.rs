@@ -108,15 +108,19 @@ pub(crate) fn run(encoder: &ComputeEncoder, pipeline: &Pipeline, args: &[Arg<'_>
             },
         }
     }
+    let recorded = args.iter().map(|arg| match arg {
+        Arg::Buf(b) => crate::metal::Bound::Buffer(b, 0),
+        Arg::At(b, offset) => crate::metal::Bound::Buffer(b, *offset),
+        Arg::Bytes(bytes) => crate::metal::Bound::Bytes(bytes.len()),
+    });
+    let groups = threads.div_ceil(RASTER_THREADS).max(1);
+    crate::metal::record_dispatch(pipeline, recorded, groups, RASTER_THREADS);
     let size = |n| MTLSize {
         width: n,
         height: 1,
         depth: 1,
     };
-    encoder.dispatchThreadgroups_threadsPerThreadgroup(
-        size(threads.div_ceil(RASTER_THREADS).max(1)),
-        size(RASTER_THREADS),
-    );
+    encoder.dispatchThreadgroups_threadsPerThreadgroup(size(groups), size(RASTER_THREADS));
 }
 
 /// A Metal buffer kept and grown by doubling; each new buffer is counted

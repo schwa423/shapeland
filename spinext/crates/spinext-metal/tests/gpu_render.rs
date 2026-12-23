@@ -49,6 +49,7 @@
 
 mod common;
 mod harness;
+mod image_cases;
 mod stage_check;
 
 use std::env;
@@ -69,6 +70,8 @@ const CHECK_MEDIUM: Duration = Duration::from_secs(4 * MIN);
 const CHECK_LARGE: Duration = Duration::from_secs(10 * MIN);
 /// Check 14: about 5,600 GPU calls.
 const CHECK_14: Duration = Duration::from_secs(15 * MIN);
+/// Check 15: about 1,800 cases, a minute in the child on the M1 Max.
+const CHECK_15: Duration = Duration::from_secs(15 * MIN);
 /// `run_all`: about 16,400 GPU calls and 21 s of the model's time.
 const RUN_ALL: Duration = Duration::from_secs(45 * MIN);
 /// The goldens: about 5,100 GPU calls and 29 s of the model's time.
@@ -258,6 +261,27 @@ macro_rules! selection {
             $(#[$ignore])?
             fn conformance_14_clipped_frames() {
                 run_in_child(concat!($selection, "/conformance_14"), CHECK_14);
+            }
+
+            /// Check 15: frames with images, each compared with `cpu`'s.
+            #[test]
+            #[ignore = "i5"]
+            fn conformance_15_images() {
+                run_in_child(concat!($selection, "/conformance_15"), CHECK_15);
+            }
+
+            /// Check 15's renders into images.
+            #[test]
+            #[ignore = "i5"]
+            fn conformance_15_renders_into_images() {
+                run_in_child(concat!($selection, "/into_images"), CHECK_MEDIUM);
+            }
+
+            /// The goldens of scenes with images.
+            #[test]
+            #[ignore = "i5"]
+            fn image_goldens() {
+                run_in_child(concat!($selection, "/image_goldens"), CHECK_SMALL);
             }
 
             /// The whole suite through `run_all`.
@@ -465,6 +489,7 @@ mod cases {
         generated_cases, multiapp_cases, play_ok, rounded_multiapp_cases,
     };
     use super::harness::{NO_DEVICE, PASSED};
+    use super::image_cases::AsKit;
     use super::stage_check::{
         BANDED_PLAYS, BandedCapacity, MODES, Staged, all_staged, assert_buffers_equal,
         banded_fills, banded_frames, composite_buffers, fill, packed_place_buffers,
@@ -745,6 +770,25 @@ mod cases {
                 Check::ClippedFrames,
                 conformance::check_clipped_frames(prepare, &mut renderer(stages)),
             ),
+            "conformance_15" => one(
+                Check::Images,
+                conformance::check_images_against(
+                    prepare,
+                    &mut renderer(stages),
+                    &mut CpuRenderer::new(),
+                ),
+            ),
+            "into_images" => one(
+                Check::Images,
+                conformance::check_renders_into_images(prepare, &mut AsKit(renderer(stages))),
+            ),
+            "image_goldens" => {
+                let report = goldens::check_goldens_images(&mut renderer(stages));
+                conformance::assert_conforms(&report);
+                let list = goldens::load_image_list().expect("goldens-images.txt");
+                let cases = report.summary(Check::Goldens).map_or(0, |s| s.cases);
+                assert_eq!(cases, list.len(), "every golden compared\n{report}");
+            }
             "conformance_all" => {
                 let report = conformance::run_all(prepare, &mut renderer(stages));
                 conformance::assert_conforms(&report);
