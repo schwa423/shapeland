@@ -895,3 +895,17 @@ section.
   distance bound that finds a tile's empty and solid cases cheaply; what
   a raster on the present path would be. Near OQ-26 and OQ-52. Status:
   **Open**.
+- **OQ-62 — Relaxing pixel identity gradually (Josh, 2026-12-22).**
+  Byte equality between backends may have to give way in places. Josh's
+  idea: a budget a scene, stated as a histogram of how many pixels may
+  differ by each amount (thousands by 1, but ten by 6), and a budget a
+  pipeline part, since some parts can be looser than others: a distance
+  field front end might approximate the CPU's for a large gain, while
+  everything after it stays deterministic. To settle: the seams where a
+  part's output is captured and fed to the exact version of the next
+  (coverage bytes are the natural one); what stays exact whatever the
+  budget (one backend against itself: kept against redrawn, damage
+  against full); whether a count needs a rule on clusters, since ten
+  pixels in a row show and ten scattered ones do not; who may raise a
+  budget; budgets a GPU family. Near OQ-55, OQ-61 and SPEC section 7.
+  Status: **Open**.
