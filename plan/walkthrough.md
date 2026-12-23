@@ -66,6 +66,16 @@ item when he has gone over it. He may undo any of them.
 
 ## Waiting for him
 
+- **Per-tile, after its stop lines were met** (`spinext/reports/per-tile-zoom.md`;
+  study `research/spinext-per-tile-slots.md`). Pick: go on in two steps
+  with a stop between. First half a day of measuring that changes no
+  kernel (split one stage's time; count slots). If slots cause under 80%
+  of the worst frame's records stage, per-tile stays for pans and
+  one-shot content only. Otherwise rebuild that one stage (about 480
+  lines) and judge again. Even then the zoom gain rests on the new
+  coverage rule: under today's rule two frame kinds stay 4 to 21% slower
+  (inferred).
+
 - [ ] **Two unclear sentences in design/024's approved spec text**
       (2026-12-23; `spinext/steps/i1.md`, "Rulings"): R46 on "images with
       equal texels" should say "of one kind and mark"; and nothing says
