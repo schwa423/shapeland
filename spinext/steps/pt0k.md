@@ -98,3 +98,58 @@ rules of `steps/g3.md`. Written now, run when the main session says so.
 Each also with the committed inlined build, which must repeat and equal
 the CPU. Stop at the first experiment that explains it, except that E is
 always run. Report under 300 words.
+
+## Experiments' result (2026-12-23, about 04:05 PST, macOS 26.6.2, M1 Max)
+
+Reproduced in the coverage dispatch alone, over fixed buffers. No GPU
+error or timeout.
+
+| Step | Result |
+|---|---|
+| E, preconditions | Tiger, Paris: none broken; **0 calls to `pt_div_wide`** |
+| inline build, up to Tiger 2048 | repeats; the floor form equals the CPU |
+| noinline | small cases equal; Tiger 1280 differs between two dispatches over the same buffers, 4 to 34 pixels, some 255 against 45 |
+| remainder by value | differs, less (0 to 7) |
+| call stack depth 4 | differs (7 to 41) |
+| shader validation | the floor form repeats, `mulhi` differs (2 to 7); no fault reported |
+
+- **Shown:** record order, chains, pool, barriers and staging are not
+  needed for the fault, nor is executing the call: its presence in the
+  pipeline is enough. **Inferred:** a compiler or driver fault, since each
+  thread only reads fixed input and writes its own word.
+- **A second finding:** the committed inlined `mulhi` form departs from
+  its own text at 258 pixels of Tiger 1280, repeatably. A single-precision
+  model of the quotient predicts 703 of 709 cases, so the compiler may be
+  replacing integer arithmetic (inferred); the same operations alone in a
+  small kernel are exact. `mulhi` was therefore no valid yardstick for
+  design/023's prediction 4.
+
+**Rule for kernels from here on:** no `noinline`, no real call; and each
+kernel gets a test that dispatches twice over the same realistic input,
+compares the bytes, and compares them with the CPU. Small cases missed
+this fault.
+
+## pt0k-2: is the present pipeline exposed? (same agent)
+
+`spinext/crates` holds no `noinline`, and every timing run compares its
+check frames with `simd` pixel for pixel; that is a few views. Find out
+properly:
+1. For each kernel of the present pipeline on `spinext` (`rasterize`,
+   `scan`, `flat`, `xform`, `place`, `sort`, `composite`): does the
+   compiled pipeline hold a real call (from the compiler's output or the
+   archive, if the tools on this machine can tell)?
+2. Tiger and Paris at both sizes over at least 200 seeded views each
+   (zooms over the demo's whole range, rotations, fractional pans; first
+   and second preparation): the frame drawn twice, bytes equal to each
+   other and to `simd`; raster values too on a subset. Time-box: 40
+   minutes of GPU in lock holds of a few minutes.
+3. Integer divisions, remainders and `mulhi`-like patterns in those
+   kernels, with their operands' ranges; those whose operands pass 2^24
+   tested in place against exact arithmetic.
+4. The two faults cut to the smallest standalone kernel and host program
+   that still show them, for a report to Apple (**not filed**: that is
+   the owner's decision; no project text in it).
+5. The proposed tests, as a patch: twice-dispatched, realistic input.
+Outside the tree, nothing committed. GPU under the lock, smallest first.
+Stop at once if the present pipeline is wrong anywhere, and report it.
+Report under 350 words.
