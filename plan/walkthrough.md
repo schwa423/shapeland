@@ -11,7 +11,7 @@ item when he has gone over it. He may undo any of them.
       match arms; no check changes.
 - [x] (kept, 2026-12-23) **D-115**: five compiled functions differ in the tracer build, none
       because of a marker.
-- [ ] **D-114**: blurs shrink less (design/022); four times the texels at
+- [x] (kept, 2026-12-23, D-129) **D-114**: blurs shrink less (design/022); four times the texels at
       some sizes; the blur's input is drawn full size (drawing it small
       is pinned as OQ-59).
 - [ ] **D-116**: design/024, the image item: ten picks, new `SPEC.md`
@@ -19,7 +19,7 @@ item when he has gone over it. He may undo any of them.
 
 ## Decided for him (D-119)
 
-- [ ] **A GPU stage that seems to start before its command buffer is cut**
+- [x] (kept, 2026-12-23, D-129) **A GPU stage that seems to start before its command buffer is cut**
       in the trace, the cut time kept in `clamped` (2026-12-22;
       `spinext/steps/t3-t.md`, rulings 3 and 6). Section 3 of design/021
       contradicts its own must-pass there.
@@ -39,7 +39,7 @@ item when he has gone over it. He may undo any of them.
       the next line still checks that the first is the measuring
       thread's.
 
-- [ ] **Where the trace's arrow from CPU to GPU starts** (2026-12-23;
+- [x] (kept, 2026-12-23, D-129) **Where the trace's arrow from CPU to GPU starts** (2026-12-23;
       `spinext/steps/t3-t.md`, ruling 7): design/021 says the middle of
       the `submit` slice, but when the GPU starts before that middle the
       viewer drops the arrow (7 of 604 in smoke runs). It now starts at

@@ -1908,3 +1908,14 @@ Metal; it needs no download and changes nothing in `spinext-metal`, and
 its answer serves today's renderer too. v0 and v1 wait for the per-tile
 decision. The SDK (393 MB, its licence for Josh to accept) and v2 to v5
 are asked for again. The other picks (Q2 to Q7) stand as written.
+
+## D-129 — Tracer and blur choices gone over; GPU stages placed by a paired clock reading (2026-12-23)
+
+Kept as they are: the cut GPU stage, the arrow's start, the blur's scale
+rule (D-114). Josh asked for the lasting fix of the first: a `testing`
+hook reads the CPU's and the GPU's clocks together
+(`MTLDevice sampleTimestamps:gpuTimestamp:`, OQ-48), and the trace places
+stages by it instead of counting back from the command buffer's end. The
+cut stays for what the reading's own error leaves. If the call does not
+return a usable pair, the present placing stays and he is told. All of
+the blur's design is looked at again before a product (OQ-67).

@@ -841,7 +841,8 @@ section.
   times is from memory). One more `testing` hook would place GPU stage
   slices exactly on the host timeline and test the reading of one tick
   a nanosecond. On Vulkan the counterpart would be calibrated
-  timestamps (from memory). Status: **Open**.
+  timestamps (from memory). Status: **Being built**
+  (D-129): Josh approved the hook.
 
 - **OQ-49 — When a located difference is established.** Raised by
   design/021. `trace-diff` and two sampling profiles report which
@@ -894,7 +895,8 @@ section.
   GPU): (B) is 13% faster on a blur's first frame and 27% on a full
   redraw at sigma 10, slower when only a part changes, and nearly 6
   times slower at sigma 80, so its case is memory more than time. Status:
-  **Open**; revisit once `Blur` works in the demo (design/022 step e6).
+  **Open**; revisit once `Blur` works in the demo (design/022 step e6),
+  and with OQ-67.
 - **OQ-61 — Other sources of coverage than paths (Josh, 2026-12-22).**
   The per-tile path (design/023) turns every instance into coverage
   bytes, tile by tile, before a blend that does not ask where they came
@@ -959,3 +961,11 @@ section.
   when the crate shared with `metal` is cut; which Fuchsia drivers a 1.3
   floor excludes; slots and early chains for the path chosen. Status:
   **Open**; taken up with the port.
+- **OQ-67 — Blur, looked at again as a whole before a product (Josh,
+  2026-12-23).** design/022's rule is kept for now (D-114, D-129). When
+  productionizing, every part of the design is open again: the filter
+  itself (a Kawase or dual-Kawase chain against the Gaussian), steadiness
+  from frame to frame while the radius, the position or the scale moves
+  (the working scale m changes in steps, so a jump is possible there),
+  the 4/255 bound and who judges it, the memory kept, and drawing the
+  input small (OQ-59). Status: **Open**; blocks nothing.
