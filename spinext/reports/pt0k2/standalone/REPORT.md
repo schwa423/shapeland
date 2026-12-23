@@ -17,7 +17,8 @@ the two outputs with each other and with the same functions compiled for
 the CPU.
 
 1. `repeat.metal`: **two identical dispatches give different results** (0
-   to 4 of 384,000 words, varying from run to run). The kernel holds a
+   to 4 of 384,000 words, varying from run to run), and 65 to 67 words
+   differ from the CPU. The kernel holds a
    function marked `noinline`, `wide_divide`, which no input of the test
    reaches. With the function inlined instead (`./repeat INLINED`) every
    result is right.
@@ -57,8 +58,8 @@ two dispatches, then words that differ from the CPU.
 
 **Expected:** `0/0` eight times from all six commands.
 
-**Actual:** `./repeat` prints pairs above zero that change from run to
-run; `./quotient_call` prints `0/3712`; `NEGATIVE=1 ./inlined` prints
+**Actual:** `./repeat` prints pairs that change from run to run, for
+example `0/67 2/65 2/66 1/66`; `./quotient_call` prints `0/3712`; `NEGATIVE=1 ./inlined` prints
 `0/182`. The other three print `0/0`.
 
 **Configuration:** Apple M1 Max, macOS 26.6.2 (25G83). Not tried on another

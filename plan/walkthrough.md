@@ -132,7 +132,8 @@ item when he has gone over it. He may undo any of them.
       Paris's zoom hitches by 11 to 17 ms, and by about 23 to 31 ms when
       zooming back out from past 7.5 times; no pixel changes; off by
       default; at most 16 MB kept. A close call.
-- [ ] **CPU threads for flattening are not merged** (h3c, 2026-12-22):
+- [x] (gone over 2026-12-23: dropped, D-125)
+      **CPU threads for flattening are not merged** (h3c, 2026-12-22):
       Paris's zoom hitches 10 to 11% shorter, but every steady Paris
       zoom frame 3 to 5% slower, which D-96 rules out. He may weigh it
       otherwise. The pick: leave it, and try design/027 for the hitches.

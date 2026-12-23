@@ -1860,3 +1860,15 @@ The report's text and the example programs are prepared
 them under his own account. Nothing in them names this project. The
 examples are run again after each macOS update, since Apple may not say
 when it is fixed.
+
+## D-125 — Flattening on extra CPU threads is dropped (2026-12-23)
+
+"Yes, drop the multithreaded flattening." design/018's step h3 and its
+amendment (D-96) are not merged: Paris's crossings to a new level come
+out about 10% shorter, but steady zooming on Paris 3 to 5% slower, twice
+(`h3c-bench`), against D-96's condition. The branch `spinext-h3` stays
+until the timing of design/027 is in.
+
+`plan/branches.md` lists every unmerged branch with its status, as he
+asked in the same message; it is kept current with each branch made,
+merged, parked or dropped.
