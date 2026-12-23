@@ -1064,7 +1064,7 @@ fn full(
     let mut culled = 0;
     // Each instance's anchor, fill and control box: the cache's when they
     // still match the scene, else found again.
-    let resolved = {
+    let mut resolved = {
         scope!("resolve");
         let held = std::mem::take(&mut cache.resolved);
         if held.holds(scene) {
