@@ -432,7 +432,13 @@ mod tests {
         std::fs::create_dir_all(dir.join("tiger")).unwrap();
         let altered = dir.join("tiger/Ghostscript_Tiger.svg");
         std::fs::write(&altered, b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>").unwrap();
-        for (scene, what) in [(&PARIS, "No such file"), (&TIGER, "it differs")] {
+        // Off macOS there is no hash (design/009) and the message says so.
+        let altered_says = if cfg!(target_os = "macos") {
+            "it differs"
+        } else {
+            "no SHA-256 on this host"
+        };
+        for (scene, what) in [(&PARIS, "No such file"), (&TIGER, altered_says)] {
             let e = read_bench(scene, Some(dir.as_os_str())).unwrap_err();
             for part in [
                 &bench_file(scene, Some(dir.as_os_str()))

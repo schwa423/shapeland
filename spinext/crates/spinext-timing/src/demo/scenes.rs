@@ -237,7 +237,13 @@ mod tests {
         let missing = dir.join("absent.svg");
         let altered = dir.join("altered.svg");
         std::fs::write(&altered, b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>").unwrap();
-        for (path, what) in [(&missing, "No such file"), (&altered, "it differs")] {
+        // Off macOS there is no hash (design/009) and the message says so.
+        let altered_says = if cfg!(target_os = "macos") {
+            "it differs"
+        } else {
+            "no SHA-256 on this host"
+        };
+        for (path, what) in [(&missing, "No such file"), (&altered, altered_says)] {
             let e = read_checked(&TIGER, path).unwrap_err();
             for part in [
                 &path.display().to_string(),

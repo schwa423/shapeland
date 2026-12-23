@@ -1794,3 +1794,36 @@ Read narrowly, as exceptions of D-118's kind:
   `SPEC.md` or `COUNTERS.md`, approval of a design, merging work whose
   design he has not approved, downloads, installs.
 - Each one is entered in `plan/walkthrough.md` when it is made.
+
+## D-120 — Per-tile: the cause of its slow crossings is measured before anything is rebuilt (2026-12-23)
+
+Josh: "Yes, do the per-tile measurement". Covered: experiments 1 and 2
+of `research/spinext-per-tile-slots.md` section 6, on the per-tile side
+branch only: the records stage's by-slot and by-segment dispatches timed
+apart, and empty and solid slots counted; one short GPU run; no kernel
+changes; nothing merged. If the by-slot part is under 80% of the stage on
+Paris 2048 x 2048 `crossing-back-in`, the rebuild (form F1) is dropped
+and per-tile stays an option for pans and shapes drawn once. If not, the
+rebuild comes back to him as a question of its own.
+
+## D-121 — design/027 is timed as built; its automatic form is what may be merged (2026-12-23)
+
+design/027 shares straight-edged paths across detail levels. As built, the
+caller sorts the paths: it finds the curve-free ones at load and asks for
+them through a second call. Josh asked for the sorting to happen by
+itself, at a path's first flattening. "Yes, time it as built, then draft
+the automatic version and make sure that's no slower than as built before
+accepting it."
+
+- The judged run of design/027's step s3 goes ahead, unchanged. If it
+  misses its targets, the design ends and its code is not merged.
+- If it meets them, an amendment is drafted: flattening marks a path
+  without curves, such a path is valid at every level, and the layer
+  chooses the map, so the caller keeps its one call. It goes to Josh
+  before it is built.
+- **The automatic form is accepted only if it is no slower than the form
+  as built**, by a judged comparison of the two on the same blocks
+  (`shared-levels` and `bench-second`), any slower verdict repeated
+  (D-66).
+- design/027 is not approved for merging as written; the form in which
+  the caller sorts does not enter `spinext`.
