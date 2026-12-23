@@ -29,8 +29,9 @@ item when he has gone over it. He may undo any of them.
       with two different widths takes its scale from the smaller; slack
       goes to the front-most child first; when one effect does not fit,
       smaller ones are still tried; a share an app is given by name is a
-      most, not a reserve, so what it does not use goes to the others
-      (`spinext/steps/e4.md`, "Rulings").
+      most, not a reserve, so what it does not use goes to the others,
+      and when the named shares together are too much, the front-most app
+      is served first (`spinext/steps/e4.md`, "Rulings").
 
 - [ ] **The same edit as `frames` in a second helper** (2026-12-22,
       tracer branch, `src/workloads/trace_glyph.rs`): the line that a
