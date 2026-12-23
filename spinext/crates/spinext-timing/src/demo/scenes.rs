@@ -10,9 +10,9 @@
 //! The scenes the keys `1` to `5` show ([`KEYED`]): the three multi-app
 //! scenes, built as the stage blocks build them (synthetic glyphs, no
 //! file), Tiger and Paris-30k. `--scene` also takes `meadow`, the side
-//! scroller drawn by code. The bench scenes' files are untrusted
-//! data: each is read here, checked, and given to the corpus loader,
-//! nothing else.
+//! scroller drawn by code, and `cards`, cards with soft shadows. The bench
+//! scenes' files are untrusted data: each is read here, checked, and given
+//! to the corpus loader, nothing else.
 
 use std::path::{Path, PathBuf};
 
@@ -106,6 +106,9 @@ pub enum Source {
     /// The side scroller drawn by code (`crate::meadow`), which plays by
     /// itself and has no view to move.
     Meadow,
+    /// Cards with soft shadows (`crate::cards`), which play by themselves
+    /// and have no view to move.
+    Cards,
 }
 
 /// A scene the demo shows (design/013's table: the keys `1` to `5`).
@@ -120,7 +123,7 @@ pub struct KeyedScene {
 }
 
 /// The scenes of keys `1` to `5`: Glyph, Line, Paragraph, Tiger, Paris;
-/// then the meadow, which has no key.
+/// then the meadow and the cards, which have no key.
 pub const KEYED: &[KeyedScene] = &[
     KeyedScene {
         key: 1,
@@ -151,6 +154,11 @@ pub const KEYED: &[KeyedScene] = &[
         key: 0,
         name: "meadow",
         source: Source::Meadow,
+    },
+    KeyedScene {
+        key: 0,
+        name: "cards",
+        source: Source::Cards,
     },
 ];
 
