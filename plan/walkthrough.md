@@ -105,7 +105,18 @@ item when he has gone over it. He may undo any of them.
       written whole, no partial writes; an image a caller wrongly calls
       opaque shows whatever that renderer shows.
 
+- [ ] **Vello's images are textures of their own** (i6, 2026-12-23), where
+      design/024's text says "uploaded into an atlas": Vello's atlas is
+      limited, cannot be rewritten in place and panics when full. What the
+      renderer promises is as the design says.
+
 ## Waiting for him
+
+- [ ] **design/028, images from outside** (`design/028-images-from-outside.md`,
+      reviewed twice): a producer hands over an image with a ready point
+      and gets it back when Spinext is done; the queue never waits. Four
+      questions, each with a pick. It asks for one exception to
+      design/024's prediction that an image copy takes one dispatch.
 
 - [ ] **design/029, paints** (`design/029-paints.md`, reviewed twice):
       linear and radial gradients, and images at any position, scale and

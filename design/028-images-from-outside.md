@@ -15,8 +15,8 @@ protocol. *Copied*: the producer's texture is copied into an ordinary
 pool image, and the producer has it back when the copy has run. *In
 place*: the drawing kernel reads the producer's texture, with no copy,
 until another content replaces it. Spinext's queue never waits for a
-producer. Its releases are signalled by the GPU, so they arrive
-whether or not anybody is drawing.**
+producer. A release is a value the renderer publishes only when
+every earlier command buffer has completed.**
 
 One image, three contents; content 2 is late. A *latch* is the moment
 a frame's content is fixed. A, B, C are the producer's textures.
@@ -26,7 +26,7 @@ a frame's content is fixed. A, B, C are the producer's textures.
 | 1 | 1 | 1 | copy of 1 committed | A borrowed | copied: A, when the copy has run |
 | 2 | 1 | 1 | nothing | A still borrowed | nothing |
 | 3 | 1, 3 (2 not) | 1 | nothing: 3 waits behind 2 | the same | nothing |
-| 4 | 1, 2, 3 | 3 | one copy from C, of what 2 and 3 changed together | C borrowed, then A given back | B at once (skipped, never read); copied: C when the copy has run; in place: A when the last frame that named it has run |
+| 4 | 1, 2, 3 | 3 | one copy from C, of what 2 and 3 changed together | A given back, then C borrowed | B at once (skipped, never read); copied: C when the copy has run; in place: A when the last frame that named it has run |
 
 **Asked for now: steps o1 and o2 only, which use no GPU.** The rest
 waits for a producer in this repository.
@@ -34,8 +34,8 @@ waits for a producer in this repository.
 | Question for the owner | Pick | Section |
 |---|---|---|
 | Q1 Who waits for a ready point | the caller, on the CPU, before the latch; the queue never | 2 |
-| Q2 Late content | order kept; the newest ready content is taken, those between skipped; a content and its paint fields change together | 2 |
-| Q3 How a release is signalled | by the GPU, on one shared event that carries the renderer's values | 1 |
+| Q2 Late content | updates keep their order; the newest ready content is taken, those between skipped; a content and its paint fields change together | 2 |
+| Q3 How a release is published | the renderer writes its completed value to one shared event; the GPU's signal only wakes | 1 |
 | Q4 The forms, and when | both designed; copied built first, in place on a gate | 3, 5, Steps |
 
 Choices made, open to the owner's word:
@@ -95,11 +95,12 @@ buffer (OQ-71).
 
 ## Design
 
-### 1. Points, and how a release is signalled
+### 1. Points, and how a release is published
 
-**Conclusion: every fence is a point. The renderer signals one shared
-event with each command buffer's value, on the GPU (Q3). A release is
-a point on that event.**
+**Conclusion: every fence is a point. A release is a point on one
+shared event whose value the renderer writes, from the CPU, as its
+completed value. A signal the GPU makes only wakes the one who
+writes it (Q3).**
 
 | Platform object | As a point |
 |---|---|
@@ -110,27 +111,56 @@ a point on that event.**
 - **Reading a point** is done on the CPU: *is it reached*, and *wait
   until reached or a time limit* (`waitUntilSignaledValue:timeoutMS:`
   [R]). Several points share one deadline, call after call.
-- **The renderer's event.** Every command buffer that gets a value
-  ends with `encodeSignalEvent:value:` on one shared event, with that
-  value [R, SDK `MTLCommandBuffer.h`]. A signal cannot hold the queue;
-  only a wait can. A done value v is the point (event, v), which a
-  producer, in another process too, reads or waits for itself: no
-  poll of Spinext's, no frame, no thread.
-- **Inside the renderer nothing changes:** `completed` is still
-  learned by polling command buffer status. The event is one object
-  more, which design/014 left out as not needed then.
-- **The alternative, a poll** by the layer above. `completed` moves
-  only when polled [R, `model/timeline.rs`], so on an idle screen the
-  layer must keep polling while a done value is outstanding, or a
-  producer with one texture never draws the content that would wake
-  the screen. On Android a client expects a sync file, which comes
-  from a GPU submit (memory), so a port needs the GPU's signal anyway.
+- **The rule a release must keep:** it is never seen before every
+  command buffer that reads the content has completed, in whatever
+  order the GPU finishes or signals. Metal's headers promise no order
+  between a queue's command buffers' signals [R, SDK
+  `MTLCommandBuffer.h`], and whether two ever overlap here is not
+  established (`research/spinext-overlap.md`).
+- **The pick: the published value is `Timeline`'s.** `completed`
+  rises only over a prefix of finished command buffers, whatever
+  order their statuses arrive in (design/014, "The counter"). A call
+  `publish()` polls and writes that value to the *public* event
+  (`signaledValue` is writable [R]). A done value v is the point
+  (public event, v), which a producer, in another process too, reads
+  or waits for. Its safety is the prefix rule's and nothing else's.
+- **The wake.** Every command buffer that gets a value ends with
+  `encodeSignalEvent:value:` on a second, *private* event. A signal
+  cannot hold the queue; only a wait can. The loop that owns the
+  renderer waits on it, with a limit and beside the ready points it
+  watches, for the oldest value in flight, then calls `publish()`.
+  If a later command buffer signalled first, the prefix has not
+  moved and the loop falls back to `wait_until`. A wake that is
+  early, late or lost costs time, never safety.
+- **The loop does not sleep on an idle screen** while a value is in
+  flight that somebody waits for: it waits on the wake.
+- **Inside the renderer** one thing changes: a command buffer's value
+  is known before its commit (issued + 1, on the one thread), so the
+  signal can be encoded; every commit site reserves it there.
+- **Weighed and not taken.** *The GPU's signal as the published
+  value*: the release arrives with nobody running, but it is safe
+  only if signals never pass each other. *One event a frame slot,
+  the reader taking the least*: uploads, copies and passes take no
+  slot, and a reader in another process cannot read several events
+  at one instant. *A wait at the head of each command buffer for the
+  one before*: a prefix by construction, but it forbids any overlap
+  and hangs behind a failed command buffer.
+- **What each asks of Vulkan** (memory): the pick asks nothing new,
+  since design/026's one timeline semaphore is already the completed
+  value and its signals are ordered by submission; a sync file for
+  an Android client is made by the submit that carries the value,
+  where the queue's order is the prefix. The slot form would ask a
+  semaphore a slot; the head wait a wait in every submit.
 - **OQ-64's other half:** an outside reader of Spinext's output waits
-  for the point (event, the render's value).
-- **A failed command buffer** ends the process today (design/014
-  picks a panic), and every loan with it. Whatever OQ-71 designs must
-  set the event past every outstanding done value before it goes on;
-  `signaledValue` can be written from the CPU [R].
+  for the point (public event, the render's value).
+- **A failed command buffer** is OQ-71's. Today the thread that owns
+  the renderer panics, and a producer elsewhere would wait for ever:
+  a producer waits with a limit, or watches its session's end.
+  Whatever OQ-71 designs must write the public event past every
+  outstanding done value before it goes on.
+- **A renderer that is closed.** The caller gives back every loan
+  first. Dropping the renderer waits for all it issued and publishes
+  the last value, so every done value ever given out is reached.
 
 ### 2. Hand-over, order, and late content
 
@@ -144,27 +174,32 @@ keep their order; an update is applied whole or not at all (Q2).**
   could stop every session. Forcing the event frees the queue and
   makes the frame read half-written texels, pixels that depend on
   timing (R46).
-- **Order.** Contents of one image are taken in the order they were
-  handed over. At a latch the caller takes the newest content whose
-  point, and every earlier content's point, is reached; those between
-  are *skipped*.
+- **Order is an update's, within a session.** At a latch the caller
+  applies the longest run of updates, from the oldest, whose contents
+  are all ready. Of each image it takes the newest content in that
+  run; the others are *skipped*; paint fields end at their last value
+  in the run.
 - **A skipped content** is given back at once: nothing read it, so
-  its done value is zero, already reached.
-- **Its rectangles are kept.** A hand-over's changed rectangles are
-  relative to the hand-over before it, shown or not. The caller keeps
-  the union of the rectangles of every hand-over since the content it
-  last took, and copies and damages that union.
+  its done value is zero, already reached. So is a content whose
+  copy or import is refused.
+- **Two unions of rectangles are kept.** A hand-over's changed
+  rectangles are relative to the hand-over before it, shown or not.
+  What is *copied* is the union since the content last copied. What
+  is *damaged* is the union since the content in the last frame
+  committed to that target: a frame refused or abandoned clears
+  nothing. The first content into an image is copied whole.
 - **What belongs to a content travels with it:** the source rectangle
   and the opaque word of the paints that show it take effect with the
   content and not before. So a larger content that is late leaves the
   old texture with the old rectangle, and no frame is refused for a
   rectangle outside its image; an opaque claim never meets texels it
-  was not made for. An update of several images is applied when all
-  its contents are ready.
+  was not made for.
 - **Late:** the frame draws the content before. Copied: the pool
   holds it. In place: its texture is still borrowed.
-- **Never.** A point that never fires holds back only its own image's
-  later contents; the layer above bounds how many may be pending.
+- **Never.** A point that never fires holds back its own session's
+  later updates and no other session's; closing the session gives
+  its pending contents back at zero. The layer above bounds how many
+  may be pending.
   Nothing times out: nothing is held that a timeout would free.
 - **An idle screen.** While a content is pending the layer above
   keeps watching its point though no frame is drawn; a content that
@@ -192,14 +227,17 @@ returns one done value.**
   within the call; the texture two-dimensional, one sample, level 0,
   readable by a shader, on the renderer's device; its format
   `RGBA8Unorm` or `BGRA8Unorm` for colour, `R8Unorm` for coverage,
-  bytes taken as stored (design/024 section 4). Else an error
-  (`OutsideFormat` is new, in `spinext-core`'s `Error`).
+  bytes taken as stored (design/024 section 4). Else an error that
+  names the copy's index (`OutsideFormat` is new, in `spinext-core`'s
+  `Error`), so the caller drops that one, gives its content back at
+  zero, and calls again with the rest.
 - **Kernel.** A thread a destination word over all rectangles, as the
   upload kernel has a thread a staged word; 8 textures bound a
   dispatch, so ⌈textures / 8⌉ dispatches. **This is an exception to
-  design/024's prediction 5**, which lets a frame's dispatches grow
-  with nothing but uploads and growth; the owner accepts it with this
-  design or the copied form is not built.
+  design/024's prediction 5:** a frame gets one more dispatch for
+  every 8 outside textures that changed, or part of 8, where
+  design/024 promised that dispatches do not grow with images. The
+  owner accepts it with this design or the copied form is not built.
 - **Order.** The copy is a writer under O1 and an upload under O3:
   pending uploads to its images, and a pending growth copy, go at
   its head.
@@ -217,7 +255,9 @@ returns one done value.**
 is a call the caller makes, so the caller keeps the version and
 derives the damage.**
 
-- **Version.** A count an image, raised by `write_image`,
+- **Version.** A count of the contents of an image as `crates/render`
+  knows it (an in-place producer's two textures are one image
+  there), raised by `write_image`,
   `render_to_image`, a pass that wrote it, a copy, a borrow. With
   each of the last 8° versions the caller keeps the rectangles that
   made it. Two uses at versions a and b differ only where the
@@ -263,7 +303,9 @@ derives the damage.**
   the copied form still works.
 - **Import** makes section 3's checks on the texture, its size equal
   to `desc`, and retains it. One id a texture: a second import of the
-  same texture is refused, so a loan is the id's. Across processes on
+  same texture is refused, so a loan is the id's; a second texture
+  object over the same memory is the caller's to prevent. A refused
+  import holds nothing. Across processes on
   macOS the caller makes the texture from an IOSurface [R, SDK
   `MTLDevice.h`]; the renderer names none.
 - **Borrow** states that the content is complete and will not be
@@ -281,8 +323,9 @@ derives the damage.**
   naming it (it has no pool region; an effect over it first renders
   it into a pool image); `release_image` while borrowed
   (`ImageBorrowed`), so that a give-back, with its value, is the only
-  way out of a loan; a ninth borrow (`TooManyBorrowed`). A producer
-  that swaps gives back, then borrows.
+  way out of a loan; a ninth borrow (`TooManyBorrowed`). A caller
+  that swaps gives back, then borrows. Code that holds images through
+  `spinext-core`'s trait leaves outside images to whoever lent them.
 - **Held until replaced**, not only while seen: a frame that redraws
   its damage may read the image in any later frame.
 - **The kernel.** The outside blocks sit between markers of their
@@ -297,13 +340,14 @@ derives the damage.**
   The outside form holds every block, so an outside image under a map
   needs nothing more: the map gives the coordinates, these blocks the
   loads. design/029 owns the map blocks and their form; this design
-  owns the outside blocks and theirs. Until design/029 is built the
-  outside form is the image form plus these blocks. Each lower form's
-  source, stripped of the higher blocks, keeps its stored hash.
+  owns the outside blocks and theirs. Four forms, in both designs.
+  Until design/029 is built the outside form is the image form plus
+  these blocks. Each lower form's source, stripped of the higher
+  blocks, keeps its stored hash.
 - **What other pixels pay.** A frame that *names* a borrowed image
-  runs the outside form on every tile. The bound is 1.05 of the form
-  below, so with design/024's own 1.05 a pixel of plain content may
-  pay up to 1.10; above, tiles are split as design/024 Q10.
+  runs the outside form on every tile. One bound, the same as
+  design/029's: above 1.05 of the plain form's composite time on its
+  other pixels, tiles are split as design/024 Q10.
 
 ### 6. The layer above, and the toy kernel
 
@@ -329,7 +373,7 @@ is OQ-74.
 | | Metal | Vulkan |
 |---|---|---|
 | Taking and returning a texture | nothing encoded | a transfer of ownership from and to `QUEUE_FAMILY_EXTERNAL` or `QUEUE_FAMILY_FOREIGN_EXT`, in Spinext's command buffers: give-back is a small submit, which is why it returns a value |
-| The release object | the shared event of section 1 | design/026's one timeline semaphore in a process; for a client, a sync file or a Zircon event named in the submit's signal list |
+| The release object | the public event of section 1 | design/026's one timeline semaphore in a process; for a client, a sync file or a Zircon event named in the submit's signal list |
 | One of 8 textures by index | an array of textures | indexing that differs by pixel is an optional feature (memory); the fallback is a switch over 8 fixed bindings |
 
 ## Steps
@@ -340,9 +384,9 @@ for the owner. o2 needs branch `spinext-opaque` (D-130) merged.
 | Step | Does | Must pass |
 |---|---|---|
 | o1 | `spinext-core`: `Paint::pixels_reading`; the new error variants | equal to a count from R50's weights on generated paints, m = 0 to 8 |
-| o2 | Pure types, no GPU. In `spinext-core`, the *latch*: pending contents and points in; take, skip, damage and give-back out. In `spinext-metal`'s model: a copy as an upload with a source; borrowed and given back; done values | predictions 2 to 4 with scripted points and completions; a copy keeps order with uploads on both sides and a growth pending; the model's existing tests unchanged |
-| o0 | Probe, never merged: the copy's time; `composite` reading from 1 and 8 normalized textures, one from an IOSurface, against the pool; the cost of the signal a command buffer | each ratio with its interval |
-| o3 | `metal`: the shared event; `copy_into_images`; a test producer on a second queue whose event the test sets | bytes equal `cpu`'s for each format, all 256 values a channel; predictions 1, 5, 6 |
+| o2 | Pure types, no GPU. In `spinext-core`, the *latch*: pending updates, points and refused frames in; take, skip, copy, damage and give-back out. In `spinext-metal`'s model: a copy as an upload with a source; borrowed and given back; done values | predictions 2 to 4 with scripted points and completions; a copy keeps order with uploads on both sides and a growth pending; the model's existing tests unchanged |
+| o0 | Probe, never merged: the copy's time; `composite` reading from 1 and 8 normalized textures, one from an IOSurface, against the pool; the cost of the signal a command buffer; a long command buffer then a short one that shares nothing, the private event read from the CPU (evidence of the order, not proof) | each ratio with its interval |
+| o3 | `metal`: the two events and `publish`; `copy_into_images`; a test producer on a second queue whose event the test sets | bytes equal `cpu`'s for each format, all 256 values a channel; predictions 1, 5, 6 |
 | o4 | `crates/render`: capability, hand-over, version record, damage (needs step i6) | inside the damage equal to a full render after a partial change, m = 0 and 3 |
 | o5 | In place: the four calls, the outside form | check 15's frames with every image borrowed give `cpu`'s bytes; the hashes; prediction 7 |
 
@@ -370,10 +414,10 @@ it must change stops and names it.
 | 1 | Frames with copied or in-place images give `cpu`'s bytes for the same texels | a byte differs |
 | 2 | Under any order of ready points, no older content is drawn after a newer one | one is |
 | 3 | Every content handed over is given back: taken, skipped or released | one is not |
-| 4 | With contents skipped, pixels inside the damage equal a full render's and none outside differs | either fails |
-| 5 | A release reaches a producer with no call made on the renderer after the commit | the test's wait on the point times out |
+| 4 | With contents skipped and frames refused, pixels inside the damage equal a full render's and none outside differs | either fails |
+| 5 | The public event never reaches a value while a command buffer at or below it runs, with completions delivered in any order (the model); on `metal`, a release reaches a waiting producer with the loop idle | either fails |
 | 6 | A frame with no outside image: the stripped hashes are the stored ones, and no `frame_wall` or composite row is established slower, the signal included | a hash differs, or a row is slower in two comparisons (D-66) |
-| 7 | The outside form on frames of pool images only: composite within 1.05 of the image form [I] | above: tiles are split |
+| 7 | The outside form on frames with no outside image: composite within 1.05 of the plain form [I] | above: tiles are split |
 
 ## Portability notes
 
@@ -416,15 +460,21 @@ content, its source rectangle and its opaque word change together
 dropped: less delay; a client's order is no longer the screen's. (c)
 The frame is held until its content is ready.
 
-**Q3. How a release is signalled.** (a) By the GPU, on one shared
-event carrying the renderer's values (pick): it comes with nobody
-polling, cannot hold the queue, and answers OQ-64; one object more in
-the renderer. (b) By the layer above polling `completed()`: no event;
-a loop that must run on an idle screen.
+**Q3. How a release is published.** (a) The renderer writes its
+completed value, a prefix by design/014's rule, to a public event;
+the GPU's signal on a private event only wakes the loop (pick): safe
+whatever order the GPU signals in; the loop must be awake to publish,
+as it is anyway while a content is pending. (b) The GPU's signal is
+the release: no loop needed; safe only if Metal never lets a later
+signal pass an earlier command buffer, which no header says. (c) The
+layer above polls `completed()` and signals its clients: no event;
+nothing wakes it.
 
 **Q4. The forms, and when.** (a) Both designed; o1 and o2 now, copied
-when a producer exists, in place on its gate (pick), with the
-exception to design/024's prediction 5. (b) In place first: D-131's
+when a producer exists, in place on its gate (pick). With it comes
+the exception to design/024's prediction 5: one more dispatch a frame
+for every 8 outside textures that changed, or part of 8, where
+design/024 promised that dispatches do not grow with images. (b) In place first: D-131's
 direction, no copy; the protocol waits for the kernel work. (c)
 Copied only: no outside form; dispatches that grow with textures for
 ever.
@@ -432,7 +482,9 @@ ever.
 ## What approval covers
 
 This design with its picks and the Summary's four choices; the
-exception to design/024's prediction 5; steps o1 and o2 at once; o0,
+exception to design/024's prediction 5 (a dispatch more for every 8
+changed outside textures, where none was to grow with images); steps
+o1 and o2 at once; o0,
 o3 and o4 when a producer exists and o5 on its gate, each on its
 must-pass; OQ-72 to OQ-74 entered. Not covered: any change to
 `SPEC.md`, `COUNTERS.md`, Spinext's `Renderer` trait or an existing
@@ -442,8 +494,8 @@ GPU; a Vulkan port.
 ## Not known
 
 - The copy's own time, and every time on any other GPU.
-- Whether a signal encoded in a command buffer that fails is still
-  made; whether Metal orders two queues' use of one texture. The
-  design rests on neither.
+- In what order a queue's command buffers signal, whether a failed
+  one still signals, and whether Metal orders two queues' use of one
+  texture. The design rests on none of the three.
 - How Flatland's two APIs define the moment each fence fires, beyond
   what FN records; section 6 does not depend on it.
