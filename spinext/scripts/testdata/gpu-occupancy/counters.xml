@@ -1,0 +1,37 @@
+<?xml version="1.0"?>
+<!-- Made up by hand; no recording. -->
+<trace-query-result>
+<node xpath='//trace-toc[1]/run[1]/data[1]/table[1]'><schema name="gpu-counter-value" documentation="made up"><col><mnemonic>timestamp</mnemonic><name>timestamp</name><engineering-type>event-time</engineering-type></col><col><mnemonic>counter-id</mnemonic><name>counter-id</name><engineering-type>uint32</engineering-type></col><col><mnemonic>value</mnemonic><name>value</name><engineering-type>fixed-decimal</engineering-type></col><col><mnemonic>sample-index</mnemonic><name>sample-index</name><engineering-type>uint32</engineering-type></col></schema><row><event-time id="1" fmt="10500">10500</event-time><uint32 id="2" fmt="0">0</uint32><fixed-decimal id="3" fmt="10">10</fixed-decimal><uint32 ref="2"/></row>
+<row><event-time ref="1"/><uint32 id="4" fmt="24">24</uint32><fixed-decimal ref="3"/><uint32 ref="2"/></row>
+<row><event-time id="5" fmt="11500">11500</event-time><uint32 ref="2"/><fixed-decimal id="6" fmt="90">90</fixed-decimal><uint32 id="7" fmt="1">1</uint32></row>
+<row><event-time ref="5"/><uint32 ref="4"/><fixed-decimal id="8" fmt="20">20</fixed-decimal><uint32 ref="7"/></row>
+<row><event-time id="9" fmt="12500">12500</event-time><uint32 ref="2"/><fixed-decimal id="10" fmt="30">30</fixed-decimal><uint32 id="11" fmt="2">2</uint32></row>
+<row><event-time ref="9"/><uint32 ref="4"/><fixed-decimal ref="10"/><uint32 ref="11"/></row>
+<row><event-time id="12" fmt="13500">13500</event-time><uint32 ref="2"/><fixed-decimal ref="6"/><uint32 id="13" fmt="3">3</uint32></row>
+<row><event-time ref="12"/><uint32 ref="4"/><fixed-decimal id="14" fmt="40">40</fixed-decimal><uint32 ref="13"/></row>
+<row><event-time id="15" fmt="20500">20500</event-time><uint32 ref="2"/><fixed-decimal id="16" fmt="50">50</fixed-decimal><uint32 id="17" fmt="4">4</uint32></row>
+<row><event-time ref="15"/><uint32 ref="4"/><fixed-decimal ref="16"/><uint32 ref="17"/></row>
+<row><event-time id="18" fmt="21500">21500</event-time><uint32 ref="2"/><fixed-decimal ref="6"/><uint32 id="19" fmt="5">5</uint32></row>
+<row><event-time ref="18"/><uint32 ref="4"/><fixed-decimal ref="16"/><uint32 ref="19"/></row>
+<row><event-time id="20" fmt="23500">23500</event-time><uint32 ref="2"/><fixed-decimal id="21" fmt="99">99</fixed-decimal><uint32 id="22" fmt="6">6</uint32></row>
+<row><event-time ref="20"/><uint32 ref="4"/><fixed-decimal ref="21"/><uint32 ref="22"/></row>
+<row><event-time id="23" fmt="24500">24500</event-time><uint32 ref="2"/><fixed-decimal ref="6"/><uint32 id="24" fmt="7">7</uint32></row>
+<row><event-time ref="23"/><uint32 ref="4"/><fixed-decimal ref="21"/><uint32 ref="24"/></row>
+<row><event-time id="25" fmt="26500">26500</event-time><uint32 ref="2"/><fixed-decimal id="26" fmt="70">70</fixed-decimal><uint32 id="27" fmt="8">8</uint32></row>
+<row><event-time ref="25"/><uint32 ref="4"/><fixed-decimal ref="26"/><uint32 ref="27"/></row>
+<row><event-time id="28" fmt="27500">27500</event-time><uint32 ref="2"/><fixed-decimal ref="6"/><uint32 id="29" fmt="9">9</uint32></row>
+<row><event-time ref="28"/><uint32 ref="4"/><fixed-decimal ref="26"/><uint32 ref="29"/></row>
+<row><event-time id="30" fmt="31000">31000</event-time><uint32 ref="2"/><fixed-decimal ref="21"/><uint32 id="31" fmt="10">10</uint32></row>
+<row><event-time ref="30"/><uint32 ref="4"/><fixed-decimal ref="21"/><uint32 ref="31"/></row>
+<row><event-time id="32" fmt="40500">40500</event-time><uint32 ref="2"/><fixed-decimal ref="6"/><uint32 id="33" fmt="11">11</uint32></row>
+<row><event-time ref="32"/><uint32 ref="4"/><fixed-decimal id="34" fmt="5">5</fixed-decimal><uint32 ref="33"/></row>
+<row><event-time id="35" fmt="41500">41500</event-time><uint32 ref="2"/><fixed-decimal ref="34"/><uint32 id="36" fmt="12">12</uint32></row>
+<row><event-time ref="35"/><uint32 ref="4"/><fixed-decimal ref="34"/><uint32 ref="36"/></row>
+<row><event-time id="37" fmt="42500">42500</event-time><uint32 ref="2"/><fixed-decimal ref="6"/><uint32 id="38" fmt="13">13</uint32></row>
+<row><event-time ref="37"/><uint32 ref="4"/><fixed-decimal id="39" fmt="8.0">8.0</fixed-decimal><uint32 ref="38"/></row>
+<row><event-time id="40" fmt="51500">51500</event-time><uint32 ref="4"/><fixed-decimal id="41" fmt="30.0">30.0</fixed-decimal><uint32 ref="4"/></row>
+<row><event-time id="42" fmt="53200">53200</event-time><uint32 ref="4"/><fixed-decimal id="43" fmt="60.0">60.0</fixed-decimal><uint32 ref="4"/></row>
+<row><event-time id="44" fmt="54500">54500</event-time><uint32 ref="4"/><fixed-decimal id="45" fmt="81.0">81.0</fixed-decimal><uint32 ref="4"/></row>
+<row><event-time id="46" fmt="55000">55000</event-time><uint32 ref="2"/><fixed-decimal id="47" fmt="1">1</fixed-decimal><uint32 ref="4"/></row>
+<row><event-time ref="46"/><uint32 ref="4"/><fixed-decimal id="48" fmt="0">0</fixed-decimal><uint32 ref="4"/></row></node>
+</trace-query-result>

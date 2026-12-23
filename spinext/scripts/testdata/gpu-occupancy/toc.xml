@@ -1,0 +1,6 @@
+<?xml version="1.0"?>
+<!-- Made up by hand; no recording. -->
+<trace-toc><run number="1"><info>
+<target><process type="launched" name="mine" pid="100" arguments="" return-exit-status="0" termination-reason="exit(0)"/></target>
+<summary><duration>0.001</duration><end-reason>Target app exited</end-reason></summary>
+</info><processes><process name="mine" pid="100"/><process name="hidden-name" pid="200"/></processes><data/></run></trace-toc>

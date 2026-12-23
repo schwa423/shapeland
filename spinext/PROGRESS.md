@@ -1192,3 +1192,4 @@ them are in the log below (search for "S2").
 - 2026-12-23 11:51 PST: op1's tests (`e21a4c0`) and t7 (`07cfa8d`) built and committed on their branches; they are checked together once the meadow branch lands. i6 starts (tests first).
 - 2026-12-23 11:53 PST: **The meadow merged** into `spinext` (`378bfc0`; full tier 11:01 to 11:52, 3,014 passed, 0 failed; my planted fault in the hero's track failed three tests). op1's and t7's planted faults were caught too; both are now in one full check on `spinext-opaque`.
 - 2026-12-23 12:04 PST: Josh: idling while timing ran was a waste. From now on reading and writing agents run during every timing run. Six parts start (`steps/day-1223.md`).
+- 2026-12-23 12:07 PST: **`gpu-occupancy.sh`** (D-132) built: occupancy per command buffer and encoder from the command line, other processes only counted; 12 reader tests pass. A recording costs 45 to 60 s; samples sometimes stop early, and the script says how many buffers were missed.

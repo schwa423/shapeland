@@ -595,6 +595,10 @@ section.
   Occupancy" as text (`spinext/reports/independent-dispatches.md`). Not
   built: a script for it, and the counter as a track in our own trace
   (needs the paired clocks of OQ-48).
+  2026-12-23: `spinext/scripts/gpu-occupancy.sh` (D-132) prints how full
+  the GPU was for each command buffer and encoder of a run, from Apple's
+  counters; dispatches inside one encoder cannot be told apart. A track of
+  it in our own traces is still open.
 - **OQ-18 — Native damage-render cost validation.** Does the damage-region
   render actually concentrate cost on damaged area, and how large is the
   per-frame fixed cost of whole-scene CPU-side processing? Relates to
