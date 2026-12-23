@@ -7,8 +7,10 @@ Run from anywhere: python3 spinext/spec-check/gen_fixtures.py
 
 Output: spinext/crates/spinext-testkit/fixtures/{prepare,raster,frame}.json,
 and the frames with group clips (R13, R48) in
-spinext/crates/spinext-testkit/fixtures-clip/frame-clip.json, a separate
-directory so that the existing loader and check-fixtures.sh do not see it.
+spinext/crates/spinext-testkit/fixtures-clip/frame-clip.json, and the
+frames with images (R49, R50) in
+spinext/crates/spinext-testkit/fixtures-image/frame-image.json, each in a
+directory of its own.
 The output is deterministic: a fixed-seed generator defined here (not
 Python's `random`), sorted keys, no timestamps. Every f64 is written as
 the 16 hex digits of its IEEE 754 bit pattern; target bytes are written
@@ -31,6 +33,7 @@ import proto  # noqa: E402
 
 OUT = os.path.normpath(os.path.join(HERE, '..', 'crates', 'spinext-testkit', 'fixtures'))
 OUT_CLIP = os.path.normpath(os.path.join(HERE, '..', 'crates', 'spinext-testkit', 'fixtures-clip'))
+OUT_IMAGE = os.path.normpath(os.path.join(HERE, '..', 'crates', 'spinext-testkit', 'fixtures-image'))
 MASK = (1 << 64) - 1
 IDENT = (1.0, 0.0, 0.0, 1.0)
 
@@ -460,21 +463,28 @@ def assert_contiguous(name, groups, insts):
         assert not at or at[-1] - at[0] + 1 == len(at), (name, 'R15', g, at)
 
 
-def frame_case(name, W, H, bg, rasters, groups, insts, damage, prev):
-    """rasters: list of (segs, rule). prev: bytes, row-major RGBA."""
-    assert_contiguous(name, groups, insts)
+def proto_frame(W, H, bg, rasters, groups, insts, damage=(), paints=()):
+    """The frame and the rasters as proto.render_full takes them."""
     pf = {
         'W': W, 'H': H, 'bg': bg,
         'groups': {g + 1: groups[g] for g in range(len(groups))},
         'instances': [{'raster': i['raster'], 'off': (i['dx'], i['dy']), 'color': i['color'],
                        'opacity': i['opacity'], 'clip': i['clip'], 'group': i['group']} for i in insts],
         'damage': damage,
+        'paints': list(paints),
     }
     rs = {k: (proto.raster_value(segs), rule) for k, (segs, rule) in enumerate(rasters)}
+    return pf, rs
+
+
+def frame_case(name, W, H, bg, rasters, groups, insts, damage, prev, images=(), paints=()):
+    """rasters: list of (segs, rule). prev: bytes, row-major RGBA."""
+    assert_contiguous(name, groups, insts)
+    pf, rs = proto_frame(W, H, bg, rasters, groups, insts, damage, paints)
     prev_px = {(x, y): tuple(prev[4 * (y * W + x):4 * (y * W + x) + 4]) for y in range(H) for x in range(W)}
     expected = {}
     for T in (4, 8, 16):
-        img, _ = proto.render_damage(pf, rs, prev_px, T)
+        img, _ = proto.render_damage(pf, rs, prev_px, T, dict(enumerate(images)))
         expected[str(T)] = bytes(c for y in range(H) for x in range(W) for c in img[(x, y)]).hex()
     return {
         'name': name, 'width': W, 'height': H, 'background': list(bg),
@@ -572,8 +582,8 @@ def gen_frames():
 # "dy": dy}, where k indexes "rasters" like an instance's raster. A group
 # is given here as (parent, opacity) or (parent, opacity, (k, dx, dy)).
 
-def clip_frame_case(name, W, H, bg, rasters, groups, insts, damage, prev):
-    case = frame_case(name, W, H, bg, rasters, groups, insts, damage, prev)
+def clip_frame_case(name, W, H, bg, rasters, groups, insts, damage, prev, images=(), paints=()):
+    case = frame_case(name, W, H, bg, rasters, groups, insts, damage, prev, images, paints)
     case['groups'] = [[g[0], g[1]] for g in groups]
     case['group_clips'] = [None if len(g) < 3 or g[2] is None else
                            {'raster': g[2][0], 'dx': g[2][1], 'dy': g[2][2]} for g in groups]
@@ -741,6 +751,343 @@ def gen_clip_frames():
     return cases
 
 
+# ------------------------------------------------------------ image frames
+#
+# A clip frame case as above, plus "images", each {"width", "height",
+# "kind": "color" or "coverage", "opaque", "texels"} with the texels as a
+# hex string, row-major, 4 bytes a colour texel and 1 a coverage texel, no
+# padding; and "paints", each {"instance": k, "image": index into
+# "images", "source": [u0, v0, u1, v1], "origin": [ax, ay], "m"}, in
+# increasing instance order (R14).
+
+def image_frame_case(name, W, H, bg, rasters, groups, insts, damage, prev, images, paints):
+    case = clip_frame_case(name, W, H, bg, rasters, groups, insts, damage, prev, images, paints)
+    case['images'] = [{'width': i['W'], 'height': i['H'], 'kind': i['kind'], 'opaque': i['opaque'],
+                       'texels': bytes(b for t in i['texels'] for b in t).hex()} for i in images]
+    case['paints'] = [{'instance': p['instance'], 'image': p['image'], 'source': list(p['source']),
+                       'origin': list(p['origin']), 'm': p['m']} for p in paints]
+    return case
+
+
+def paint(instance, image, source, origin, m=0):
+    return {'instance': instance, 'image': image, 'source': tuple(source), 'origin': tuple(origin), 'm': m}
+
+
+def whole(image):
+    return (0, 0, image['W'], image['H'])
+
+
+def rand_texel(rng):
+    """A colour texel: mostly premultiplied, one in four breaking R5."""
+    if rng.below(4) == 0:
+        return (rng.below(256), rng.below(256), rng.below(256), rng.pick([0, 40, 128, rng.below(256)]))
+    return rand_color(rng)
+
+
+def rand_image(rng, W, H, kind, opaque=False):
+    n = W * H
+    if kind == 'color':
+        data = bytes(b for _ in range(n) for b in rand_texel(rng))
+    else:
+        data = bytes(rng.pick([0, 255, rng.below(256), rng.below(256)]) for _ in range(n))
+    return proto.make_image(W, H, kind, opaque, data)
+
+
+def color_image(W, H, texels, opaque=False):
+    return proto.make_image(W, H, 'color', opaque, bytes(b for t in texels for b in t))
+
+
+def rand_paint(rng, k, images, W, H):
+    """A paint of instance k whose footprint is likely to meet the surface."""
+    n = rng.below(len(images))
+    im = images[n]
+    u0, v0 = rng.below(im['W']), rng.below(im['H'])
+    u1, v1 = rng.range(u0 + 1, im['W']), rng.range(v0 + 1, im['H'])
+    m = rng.pick([0, 0, 1, 1, 2, 3, rng.range(4, 8)])
+    S = 1 << m
+    return paint(k, n, (u0, v0, u1, v1), (rng.range(-S * (u1 - u0), W), rng.range(-S * (v1 - v0), H)), m)
+
+
+def in_group(groups, g, q):
+    """Whether q is g or inside it."""
+    while q != 0 and q != g:
+        q = groups[q - 1][0]
+    return q == g
+
+
+def group_as_image(rng, W, H, bg, rasters, groups, insts, images, paints, g):
+    """The frame P8 names: group g (1-based), its subgroups and their
+    instances replaced by one instance with a paint. Returns the parts of
+    that frame in image_frame_case's order (rasters, groups, insts, images,
+    paints) and the set of surface pixels where g's factor is not 255."""
+    pf, rs = proto_frame(W, H, bg, rasters, groups, insts, paints=paints)
+    buffers = {}
+    proto.render_full(pf, rs, dict(enumerate(images)), buffers)
+    at = [k for k, i in enumerate(insts) if in_group(groups, g, i['group'])]
+    assert at, 'P8 needs a group that holds instances'
+    first, count = at[0], len(at)
+    surface = [(x, y) for y in range(H) for x in range(W)]
+    isolated = {q for q in surface if (g,) + q in buffers}
+    drawn = [q for q in surface if q not in isolated or buffers[(g,) + q][1] != 0] or [(0, 0)]
+    x0, y0 = min(q[0] for q in drawn), min(q[1] for q in drawn)
+    x1, y1 = max(q[0] for q in drawn) + 1, max(q[1] for q in drawn) + 1
+    texels = [buffers[(g, x, y)][0] if (x, y) in isolated else tuple(rand_bytes(rng, 4))
+              for y in range(y0, y1) for x in range(x0, x1)]
+    parent, opacity = groups[g - 1][:2]
+    clip = groups[g - 1][2] if len(groups[g - 1]) > 2 else None
+    new_rasters = list(rasters)
+    if clip is None:
+        new_rasters.append((proto.prepare(rect_path(x0, y0, x1, y1), IDENT), 'nonzero'))
+        clip = (len(rasters), 0, 0)
+    kept = [k + 1 for k in range(len(groups)) if not in_group(groups, g, k + 1)]
+    renum = {0: 0}
+    renum.update({k: n + 1 for n, k in enumerate(kept)})
+    new_groups = [(renum[groups[k - 1][0]],) + tuple(groups[k - 1][1:]) for k in kept]
+    one = {'raster': clip[0], 'dx': clip[1], 'dy': clip[2], 'color': (0, 0, 0, 0), 'opacity': opacity,
+           'clip': (0, 0, W, H), 'group': renum[parent]}
+    outside = [dict(i, group=renum[i['group']]) if k not in at else None for k, i in enumerate(insts)]
+    new_insts = outside[:first] + [one] + outside[first + count:]
+    new_images = list(images) + [color_image(x1 - x0, y1 - y0, texels)]
+    new_paints = [p for p in paints if p['instance'] < first]
+    new_paints.append(paint(first, len(images), (0, 0, x1 - x0, y1 - y0), (x0, y0)))
+    new_paints += [dict(p, instance=p['instance'] - count + 1) for p in paints if p['instance'] >= first + count]
+    return (new_rasters, new_groups, new_insts, new_images, new_paints), isolated
+
+
+def rand_clipped(rng, groups, n_rasters):
+    """The groups of rand_tree, about half of them with a clip."""
+    return [(p, o, (rng.below(n_rasters), rng.range(-3, 3), rng.range(-3, 3))) if rng.below(2) else (p, o)
+            for p, o in groups]
+
+
+def rect_raster(x0, y0, x1, y1):
+    return proto.prepare(rect_path(x0, y0, x1, y1), IDENT), 'nonzero'
+
+
+def gen_image_frames():
+    cases = []
+    rng = Rng(0x5EED_1A)
+    white, nothing, slate = (255, 255, 255, 255), (0, 0, 0, 0), (40, 60, 80, 255)
+
+    def add(name, W, H, bg, rasters, groups, insts, images, paints, damage=None, prev=None):
+        damage = [(0, 0, W, H)] if damage is None else damage
+        prev = rand_bytes(rng, 4 * W * H) if prev is None else prev
+        c = image_frame_case(name, W, H, bg, rasters, groups, insts, damage, prev, images, paints)
+        cases.append(c)
+        return c
+
+    def pair(names, W, H, bg, one, other, damage=None):
+        """Two frames, each (rasters, groups, insts, images, paints), that
+        must give the same target."""
+        prev = rand_bytes(rng, 4 * W * H)
+        a, b = [add(n, W, H, bg, *f, damage=damage, prev=prev) for n, f in zip(names, (one, other))]
+        assert a['expected'] == b['expected'], names
+
+    # Example 9.11.
+    im911 = color_image(2, 1, [(200, 0, 0, 200), (0, 0, 100, 255)])
+    r42 = rect_raster(0, 0, 4, 2)
+    row = 'c80000c8' + '960019d6' + '32004bf1' + '000064ff'
+    c = add('9.11-over-nothing', 4, 2, nothing, [r42], [], [inst(0, nothing, 0)], [im911],
+            [paint(0, 0, (0, 0, 2, 1), (0, 0), 1)])
+    assert c['expected']['4'] == row * 2, c['expected']
+    c = add('9.11-opacity-128', 4, 2, white, [r42], [], [inst(0, nothing, 0, opacity=128)], [im911],
+            [paint(0, 0, (0, 0, 2, 1), (0, 0), 1)])
+    assert c['expected']['4'][8:16] == 'df94a1ff', c['expected']
+    c = add('9.11-coverage', 1, 1, nothing, [rect_raster(0, 0, 1, 1)], [], [inst(0, (0, 0, 0, 128), 0)],
+            [proto.make_image(1, 1, 'coverage', data=bytes((96,)))], [paint(0, 0, (0, 0, 1, 1), (0, 0))])
+    assert c['expected']['4'] == '00000030', c['expected']
+
+    # Every enlargement, both kinds, images of unlike sides, the texel
+    # corner nearest the surface's middle at a pixel of it.
+    W, H = 7, 6
+    slope = (proto.prepare([('M', (-1.0, 2.25)), ('L', (9.0, -0.5)), ('L', (7.5, 7.0)), ('L', (0.25, 6.5)),
+                            ('Z',)], IDENT), 'nonzero')
+    cover = rect_raster(-1, -1, 9, 7)
+    for m in range(9):
+        S = 1 << m
+        images = [rand_image(rng, 3, 2, 'color', opaque=m % 3 == 2), rand_image(rng, 2, 3, 'coverage')]
+        add('m%d' % m, W, H, slate, [cover, slope], [],
+            [inst(0, nothing, 0, opacity=255 - 12 * m), inst(1, (30, 90, 20, 200), 0)], images,
+            [paint(0, 0, (0, 0, 3, 2), (4 - S, 3 - S), m), paint(1, 1, (0, 0, 2, 3), (3 - S, 2 - S), m)])
+
+    # Images of one texel and of one row or column.
+    images = [color_image(1, 1, [(10, 120, 40, 180)]), proto.make_image(1, 1, 'coverage', data=bytes((77,))),
+              rand_image(rng, 5, 1, 'color'), rand_image(rng, 1, 6, 'coverage')]
+    add('one-texel-and-one-line', 11, 8, white, [rect_raster(0, 0, 11, 8)], [],
+        [inst(0, nothing, 0), inst(0, (0, 0, 90, 220), 0), inst(0, nothing, 0),
+         inst(0, (120, 0, 0, 160), 0), inst(0, (0, 0, 0, 255), 0)], images,
+        [paint(0, 0, (0, 0, 1, 1), (1, 1), 2), paint(1, 1, (0, 0, 1, 1), (3, 2), 1),
+         paint(2, 2, (0, 0, 5, 1), (0, 5), 1), paint(3, 3, (0, 0, 1, 6), (9, -1), 1),
+         paint(4, 1, (0, 0, 1, 1), (10, 7), 0)])
+
+    # Source rectangles inside an atlas whose other texels are as unlike
+    # them as can be, against images that hold those texels alone (R46).
+    W, H = 10, 7
+    cells = [(1, 1, 4, 3), (5, 1, 6, 4), (1, 4, 3, 6)]  # source rectangles
+    split = {}
+    for kind in ('color', 'coverage'):
+        alone = [rand_image(rng, u1 - u0, v1 - v0, kind) for u0, v0, u1, v1 in cells]
+        atlas = [((255, 0, 255, 0) if (u + v) % 2 else (0, 255, 0, 255)) if kind == 'color' else (255 * ((u + v) % 2),)
+                 for v in range(7) for u in range(7)]
+        for (u0, v0, u1, v1), im in zip(cells, alone):
+            for v in range(v0, v1):
+                for u in range(u0, u1):
+                    atlas[v * 7 + u] = im['texels'][(v - v0) * im['W'] + u - u0]
+        split[kind] = (proto.make_image(7, 7, kind, data=bytes(b for t in atlas for b in t)), alone)
+    insts = [inst(0, (90, 40, 10, 210), 0, opacity=255 - 30 * k) for k in range(4)]
+    places = [('color', 0, (0, 0), 1), ('color', 1, (6, -1), 2), ('coverage', 2, (1, 3), 1), ('coverage', 0, (6, 4), 0)]
+    base = [rect_raster(0, 0, W, H)]
+    atlases = [split['color'][0], split['coverage'][0]]
+    singles = [split['color'][1][0], split['color'][1][1], split['coverage'][1][2], split['coverage'][1][0]]
+    pair(('r46-atlas', 'r46-alone'), W, H, white,
+         (base, [], insts, atlases, [paint(k, 0 if kind == 'color' else 1, cells[n], o, m)
+                                     for k, (kind, n, o, m) in enumerate(places)]),
+         (base, [], insts, singles, [paint(k, k, whole(singles[k]), o, m)
+                                     for k, (_, _, o, m) in enumerate(places)]))
+
+    # Footprints off every edge of the surface, one over all of it, one
+    # wholly outside, damage that leaves some pixels unwritten; an instance clip rectangle that cuts a footprint; a
+    # raster offset, which does not move the paint.
+    W, H = 11, 8
+    im = rand_image(rng, 3, 3, 'color')
+    spots = [(-7, 1), (3, -8), (8, 2), (2, 5), (30, 0), (4, 2)]
+    insts = [inst(0, nothing, 0, opacity=200) for _ in spots]
+    insts[5] = inst(0, nothing, 0, dx=5, dy=1, clip=(5, 3, 9, 7))
+    insts.append(inst(0, nothing, 0, dx=-20, dy=-20, opacity=60))
+    add('off-the-edges', W, H, white, [rect_raster(-4, -4, 40, 40)], [], insts, [im],
+        [paint(k, 0, whole(im), o, 2) for k, o in enumerate(spots)] + [paint(6, 0, whole(im), (-8, -9), 3)],
+        damage=[(0, 0, 3, 9), (4, 5, 12, 6)])
+
+    # Opacity at and next to its extremes, both kinds.
+    ops = [0, 1, 128, 254, 255]
+    images = [rand_image(rng, 2, 2, 'color'), rand_image(rng, 2, 2, 'coverage')]
+    add('opacity', 10, 6, (200, 180, 40, 255), [rect_raster(0, 0, 10, 6)], [],
+        [inst(0, (10, 0, 100, 240), 0, opacity=o) for o in ops + ops], images,
+        [paint(k, k // 5, (0, 0, 2, 2), (2 * (k % 5), 3 * (k // 5)), k // 5) for k in range(10)])
+
+    # The opaque mark: the same texels without and with it, over an opaque
+    # instance; the raster's last row covers half a pixel.
+    texels = [(200, 10, 0, 40), (0, 0, 0, 0), (30, 90, 255, 90), (255, 255, 255, 0), (0, 60, 0, 120), (9, 9, 9, 255)]
+    images = [color_image(3, 2, texels), color_image(3, 2, texels, opaque=True)]
+    for m in (0, 1):
+        w = 3 << m
+        c = add('opaque-mark-m%d' % m, 2 * w + 1, (2 << m) + 1, white,
+                [rect_raster(-1, 0, 20, 4), rect_raster(0, 0, 14, (2 << m) - 0.5)], [],
+                [inst(0, (0, 100, 0, 255), 0), inst(1, nothing, 0), inst(1, nothing, 0)], images,
+                [paint(1, 0, (0, 0, 3, 2), (0, 0), m), paint(2, 1, (0, 0, 3, 2), (w, 0), m)])
+        if m == 0:
+            assert c['expected']['4'][8 * 3:8 * 6] == 'c80a00ff' + '000000ff' + '1e5affff', c['expected']
+
+    # Texels that break R5: the clamp comes after filtering, so clamping
+    # each texel first would give other bytes.
+    texels = [(255, 40, 0, 0), (0, 0, 0, 255)]
+    bad, first = color_image(2, 1, texels), color_image(2, 1, [(0, 0, 0, 0), (0, 0, 0, 255)])
+    p = paint(0, 0, (0, 0, 2, 1), (0, 0), 1)
+    assert [proto.paint_value(p, bad, x, 0) for x in range(4)] != [proto.paint_value(p, first, x, 0) for x in range(4)]
+    add('clamp-after-filtering', 4, 2, white, [r42], [], [inst(0, nothing, 0)], [bad], [p])
+
+    # Even-odd rasters under paints of both kinds: a ring, and a disc whose
+    # second loop leaves partial coverage.
+    W, H = 10, 9
+    ring = (proto.prepare(rect_path(0.5, 0.5, 9.5, 8.25) + rect_path(3.0, 2.5, 7.0, 6.0), IDENT), 'evenodd')
+    loops = (proto.prepare(rounded_rect_path(1.0, 1.0, 9.0, 8.0, 3.0) + rect_path(4.5, 0.0, 10.0, 5.5), IDENT),
+             'evenodd')
+    images = [rand_image(rng, 4, 3, 'color'), rand_image(rng, 6, 5, 'coverage')]
+    add('even-odd', W, H, white, [ring, loops], [],
+        [inst(0, nothing, 0), inst(1, (110, 0, 60, 170), 0, dx=-1, opacity=230)], images,
+        [paint(0, 0, (0, 0, 4, 3), (-1, 0), 2), paint(1, 1, (0, 1, 6, 5), (-1, 0), 1)])
+
+    # Group clips and nested groups around and between paints: a clipped
+    # group passed through in part, an isolated group inside it, plain
+    # instances above and below.
+    W, H = 10, 8
+    disc = (proto.prepare(rounded_rect_path(0.5, 0.5, 9.5, 8.5, 3.0), IDENT), 'nonzero')
+    band = rect_raster(-1.0, 2.25, 12.0, 6.5)
+    images = [rand_image(rng, 5, 4, 'color'), rand_image(rng, 4, 4, 'coverage'), rand_image(rng, 3, 2, 'color', True)]
+    groups = [(0, 255, (0, 0, 0)), (1, 150, (1, 0, 0)), (1, 255), (0, 210)]
+    insts = [inst(1, (0, 80, 80, 160), 0), inst(2, nothing, 1), inst(1, (60, 0, 0, 90), 1, dy=1),
+             inst(2, (0, 0, 180, 230), 2), inst(2, nothing, 2, opacity=190), inst(2, nothing, 3, opacity=140),
+             inst(1, (20, 20, 0, 60), 1, dy=-2), inst(2, (150, 60, 0, 255), 4)]
+    add('groups-around-and-between', W, H, white, [disc, band, rect_raster(0, 0, W, H)], groups, insts, images,
+        [paint(1, 0, (0, 0, 5, 4), (-2, -1), 2), paint(3, 1, (0, 0, 4, 4), (1, 1), 1),
+         paint(4, 2, (0, 0, 3, 2), (4, 3), 1), paint(5, 2, (1, 0, 3, 2), (0, 0), 2),
+         paint(7, 1, (0, 1, 4, 4), (6, 5), 0)],
+        damage=[(0, 0, W, H)])
+
+    # P7: at m = 0 a paint's pixel is its texel, so the frame equals one
+    # with an instance a texel; R5 is broken by two texels, which the clamp
+    # mends. And a coverage image that holds a raster's coverage equals the
+    # raster.
+    W, H = 6, 4
+    texels = [rand_color(rng) for _ in range(6)]
+    texels[1], texels[4] = (250, 30, 90, 80), (1, 0, 0, 0)
+    im = color_image(3, 2, texels)
+    unit = rect_raster(0, 0, 1, 1)
+    r64 = rect_raster(0, 0, W, H)
+    pair(('p7-image', 'p7-instances'), W, H, white,
+         ([r64], [], [inst(0, nothing, 0, opacity=170)], [im], [paint(0, 0, (0, 0, 3, 2), (2, 1))]),
+         ([unit], [], [inst(0, tuple(min(b, t[3]) for b in t), 0, dx=2 + k % 3, dy=1 + k // 3, opacity=170)
+                       for k, t in enumerate(texels)], [], []))
+    W, H = 8, 7
+    glyph = (proto.prepare(rounded_rect_path(0.75, 0.25, 7.5, 6.6, 2.5) + rect_path(3.0, 2.25, 5.25, 9.0), IDENT),
+             'evenodd')
+    cov = proto.coverage(proto.raster_value(glyph[0]), 'evenodd', 0, W, 0, H)[0]
+    im = proto.make_image(W, H, 'coverage', data=bytes(cov[(x, y)] for y in range(H) for x in range(W)))
+    ink = inst(0, (20, 0, 70, 190), 0, opacity=240)
+    pair(('p7-coverage-image', 'p7-coverage-raster'), W, H, white,
+         ([rect_raster(0, 0, W, H)], [], [ink], [im], [paint(0, 0, (0, 0, W, H), (0, 0))]),
+         ([glyph], [], [ink], [], []))
+
+    # P8: a group against an image that holds its buffer. Every pixel's
+    # factor is below 255, so the whole targets are equal.
+    W, H = 7, 6
+    images = [rand_image(rng, 3, 3, 'color'), rand_image(rng, 4, 3, 'coverage')]
+    shapes = [(proto.prepare([('M', (0.3, 0.6)), ('C', (7.5, -2.0), (9.0, 6.0), (2.5, 6.4)), ('Z',)], IDENT),
+               'nonzero'),
+              rect_raster(1.5, -1.0, 6.25, 6.0),
+              (proto.prepare(rounded_rect_path(1.25, 0.5, 6.5, 6.75, 2.0), IDENT), 'nonzero')]
+    insts = [inst(1, (0, 60, 90, 130), 0), inst(0, (140, 10, 0, 180), 1), inst(1, nothing, 1, dx=1),
+             inst(0, (0, 0, 110, 200), 2, dx=2, dy=1, opacity=220), inst(1, (90, 90, 0, 255), 2),
+             inst(0, (0, 40, 0, 70), 0, dx=-2)]
+    paints = [paint(2, 0, (0, 0, 3, 3), (1, -1), 1), paint(4, 1, (0, 0, 4, 3), (0, 1), 1)]
+    for label, groups, g in (
+            ('plain', [(0, 128), (1, 180)], 1),
+            ('clipped', [(0, 200, (2, 0, 0)), (1, 255)], 1),
+            ('inside-isolated', [(0, 140, (2, 1, 0)), (1, 90)], 2)):
+        parts = (shapes, groups, insts, images, paints)
+        other, isolated = group_as_image(rng, W, H, white, *parts, g)
+        assert len(isolated) == W * H, label
+        pair(('p8-%s-group' % label, 'p8-%s-image' % label), W, H, white, parts, other)
+
+    # P9: an image that repeats every two texels, its origin moved by one
+    # period: new p(x + k, y + l) = old p(x, y), and the period makes the
+    # targets equal wherever the footprint reaches past the surface.
+    W, H = 7, 6
+    tile = [rand_texel(rng) for _ in range(4)]
+    im = color_image(8, 8, [tile[2 * (v % 2) + u % 2] for v in range(8) for u in range(8)])
+    parts = [([rect_raster(0, 0, W, H)], [], [inst(0, nothing, 0, opacity=250)], [im],
+              [paint(0, 0, (0, 0, 8, 8), o, 1)]) for o in ((-2, -3), (-6, -7))]
+    pair(('p9-origin', 'p9-moved'), W, H, white, *parts)
+
+    # Random frames: groups, clips, damage, and a paint on most instances.
+    for n in range(4):
+        W, H = rng.range(5, 10), rng.range(5, 9)
+        rasters = [rand_fill(rng, rng.pick([5.0, 9.0])) for _ in range(rng.range(1, 2))] + [rect_raster(0, 0, W, H)]
+        groups, insts = rand_tree(rng, rng.range(3, 6), 3, len(rasters), W, H)
+        groups = rand_clipped(rng, groups, len(rasters))
+        images = [rand_image(rng, rng.range(1, 5), rng.range(1, 5), kind, opaque)
+                  for kind, opaque in (('color', False), ('coverage', False), ('color', True))]
+        paints = []
+        for k, i in enumerate(insts):
+            if rng.below(4) != 0:
+                paints.append(rand_paint(rng, k, images, W, H))
+                if rng.below(2) == 0:
+                    i.update(raster=len(rasters) - 1, dx=0, dy=0)
+        add('random-%02d' % n, W, H, rand_color(rng), rasters, groups, insts, images, paints,
+            damage=rand_damage(rng, W, H))
+    return cases
+
+
 # ------------------------------------------------------------------ output
 
 def write(name, cases, out=OUT):
@@ -754,6 +1101,7 @@ def write(name, cases, out=OUT):
 def main():
     os.makedirs(OUT, exist_ok=True)
     os.makedirs(OUT_CLIP, exist_ok=True)
+    os.makedirs(OUT_IMAGE, exist_ok=True)
     prep = gen_prepare()
     raster = gen_raster(prep)
     frames = gen_frames()
@@ -762,6 +1110,8 @@ def main():
         print('%s: %d cases, %d bytes' % (name, n, size))
     n, size = write('frame-clip.json', gen_clip_frames(), OUT_CLIP)
     print('fixtures-clip/frame-clip.json: %d cases, %d bytes' % (n, size))
+    n, size = write('frame-image.json', gen_image_frames(), OUT_IMAGE)
+    print('fixtures-image/frame-image.json: %d cases, %d bytes' % (n, size))
 
 
 if __name__ == '__main__':

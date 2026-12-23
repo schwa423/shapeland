@@ -1,6 +1,6 @@
 # Copyright 2026 the Shapeland Authors
 # SPDX-License-Identifier: Apache-2.0 OR MIT
-"""Prototype of SPEC.md sections 3 to 7: part of the test kit and the source
+"""Prototype of SPEC.md sections 3 to 7, images (R49) included: part of the test kit and the source
 of the conformance fixtures. Where it and SPEC.md disagree, SPEC.md wins;
 design/003-spinext.md, "Fixtures from the prototype", says what happens then.
 """
@@ -256,12 +256,132 @@ def over(dst, src):
     return tuple(src[k] + div255(dst[k] * (255 - src[3])) for k in range(4))
 
 
-def render_full(frame, rasters):
+# Images and paints. An image is a dict: W, H, kind ('color' or 'coverage'),
+# opaque (the mark), texels (a row-major list of byte tuples, four bytes a
+# colour texel, one a coverage texel). A paint is a dict: instance, image,
+# source (u0, v0, u1, v1), origin (ax, ay), m.
+
+IMAGE_SIDE_LIMIT = 8192
+IMAGE_TEXEL_LIMIT = 1 << 25
+ENLARGEMENT_LIMIT = 8
+ORIGIN_LIMIT = 1 << 20
+
+
+def make_image(W, H, kind, opaque=False, data=None):
+    """R49, with R7's limits. data: the texels' bytes, row by row; without
+    it every texel is zero. SPEC.md gives the mark to colour images only."""
+    if not (1 <= W <= IMAGE_SIDE_LIMIT and 1 <= H <= IMAGE_SIDE_LIMIT):
+        raise SpecError("image side out of range")
+    if W * H > IMAGE_TEXEL_LIMIT:
+        raise SpecError("too many texels")
+    assert kind == 'color' or (kind == 'coverage' and not opaque)
+    n = 4 if kind == 'color' else 1
+    if data is None:
+        data = bytes(n * W * H)
+    if len(data) != n * W * H:
+        raise SpecError("image bytes")
+    return {'W': W, 'H': H, 'kind': kind, 'opaque': opaque,
+            'texels': [tuple(data[k:k + n]) for k in range(0, len(data), n)]}
+
+
+def check_paints(frame, images):
+    """R7's checks of a frame's paints, in its order."""
+    last = -1
+    for p in frame.get('paints', []):
+        k = p['instance']
+        if not 0 <= k < len(frame['instances']):
+            raise SpecError("paint: no such instance")
+        if k <= last:
+            raise SpecError("paint: instance order")
+        last = k
+        if p['image'] not in images:
+            raise SpecError("paint: unknown image")
+        im = images[p['image']]
+        u0, v0, u1, v1 = p['source']
+        if not (0 <= u0 < u1 <= im['W'] and 0 <= v0 < v1 <= im['H']):
+            raise SpecError("paint: source rectangle")
+        if not 0 <= p['m'] <= ENLARGEMENT_LIMIT:
+            raise SpecError("paint: enlargement")
+        if abs(p['origin'][0]) > ORIGIN_LIMIT or abs(p['origin'][1]) > ORIGIN_LIMIT:
+            raise SpecError("paint: origin")
+
+
+def footprint(paint):
+    """R50: the footprint as (x0, y0, x1, y1)."""
+    S = 1 << paint['m']
+    ax, ay = paint['origin']
+    u0, v0, u1, v1 = paint['source']
+    return ax, ay, ax + S * (u1 - u0), ay + S * (v1 - v0)
+
+
+def paint_axis(k, origin, S, lo, hi):
+    """R50 along one axis, for pixel k and the source range [lo, hi):
+    nx, i, wx, U0, U1 (or ny, j, wy, V0, V1)."""
+    def clamp(c, n):
+        return min(max(c, 0), n - 1)
+
+    n = 2 * (k - origin) + 1 - S
+    i = n // (2 * S)
+    w = n - 2 * S * i
+    return n, i, w, lo + clamp(i, hi - lo), lo + clamp(i + 1, hi - lo)
+
+
+def weigh(S, wx, wy, t00, t10, t01, t11):
+    """R50's numerator for one byte: t00 is t(U0, V0), t10 is t(U1, V0)."""
+    D = 2 * S
+    return ((D - wx) * (D - wy) * t00 + wx * (D - wy) * t10
+            + (D - wx) * wy * t01 + wx * wy * t11 + 2 * S * S)
+
+
+def finish_paint(image, p):
+    """R50's last two steps: the opaque mark, then the clamp to alpha."""
+    if image['kind'] == 'coverage':
+        return p
+    r, g, b, a = p
+    if image['opaque']:
+        a = 255
+    return min(r, a), min(g, a), min(b, a), a
+
+
+def filter_paint(paint, image, x, y):
+    """R50's p_c for every byte, before its last two steps."""
+    S = 1 << paint['m']
+    u0, v0, u1, v1 = paint['source']
+    _, _, wx, U0, U1 = paint_axis(x, paint['origin'][0], S, u0, u1)
+    _, _, wy, V0, V1 = paint_axis(y, paint['origin'][1], S, v0, v1)
+    t, W = image['texels'], image['W']
+    corners = zip(t[V0 * W + U0], t[V0 * W + U1], t[V1 * W + U0], t[V1 * W + U1])
+    return tuple(weigh(S, wx, wy, *c) // (4 * S * S) for c in corners)
+
+
+def paint_value(paint, image, x, y):
+    """R50: the paint's value at surface pixel (x, y)."""
+    return finish_paint(image, filter_paint(paint, image, x, y))
+
+
+def scale(color, s):
+    return tuple(div255(c * s) for c in color)
+
+
+def paint_source(kind, p, cov, opacity, color):
+    """R38 for an instance with a paint of value p."""
+    if kind == 'color':
+        return scale(p, div255(cov * opacity))
+    return scale(color, div255(div255(cov * p[0]) * opacity))
+
+
+def render_full(frame, rasters, images=None, buffers=None):
     """frame: dict W,H,bg,instances[{raster,off,color,opacity,clip,group}],
     groups{g:(parent,opacity)} or {g:(parent,opacity,(raster,dx,dy))} for a
-    group with a clip (R13). rasters: name -> (rv, rule)."""
+    group with a clip (R13), and optionally paints (R50), a list as R14
+    orders it. rasters: name -> (rv, rule). images: name -> make_image's
+    dict. buffers, a dict, receives {(g, x, y): (t, f_g)} for every group
+    closed with a buffer (R40 step 4)."""
     W, H = frame['W'], frame['H']
     groups = frame.get('groups', {})
+    images = {} if images is None else images
+    check_paints(frame, images)
+    paints = {p['instance']: p for p in frame.get('paints', [])}
 
     def chain(g):
         c = []
@@ -303,15 +423,17 @@ def render_full(frame, rasters):
             pushed = []  # for each open group: (pushed a buffer, f_g)
 
             def close():
-                path.pop()
+                g = path.pop()
                 was_pushed, f = pushed.pop()
                 if not was_pushed:
                     return  # passed through (R40 step 4)
                 buf = stack.pop()
+                if buffers is not None:
+                    buffers[(g, x, y)] = (buf, f)
                 buf = tuple(div255(c * f) for c in buf)
                 stack[-1] = over(stack[-1], buf)
 
-            for inst, cv in zip(frame['instances'], covs):
+            for k_inst, (inst, cv) in enumerate(zip(frame['instances'], covs)):
                 want = chain(inst['group'])
                 # leave groups not in want
                 k = 0
@@ -334,8 +456,17 @@ def render_full(frame, rasters):
                     cov = cv[(x - ox, y - oy)]
                 else:
                     cov = 0
-                s = div255(cov * inst['opacity'])
-                src = tuple(div255(c * s) for c in inst['color'])
+                paint = paints.get(k_inst)
+                if paint is None:
+                    s = div255(cov * inst['opacity'])
+                    src = tuple(div255(c * s) for c in inst['color'])
+                else:
+                    fx0, fy0, fx1, fy1 = footprint(paint)
+                    if not (fx0 <= x < fx1 and fy0 <= y < fy1):
+                        cov = 0  # R37's cut to the footprint
+                    image = images[paint['image']]
+                    src = paint_source(image['kind'], paint_value(paint, image, x, y), cov,
+                                       inst['opacity'], inst['color'])
                 stack[-1] = over(stack[-1], src)
             while path:
                 close()
@@ -361,8 +492,8 @@ def grow(rects, T, W, H):
     return out
 
 
-def render_damage(frame, rasters, prev, T):
-    full = render_full(frame, rasters)
+def render_damage(frame, rasters, prev, T, images=None):
+    full = render_full(frame, rasters, images)
     w = grow(frame['damage'], T, frame['W'], frame['H'])
     out = dict(prev)
     for p in w:
