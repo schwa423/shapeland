@@ -145,7 +145,8 @@ section.
   same kind of object as the blur pyramids cached by Flatland's effects
   work (fxr/2025542), so one cache of derived images could serve both.
   Status: **Open**.
-
+  Images are answered by design/024 (D-116), for whole-pixel placement
+  and enlargement by powers of two; gradients stay open.
 - **OQ-26 — Experimental paint stages in Spinext (lighting, materials).**
   Spinext's stages before compositing produce, per pixel, an ordered
   list of layers with coverage; everything about colour happens after.
@@ -854,12 +855,31 @@ section.
   effect falls in.
 - **OQ-51 — An image item in the abstraction and in Spinext:** exact
   or to a tolerance; SPEC R12 and R40; atlases; whether e7 widens it.
+  Status: **Resolved** by design/024 (D-116): exact, in integers, at
+  whole pixels and enlarged by powers of two. Whether e7 widens it stays
+  with that step.
 - **OQ-52 — May a closed-form coverage function be a paint,** like a
   gradient? It would give tier 0 back "no target".
 - **OQ-53 — A renderer's capabilities:** groups, clips, image item.
+  The image item's part is answered by design/024 (D-116).
 - **OQ-54 — What an effect's owner may learn:** frame timing against
   kept targets; whether a fallback is reported.
 - **OQ-55 — What a per-tile raster's conformance is:** its coverage
   bytes, or a raster value recomputed for the test.
 - **OQ-56 — A coverage pool in pages under a 128 MiB binding:** page
   size, how the blend selects a binding, what it costs.
+- **OQ-57 — Slots when a frame issues several renders:** design/024
+  section 2 proposes one slot a frame, as design/025.
+- **OQ-58 — How a pass outside the renderer works on pool images:**
+  compute over the buffer, or textures with a copy each way; decided
+  with i0's figures, design/022's e1 and e2, and the first tiler run.
+- **OQ-59 — Drawing a blur's input small (pinned by Josh, 2026-12-22).**
+  design/022's Q7 fell to (A), the full-size render then halved, because
+  (B), rasterizing at the working scale, fails the 4/255 bound: up to 21
+  where strokes cross and 71 at abutting tiles (D-114). (A) is accepted
+  for the first build; drawing small is the obvious optimization, since
+  it saves the full-size render, the halving passes and most of the kept
+  memory. To try: rendering one or two levels finer than the working
+  scale and halving the rest; (B) only for content without crossing or
+  abutting edges; a bound judged by eye in place of 4/255. Status:
+  **Open**; revisit once `Blur` works in the demo (design/022 step e6).
