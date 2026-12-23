@@ -16,7 +16,8 @@
 //!   runs of a block on each side, the block's difference in the row
 //!   `frame_cpu` from the traced runs' own `summary.tsv` is set beside the
 //!   judged table's: [`reproduction`]. The root slice's `host_cpu_us` is
-//!   never used.
+//!   never used. A table that is itself a traced comparison's (a row's
+//!   verdict is [`Verdict::Traced`]) is refused: nothing in it is judged.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::BufReader;
@@ -26,7 +27,7 @@ use super::CmdResult;
 use super::file::TraceFile;
 use super::summary::{SummaryRow, an_item, summarize};
 use crate::checksum::{Checksum, checksum_file};
-use crate::compare::CompareFile;
+use crate::compare::{CompareFile, Verdict};
 use crate::stats::median;
 use crate::tsv::{
     SampleRecord, SamplesFile, SummaryFile, SummaryRecord, TsvError, escape, field, opt_field,
@@ -341,7 +342,9 @@ pub fn parse_args(args: &[String]) -> Result<DiffArgs, String> {
 
 /// The subcommand: reads both sides' traces, writes [`table`] to `--out`,
 /// gives a line for each of the first `--top` rows (signs always), then
-/// [`pointers`], then with `--judged` the reproduction lines.
+/// [`pointers`], then with `--judged` the reproduction lines. A judged
+/// table that is a traced comparison's is an error, before anything is
+/// written.
 pub fn command(args: &[String]) -> CmdResult {
     let args = parse_args(args).map_err(super::bad_arguments)?;
     run(&args).map_err(super::failed)
@@ -355,6 +358,13 @@ fn run(args: &DiffArgs) -> Result<Vec<String>, String> {
         Some(path) => {
             let file = read(path, CompareFile::read)?
                 .ok_or_else(|| format!("{}: not there", path.display()))?;
+            if file.rows.iter().any(|r| r.verdict == Verdict::Traced) {
+                return Err(format!(
+                    "{}: a traced comparison, which judges nothing; --judged takes one of runs \
+                     without a trace",
+                    path.display()
+                ));
+            }
             Some((file, checksum_file(path)?))
         }
         None => None,

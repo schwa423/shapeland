@@ -179,7 +179,6 @@ const RENDER: [&str; 6] = [
 /// batch call's or `render_call`'s, and `render_call` has a render's
 /// slices and no other; in the others a render's lie under `frame`.
 #[test]
-#[ignore = "t2"]
 fn the_renderers_slices_in_a_run() {
     if std::env::var("SPINEXT_REQUIRE_METAL").as_deref() != Ok("1") {
         eprintln!("the_renderers_slices_in_a_run skipped: set SPINEXT_REQUIRE_METAL=1 to run it");
@@ -306,7 +305,6 @@ fn save(path: &str, write: impl FnOnce(&mut Vec<u8>)) {
 /// and no table written. The same command with the same figures judged
 /// from runs without a trace prints its rows.
 #[test]
-#[ignore = "t2"]
 fn trace_diff_refuses_a_traced_judged_table() {
     let dir = Scratch::new("judged");
     for (side, us) in [("a", 100), ("b", 200)] {

@@ -106,7 +106,6 @@ fn rows() -> Vec<(String, String)> {
 /// `TRACE.md`'s rows of the crate `metal`: all on the track `measure`,
 /// each once, paths and arguments those of [`rows`].
 #[test]
-#[ignore = "t2"]
 fn trace_md_lists_the_renderers_rows() {
     let md = concat!(env!("CARGO_MANIFEST_DIR"), "/../../TRACE.md");
     let text = std::fs::read_to_string(md).unwrap();
@@ -175,14 +174,12 @@ fn nothing_is_recorded_unless_recording() {
 /// The slices of each kind of call, in order, with their arguments'
 /// names, are the list's, each inside its parent.
 #[test]
-#[ignore = "t2"]
 fn the_slices_of_each_call() {
     run_in_child("trace_sites/paths", TIMEOUT);
 }
 
 /// The arguments' values are the logs', the probe's and the token's.
 #[test]
-#[ignore = "t2"]
 fn the_arguments_are_the_logs() {
     run_in_child("trace_sites/arguments", TIMEOUT);
 }
@@ -190,7 +187,6 @@ fn the_arguments_are_the_logs() {
 /// N and 4N fills in one chain, drawn by N and 4N instances: the same
 /// slices.
 #[test]
-#[ignore = "t2"]
 fn slices_do_not_follow_fills_or_instances() {
     run_in_child("trace_sites/counts", TIMEOUT);
 }

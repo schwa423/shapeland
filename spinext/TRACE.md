@@ -28,6 +28,79 @@ slice is a diff of this file; a test holds the sites to it both ways
 | `timing` | `measure` | `frame/render_call` | - |
 | `timing` | `measure` | `frame/wait` | - |
 | `timing` | `measure` | `frame/release` | `items` |
+| `metal` | `measure` | `frame/build/full/commit/layer_commit/rasterize_all` | - |
+| `metal` | `measure` | `frame/build/full/commit/layer_commit/rasterize_all/flush` | `fills`, `chains`, `early`, `items` |
+| `metal` | `measure` | `frame/build/full/commit/layer_commit/rasterize_all/flush/settle` | - |
+| `metal` | `measure` | `frame/build/full/commit/layer_commit/rasterize_all/flush/plan` | - |
+| `metal` | `measure` | `frame/build/full/commit/layer_commit/rasterize_all/flush/write_tables` | `bytes` |
+| `metal` | `measure` | `frame/build/full/commit/layer_commit/rasterize_all/flush/encode` | - |
+| `metal` | `measure` | `frame/build/full/commit/layer_commit/rasterize_all/flush/encode/chain` | `fills` |
+| `metal` | `measure` | `frame/build/full/commit/layer_commit/rasterize_all/flush/submit` | `value` |
+| `metal` | `measure` | `frame/build/full/commit/layer_commit/rasterize_all/flush/clear` | - |
+| `metal` | `measure` | `frame/build/full/commit/layer_commit/rasterize_placed_all` | - |
+| `metal` | `measure` | `frame/build/full/commit/layer_commit/rasterize_placed_all/flush` | `fills`, `chains`, `early`, `items` |
+| `metal` | `measure` | `frame/build/full/commit/layer_commit/rasterize_placed_all/flush/settle` | - |
+| `metal` | `measure` | `frame/build/full/commit/layer_commit/rasterize_placed_all/flush/plan` | - |
+| `metal` | `measure` | `frame/build/full/commit/layer_commit/rasterize_placed_all/flush/write_tables` | `bytes` |
+| `metal` | `measure` | `frame/build/full/commit/layer_commit/rasterize_placed_all/flush/encode` | - |
+| `metal` | `measure` | `frame/build/full/commit/layer_commit/rasterize_placed_all/flush/encode/chain` | `fills` |
+| `metal` | `measure` | `frame/build/full/commit/layer_commit/rasterize_placed_all/flush/submit` | `value` |
+| `metal` | `measure` | `frame/build/full/commit/layer_commit/rasterize_placed_all/flush/clear` | - |
+| `metal` | `measure` | `frame/build/full/commit/layer_commit/rasterize_checked_all` | - |
+| `metal` | `measure` | `frame/build/full/commit/layer_commit/rasterize_checked_all/flush` | `fills`, `chains`, `early`, `items` |
+| `metal` | `measure` | `frame/build/full/commit/layer_commit/rasterize_checked_all/flush/settle` | - |
+| `metal` | `measure` | `frame/build/full/commit/layer_commit/rasterize_checked_all/flush/plan` | - |
+| `metal` | `measure` | `frame/build/full/commit/layer_commit/rasterize_checked_all/flush/write_tables` | `bytes` |
+| `metal` | `measure` | `frame/build/full/commit/layer_commit/rasterize_checked_all/flush/encode` | - |
+| `metal` | `measure` | `frame/build/full/commit/layer_commit/rasterize_checked_all/flush/encode/chain` | `fills` |
+| `metal` | `measure` | `frame/build/full/commit/layer_commit/rasterize_checked_all/flush/submit` | `value` |
+| `metal` | `measure` | `frame/build/full/commit/layer_commit/rasterize_checked_all/flush/clear` | - |
+| `metal` | `measure` | `frame/rasterize_all` | - |
+| `metal` | `measure` | `frame/rasterize_all/flush` | `fills`, `chains`, `early`, `items` |
+| `metal` | `measure` | `frame/rasterize_all/flush/settle` | - |
+| `metal` | `measure` | `frame/rasterize_all/flush/plan` | - |
+| `metal` | `measure` | `frame/rasterize_all/flush/write_tables` | `bytes` |
+| `metal` | `measure` | `frame/rasterize_all/flush/encode` | - |
+| `metal` | `measure` | `frame/rasterize_all/flush/encode/chain` | `fills` |
+| `metal` | `measure` | `frame/rasterize_all/flush/submit` | `value` |
+| `metal` | `measure` | `frame/rasterize_all/flush/clear` | - |
+| `metal` | `measure` | `frame/rasterize_placed_all` | - |
+| `metal` | `measure` | `frame/rasterize_placed_all/flush` | `fills`, `chains`, `early`, `items` |
+| `metal` | `measure` | `frame/rasterize_placed_all/flush/settle` | - |
+| `metal` | `measure` | `frame/rasterize_placed_all/flush/plan` | - |
+| `metal` | `measure` | `frame/rasterize_placed_all/flush/write_tables` | `bytes` |
+| `metal` | `measure` | `frame/rasterize_placed_all/flush/encode` | - |
+| `metal` | `measure` | `frame/rasterize_placed_all/flush/encode/chain` | `fills` |
+| `metal` | `measure` | `frame/rasterize_placed_all/flush/submit` | `value` |
+| `metal` | `measure` | `frame/rasterize_placed_all/flush/clear` | - |
+| `metal` | `measure` | `frame/render_call/validate` | - |
+| `metal` | `measure` | `frame/render_call/flush` | `fills`, `chains`, `early`, `items` |
+| `metal` | `measure` | `frame/render_call/flush/settle` | - |
+| `metal` | `measure` | `frame/render_call/flush/plan` | - |
+| `metal` | `measure` | `frame/render_call/flush/write_tables` | `bytes` |
+| `metal` | `measure` | `frame/render_call/flush/encode` | - |
+| `metal` | `measure` | `frame/render_call/flush/encode/chain` | `fills` |
+| `metal` | `measure` | `frame/render_call/flush/submit` | `value` |
+| `metal` | `measure` | `frame/render_call/flush/clear` | - |
+| `metal` | `measure` | `frame/render_call/frame_tables` | - |
+| `metal` | `measure` | `frame/render_call/place_items` | - |
+| `metal` | `measure` | `frame/render_call/encode` | `passes` |
+| `metal` | `measure` | `frame/render_call/encode/pass` | - |
+| `metal` | `measure` | `frame/render_call/submit` | `value` |
+| `metal` | `measure` | `frame/validate` | - |
+| `metal` | `measure` | `frame/flush` | `fills`, `chains`, `early`, `items` |
+| `metal` | `measure` | `frame/flush/settle` | - |
+| `metal` | `measure` | `frame/flush/plan` | - |
+| `metal` | `measure` | `frame/flush/write_tables` | `bytes` |
+| `metal` | `measure` | `frame/flush/encode` | - |
+| `metal` | `measure` | `frame/flush/encode/chain` | `fills` |
+| `metal` | `measure` | `frame/flush/submit` | `value` |
+| `metal` | `measure` | `frame/flush/clear` | - |
+| `metal` | `measure` | `frame/frame_tables` | - |
+| `metal` | `measure` | `frame/place_items` | - |
+| `metal` | `measure` | `frame/encode` | `passes` |
+| `metal` | `measure` | `frame/encode/pass` | - |
+| `metal` | `measure` | `frame/submit` | `value` |
 | `timing` | `counter` | `rasters_held` | - |
 | `timing` | `counter` | `flats_held` | - |
 | `timing` | `counter` | `flat_bytes_held` | - |
@@ -46,8 +119,32 @@ slice is a diff of this file; a test holds the sites to it both ways
 - `commit`: `prepared` and `segments` are the fills prepared for the
   frame and their segments; `placed` and `uploaded` are 0 under the first
   preparation, which has no `release_due` either.
-- `frame`'s self time holds what no slice covers: `flush_no_wait` of the
-  `apart` blocks, and the host's reads.
+- The renderer's slices lie under the call that runs them: the batch calls
+  under `layer_commit`, a render under `render_call`, and both directly
+  under `frame` in the blocks without those two (`render:glyph`,
+  `churn:glyph`), as is the `flush` of the `apart` blocks
+  (`flush_no_wait`).
+- `flush` is made by a flush that finds something to do. `fills`,
+  `chains` and `items` (cell runs) are its log's; `items` is 0 on a flush
+  of flat chains alone and counts the prepared chains' otherwise; `early`
+  is 1 for an early flush, else 0.
+- Under `flush`: `settle`, only with a compaction due, settles the pool,
+  which may wait for the GPU; `write_tables` writes the prepared and the
+  flat chains' tables, `bytes` their sum; `encode` has a `chain` a chain
+  with its `fills`; `submit` is the commit of the flush's own command
+  buffer, `value` its timeline value; `clear` empties the queues. A flush
+  that joins a render's command buffer has no `submit`, and a chunked
+  fill has neither `chain` nor `submit`. No block of the harness reaches
+  `frame/render_call/flush/submit`: it takes a stage selection below
+  `Place`.
+- A render's: `validate` the frame, `flush` if something is queued,
+  `frame_tables`, `place_items` (the place items and their candidates, of
+  every band), `encode` with a `pass` a pass (`passes`), and `submit`,
+  `value` the render's. Without a damaged tile only `validate`, the
+  `flush` and the `submit` of its command buffer.
+- `frame`'s self time holds what no slice covers: the host's reads and, in
+  the blocks without `render_call` and `wait`, the waits and the calls'
+  parts outside the renderer's slices.
 - Counters are recorded once a frame. The two of flats are 0 under the
   first preparation.
 
