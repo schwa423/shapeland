@@ -2288,6 +2288,13 @@ name = "shapeland-damage"
 version = "0.0.1"
 
 [[package]]
+name = "shapeland-effects"
+version = "0.0.1"
+dependencies = [
+ "shapeland-damage",
+]
+
+[[package]]
 name = "shapeland-frameloop"
 version = "0.0.1"
 dependencies = [
