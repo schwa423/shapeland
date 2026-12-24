@@ -251,3 +251,73 @@ assertions. `one_backdrop_region_by_default` turns round: all are drawn by defau
 - That Metal in fact returns no buffer when memory is short, rather than failing the command buffer or
   the system ending the process [I: the latter two are likelier on this platform].
 - The dispatch count of a small second render: taken from another scene's pan, not counted.
+
+## Second look
+
+At `4b3b35d2`. Reading and arithmetic only. "Line n" is the revised design's.
+
+**Not yet ready: one must-fix, the new scratch rule (line 71), with a two-sentence cure. After that and the
+small wording below, ready for the owner.**
+
+### The seven
+
+M1, M2, M4 and M5 are met. M3 is met in the reports, but its claim at line 53 is broken again by the
+scratch rule. M6 is met in what the owner is told; its cure is what is wrong below, and my own wording
+("charge the scratch once, the largest among those drawn") led there. M7 is met but for one test (below).
+
+**Unnamed shares hold.** Under a limit, `divide` gives an unnamed child at most its need and never more than
+its embedder has left, for any amount, and so on down. A client held to 10 passes keeps to 10 with a
+session of its own inside, and frosted panels pass only by number. The one way out left is the scratch.
+
+### M8. The scratch taken off the display before the bytes are divided (line 71)
+
+1. **It refuses ordinary blurs in embedded sessions, always.** `divide` never gives a child more than it
+   *needs* (`named.min(need)`, `need.min(equal)`) [R]. With scratch out of the need, a child with one
+   blur holds exactly that blur's images. "An effect whose scratch alone passes what its session holds is
+   refused" then refuses it wherever scratch is more than images. At m = 0 (sigma under 5) that is every
+   blur whose output is wider than its input is high [C]:
+
+   | Region, sigma 4 | Images | Scratch | In a session of its own |
+   |---|---|---|---|
+   | 100 × 40 | 50,400 | 53,856 | refused, with nearly all 6 areas free |
+   | 400 × 300 | 1,041,120 | 1,048,416 | refused |
+   | 40 × 100 | 50,400 | 42,336 | drawn |
+
+2. **One session can starve the others.** The scratch is taken from all before anyone is served, and no
+   limit named for the session covers it. A child named 2 areas can take up to nearly 2 more from its
+   embedder and siblings. It does so even if its effect is then refused for its images, since "any effect
+   of the scene" counts. This breaks "the embedder is served first" and
+   `a_greedy_session_loses_only_its_own`, and makes line 53 and the test of line 107 false: a sibling's
+   sigma changes what the others hold.
+3. **It is circular.** What a session holds depends on the scratch taken; which scratch counts depends on
+   what sessions hold. The text does not say which comes first.
+
+**Proposed, in place of the bold "Proposed" sentences:** "Each session is charged its effects' kept images
+and one scratch, the largest its own drawn effects need: an effect served after others is charged its
+images and only what its scratch adds to the largest before it. So the scratch counts within a session's
+need, its share and its named limit, the sum is never under what is held, and a session's large effect
+costs only itself."
+
+- It fits `serve` and `need` as they are: a running largest, and images summed plus the largest. No circle.
+- The table and Q4 stay right: they are of one session. Several sessions with effects each pay a scratch, a
+  little more than is held, never less.
+- Then change "charged once a display" (lines 71, 79, 99, 134, 145, 158) to "once a session".
+
+### Small, wording only
+
+- **Line 108, two clauses would fail as tests** [R]. Images are rounded out to 16 texels, beyond the charge
+  (`held_over`); scratch grows by at least a quarter (`grown_scratch`). Say: "bytes held pass the charge only
+  by the rounding to 16 texels, and scratch beyond the one charged is kept only while there is room". The
+  scratch charged a panel used to hide the rounding; for small chips it is a good part of the images.
+- **Lines 7 and 134.** By the table the second, fourth or fifth panel is refused, not "a second or a fourth".
+  "Up to four at a wide blur" is so at sigma 20 and 40; at 3840 × 2160 it is 3 at sigma 80 and 2 at 120 [C].
+  Q4 (b)'s "at any sigma" holds up to about 240 there, 120 at 1920 × 1080; say "at any sigma up to 120".
+- **Line 42.** design/025's sets are not in the renderer yet: today each image render takes one of two slots,
+  so the CPU waits long before 64. Add "once built; today a render waits from the third on".
+- **Appendix A.** Add `charged_and_held_as_a_blur` (`spinext-effects/tests/glass/cases.rs`; it reads
+  `own.effects`), and `crates/effects/tests/regions.rs` if `blur_charge` is split rather than kept as the sum.
+
+### The questions
+
+I now agree with all four picks: Q1 (a) with its price stated; Q2 (a); Q3 (a), which now holds since work goes
+the same way; Q4 (a), with the scratch charged once a session.

@@ -4,7 +4,7 @@ Amends: [design/022](022-effects.md): section 1 ("Allowances", "The fallback is 
 
 ## Summary
 
-**The effects code draws every effect it is asked to draw. No count, and no figure of time or area inside it, replaces an effect with its fallback. Before a frame is rendered it says what each effect costs, in figures that follow from the scene alone, and lists every effect it does not draw, with the reason. After the frame, what was in fact made and the GPU time of each frosted panel go to the display's owner only. A caller may set limits in the same figures, on itself or on a session it embeds. One built-in limit remains, on memory: 6 display areas of bytes. It still refuses a second or a fourth full-screen frosted panel, depending on the blur (section 4), and says so in the list.**
+**The effects code draws every effect it is asked to draw. No count, and no figure of time or area inside it, replaces an effect with its fallback. Before a frame is rendered it says what each effect costs, in figures that follow from the scene alone, and lists every effect it does not draw, with the reason. After the frame, what was in fact made and the GPU time of each frosted panel go to the display's owner only. A caller may set limits in the same figures, on itself or on a session it embeds. One built-in limit remains, on memory: 6 display areas of bytes. It still refuses a second, fourth or fifth full-screen frosted panel, depending on the blur (section 4), and says so in the list.**
 
 ## Terms
 
@@ -39,7 +39,7 @@ Goals: every place where cost changes a picture, settled; the report; a caller's
 | Kept images of effects not drawn, let go to make room | `make_room` | unchanged: it changes time, never a picture |
 | e1's rule (a path shadow over 0.5 ms° may not animate) and e8's (1 panel if a quarter costs over 1 ms°) | design/022, Steps | **struck**: times on one GPU. Only e8's is in code, as the 1 above |
 
-"Fixed-cost kernels only" (section 6) stays: it is about what time may reveal, not about load. design/025 sized its 64° sets a frame on 16 effects; past 64 renders a frame, a render waits for a set, as that design says.
+"Fixed-cost kernels only" (section 6) stays: it is about what time may reveal, not about load. design/025 sized its 64° sets a frame on 16 effects; past 64 renders a frame, a render waits for a set, as that design says once built (today a render waits from the third on).
 
 ### 2. What is reported, when, to whom
 
@@ -68,7 +68,7 @@ Goals: every place where cost changes a picture, settled; the report; a caller's
 
 Decided before rendering, from the charge: an effect that does not fit falls back in that frame, from the outside in, and is listed as `Memory`. On screen: the whole frame, with that effect's fallback.
 
-**The charge today is too high.** Each effect is charged a scratch of its own, though one scratch serves them all in turn and the code holds only the largest [R]. A full-screen panel's scratch is 0.7 to 2 display areas, so today's limit refuses where memory would do. **Proposed:** an effect is charged its kept images; the scratch is charged once a display, as the largest any effect of the scene needs, taken from the display's bytes before they are divided. An effect whose scratch alone passes what its session holds is refused and not counted.
+**The charge today is too high.** Each effect is charged a scratch of its own, though one scratch serves them all in turn and the code holds only the largest [R]. A full-screen panel's scratch is 0.7 to 2 display areas, so today's limit refuses where memory would do. **Proposed:** each session is charged its effects' kept images and one scratch, the largest its own drawn effects need: an effect served after others is charged its images and only what its scratch adds to the largest before it. So the scratch counts within a session's need, its share and its named limit, the sum is never under what is held, and a session's large effect costs only itself. The table is for one session.
 
 Full-screen frosted panels alone that fit in 6 display areas [C, from `blur_charge`; 3840 × 2160, and 1920 × 1080 within one]:
 
@@ -76,7 +76,7 @@ Full-screen frosted panels alone that fit in 6 display areas [C, from `blur_char
 |---|---|---|---|---|
 | Kept images a panel; scratch, in display areas | 2.02; 2.03 | 1.29; 1.03 | 1.12; 0.76 | 1.22; 0.82 |
 | Panels, each charged its own scratch (today) | 1 | 2 | 3 | 2 |
-| Panels, scratch charged once (proposed) | 1 | 3 | 4 | 4 |
+| Panels, scratch charged once a session (proposed) | 1 | 3 | 4 | 4 |
 
 - At sigma 4 a second panel misses by 0.03 of an area. A panel over a quarter of the display is charged about a quarter of these figures.
 - **On a 7680 × 4320 display a full-screen frosted panel is always refused, as `Size`:** its input passes the renderer's 2^25 texels an image. Listed, not hidden; lifting it belongs to the image item.
@@ -96,7 +96,7 @@ Full-screen frosted panels alone that fit in 6 display areas [C, from `blur_char
 
 | Step (each waits for the one before; Appendix A names the files) | What | Lines of source; of tests (estimates) |
 |---|---|---|
-| c1 | `shapeland-effects`: the records, limits in `decide`, the scratch charged once, who is told; tests first | 300; 400 |
+| c1 | `shapeland-effects`: the records, limits in `decide`, the scratch charged once a session, who is told; tests first | 300; 400 |
 | c2 | `spinext-effects`: charges in entries, `Size`, times with node and frame and without a wait; the one call in `spinext-metal` | 180; 150 |
 | c3 | the demo: the readout shows charge, work and time; an option sets a limit; the tests of `cards` | 150; 150 |
 
@@ -105,7 +105,7 @@ Full-screen frosted panels alone that fit in 6 display areas [C, from `blur_char
 - **No built-in refusal:** random scenes with no caller limit and bytes to spare draw every honoured effect within depth. **From the scene alone:** `decide` gives equal lists for equal scenes whatever is kept; a panel grown and shrunk through a limit is refused and restored at the same size.
 - **Never quiet:** every node drawn as a fallback, for any reason but a small sigma, is in the same frame's list, with figures that agree with a recount by hand, over random scenes.
 - **Who is told:** a session's whole report is unchanged by any change beneath its frosted panel; with named limits and the embedder's side held fixed, by any change in a sibling. No embedded session receives work or a time.
-- **No escape:** a session under a limited one, naming nothing, never draws more than its embedder has left. **Charge against work:** on a miss the counters of design/022 (passes, fragment tiles, bytes) equal the charge; on a hit the work is 0; the scratch held never passes the one charged. P8 of design/022 runs with limits switched on and off.
+- **No escape:** a session under a limited one, naming nothing, never draws more than its embedder has left. **Charge against work:** on a miss the counters of design/022 (passes, fragment tiles, bytes) equal the charge; on a hit the work is 0; bytes held pass the charge only by the rounding to 16 texels, and scratch beyond the one charged is kept only while there is room. P8 of design/022 runs with limits switched on and off.
 
 ## Alternatives considered
 
@@ -131,7 +131,7 @@ This design with its picks; sections 1 to 5 as the amendment to design/022; the 
 - **Q1. The other counts.** D-152 speaks of frosted panels; 16 effects a display and depth 4 are rules of the same kind. (a) The 16 goes; depth stays and is listed (pick). The price: 200 small blurred nodes all remade in one frame cost about 40 to 53 ms on the one GPU measured, before any area [C], in some 400 command buffers; at rest, fading or moved by whole pixels they cost nothing. It is a stated debt, whose cure is OQ-98, and until then a caller's limit in passes. (b) The 16 stays as a default the root may change, listed: safer by default; still a number that fits one device, and still draws something other than what was asked. (c) Depth goes too: memory alone bounds a chain.
 - **Q2. Over a caller's limit.** (a) The frame is drawn with the fallback, and the list comes with it (pick): a client held to a limit sees its panel unfrosted and is told in that frame. (b) The frame is refused with an error and the last one stays: never a changed picture, but one client's excess freezes a display.
 - **Q3. Who gets work and measured time.** (a) The root session only (pick): an embedded app cannot tell when what lies beneath its panel changes; it plans from charges. (b) Every session, for its own effects: simpler for apps, and a channel about other sessions' content. (c) Nobody outside a debug build.
-- **Q4. The 6 display areas.** The one built-in number left, and the one a client will meet. (a) 6 stands, with the scratch charged once (pick): up to four full-screen panels at a wide blur, one at sigma 4; 199 MB at 3840 × 2160. (b) 8: a second full-screen panel at any sigma; 265 MB. (c) No stated number: the device's refusal becomes the limit, which today is a panic (OQ-97).
+- **Q4. The 6 display areas.** The one built-in number left, and the one a client will meet. (a) 6 stands, with the scratch charged once a session (pick): four full-screen panels at sigma 20 and 40, three at 8, one at 4; 199 MB at 3840 × 2160. (b) 8: a second full-screen panel at any sigma up to 120; 265 MB. (c) No stated number: the device's refusal becomes the limit, which today is a panic (OQ-97).
 
 ## Not known
 
@@ -142,7 +142,7 @@ This design with its picks; sections 1 to 5 as the amendment to design/022; the 
 | File | Change |
 |---|---|
 | `crates/effects/src/limits.rs` | `Limits::effects` and `Limits::backdrops` go; depth, display areas and least sigma stay |
-| `crates/effects/src/allowance.rs`, `regions.rs` | `Share` becomes `CostLimits` (area, passes and bytes, each named or not; frosted panels a plain number); entries carry area, passes, images' bytes and scratch apart; `Reason::Allowance` splits into `Memory` and `Limit(which)`; `Reason::Size` is new; `Decisions` carries charges, refusals with figures, what is left; the root holds no count; the scratch is taken once |
+| `crates/effects/src/allowance.rs`, `regions.rs` | `Share` becomes `CostLimits` (area, passes and bytes, each named or not; frosted panels a plain number); entries carry area, passes, images' bytes and scratch apart; `Reason::Allowance` splits into `Memory` and `Limit(which)`; `Reason::Size` is new; `Decisions` carries charges, refusals with figures, what is left; the root holds no count; the scratch is taken once a session |
 | `crates/effects/src/cost.rs` (new) | the records, and who is told what, as a function |
 | `spinext-effects`: `blurs.rs`, `backdrop.rs`, `gpu.rs` | entries filled (`Backdrops::second_render` exists); `Size` for reach and image size; `PassTime` gains node and frame; finished times without a wait |
 | `spinext-metal` | the one call of section 2 |
@@ -154,7 +154,8 @@ Tests that change. None is loosened: passes take the place of the count of effec
 |---|---|
 | `crates/effects/tests/allowance.rs` | turned round: `one_backdrop_region_by_default` (all are drawn). Limits named in place of built in: `the_front_most_are_kept`, `a_backdrop_counts_as_an_effect`, `counts_divide_as_by_hand`, `named_counts_divide_as_by_hand`, `the_embedder_is_served_first`, `an_equal_split_with_slack_to_the_front_most`, `named_shares`, `backdrop_regions_pass_by_name`, `what_a_name_does_not_use_goes_to_the_others`, `a_scene_that_fits_is_drawn_whole`. New fields or reasons only: `shadows_spend_bytes_only`, `transform_capture_and_renderer_fall_back`, `shares_never_sum_past_an_allowance` with `check_shares`, `LIMITS` and the helpers that build entries |
 | `spinext-effects/tests/common/cases.rs` | `fallbacks_come_and_go` (sets `limits.effects`); `a_fallback_is_no_effect` (`Size` for a sigma out of reach) |
-| `spinext-effects/tests/glass/cases.rs`, `glass/mod.rs` | `over_the_limit` (`Reason::Limit`); `a_fallback_is_no_effect`; `GlassDesk::room_for` and the three tests on it. The GPU suites run the same cases |
-| `spinext-timing`: `cards/play/allowance.rs`, `tests/cards_shadows.rs` | `the_hidden_make_room_for_the_glass` and `the_hidden_make_room_for_the_drawn` (a caller's limit in place of `limits.backdrops`; the scratch charged once); the helper `verdicts` |
+| `spinext-effects/tests/glass/cases.rs`, `glass/mod.rs` | `over_the_limit` (`Reason::Limit`); `a_fallback_is_no_effect`; `charged_and_held_as_a_blur`; `GlassDesk::room_for` and the three tests on it. The GPU suites run the same cases |
+| `crates/effects/tests/regions.rs` | only if `blur_charge` is split in two: the same sums |
+| `spinext-timing`: `cards/play/allowance.rs`, `tests/cards_shadows.rs` | `the_hidden_make_room_for_the_glass` and `the_hidden_make_room_for_the_drawn` (a caller's limit in place of `limits.backdrops`; the scratch charged once a session); the helper `verdicts` |
 
 **Protected.** design/022 is approved text: only its status line changes, to name this amendment. The tests above were written before the code they test and are protected by design/003; approval covers the changes listed. No golden changes: the golden scenes hold no effect, and `cards`, checked against references, has one frosted panel, one blur and its shadows, far below 16 and within the bytes.
