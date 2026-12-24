@@ -309,3 +309,47 @@ impl Cards {
         card
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(cards: &Cards, f: u64) -> Vec<Card> {
+        let mut out = Vec::new();
+        cards.at(f, &mut out);
+        out
+    }
+
+    /// [`Cards::only`] of each motion: in every frame its cards are the whole
+    /// scene's of that frame, and the others the whole scene's of frame 0,
+    /// at rest. The panel is not touched.
+    ///
+    /// Catches: a card taken before its motion's frame 0 (a card's middle
+    /// size, not its least); the named motion stopped and the others left.
+    #[test]
+    fn only_one_motion_moves() {
+        let size = SurfaceSize::new(1920, 1080);
+        let whole = Cards::new(size);
+        let first = at(&whole, 0);
+        for motion in Motion::ALL {
+            let only = Cards::new(size).only(motion);
+            assert_eq!(only.panel(500), whole.panel(500));
+            for f in [0, 1, 77, 480] {
+                let now = at(&whole, f);
+                let got = at(&only, f);
+                assert_eq!(got.len(), now.len());
+                for ((got, now), first) in got.iter().zip(&now).zip(&first) {
+                    let want = if now.motion == motion {
+                        *now
+                    } else {
+                        Card {
+                            motion: Motion::Rest,
+                            ..*first
+                        }
+                    };
+                    assert_eq!(*got, want, "{motion:?}, frame {f}");
+                }
+            }
+        }
+    }
+}

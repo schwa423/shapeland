@@ -184,6 +184,8 @@ fn on_surface(card: &Card) -> Spot {
 struct Blurred {
     blurs: Blurs,
     placed: Vec<Placed>,
+    /// The rasters made for the last frame.
+    made: u64,
 }
 
 impl Blurred {
@@ -208,6 +210,7 @@ impl Blurred {
         let spots: Vec<Spot> = panel.shapes.iter().map(spot).collect();
         let bounds = spots.iter().map(Spot::area).reduce(join);
         let changed = place(r, &mut self.placed, spots, stale)?;
+        self.made = changed.made;
         let content = self.placed.iter().map(|p| p.instance(p.spot.area()));
         Ok(BlurNode {
             node: panel.node,
@@ -292,6 +295,7 @@ impl Player {
         player.panel = Some(Blurred {
             blurs: Blurs::new(size, Limits::DEFAULT),
             placed: Vec::new(),
+            made: 0,
         });
         Ok(player)
     }
@@ -378,6 +382,12 @@ impl Player {
     /// The shadows.
     pub fn shadows(&self) -> &Shadows {
         &self.shadows
+    }
+
+    /// The rasters of the panel's shapes made for the last frame built;
+    /// [`Counts::rasters_made`] has the cards' alone.
+    pub fn panel_rasters_made(&self) -> u64 {
+        self.panel.as_ref().map_or(0, |panel| panel.made)
     }
 
     /// Composes frame `f`, which it gives: under each card its shadow. Its

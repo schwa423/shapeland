@@ -1433,17 +1433,19 @@ pub struct BlockResult {
     ///   under the cover, all but one a tile);
     /// - the `windows` and `cards` blocks: `pixels`; `untimed`, the work done
     ///   for the frames outside their timed part; then a value for each
-    ///   distinct frame, joined by commas. `windows`: `change`, what a frame
+    ///   frame of the pixel check, joined by commas. `windows`: `change`, what a frame
     ///   changes, `instances`, `groups`, `fills`, `rasters_made`,
-    ///   `rasters_held`, `candidates`, `keys_skipped`, `key_passes`.
+    ///   `rasters_held`, `candidates`, `keys_skipped`, `key_passes`; and
+    ///   after the host's items, over every frame run after the check,
+    ///   `run_frames` and `run_rasters_made`.
     ///   `cards`: `instances`, `cards`, `shadows`, `shadow_images_made`,
-    ///   `shadow_passes`, `card_rasters_made`, `blurs_made`,
-    ///   `blur_inputs_rendered`, `blur_input_tiles`, `blur_halvings`,
+    ///   `shadow_passes`, `card_rasters_made`, `panel_rasters_made`,
+    ///   `blurs_made`, `blur_inputs_rendered`, `blur_input_tiles`, `blur_halvings`,
     ///   `copies`, `shadow_bytes`, `blur_bytes`, `blur_scratch_bytes`,
-    ///   `candidates`, `keys_skipped`, `cpu_diff_px`; and after the host's
-    ///   items, over every frame run after the check, `run_frames`,
-    ///   `run_blurs_made`, `run_blur_inputs_rendered`, `run_shadow_passes`
-    ///   and `run_copies`;
+    ///   `candidates`, `keys_skipped`, `cpu_diff_px`, `cpu_diff_over_1_px`,
+    ///   `cpu_diff_max`; and after the host's items, as above, `run_frames`,
+    ///   `run_blurs_made`, `run_blur_inputs_rendered`, `run_shadow_passes`,
+    ///   `run_card_rasters_made`, `run_panel_rasters_made` and `run_copies`;
     /// - `time_constraint_set` (V2): the policy set, `{policy} (set)` or
     ///   `{policy} ({error})`;
     /// - `workgroup_join` (V2, paced): `joined` or the error;

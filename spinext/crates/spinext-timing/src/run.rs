@@ -322,7 +322,9 @@ fn check_image_options(p: &Params, units: &[Unit]) -> Result<(), String> {
     let sampled_on_ask = |u: &Unit| matches!(u, Unit::Windows(_) | Unit::Cards(_));
     if p.bench_markers && p.bench_only.is_none() && !units.iter().any(sampled_on_ask) {
         return Err(
-            "--bench-markers needs --bench-only KIND: without it both blocks run anyway".into(),
+            "--bench-markers needs --bench-only KIND, or a unit of windows or cards: without \
+             either, bench's units run both blocks anyway"
+                .into(),
         );
     }
     if p.cover.is_some() && !units.iter().any(|u| matches!(u, Unit::ImageCover(_))) {
@@ -1729,7 +1731,25 @@ mod windows_and_cards_group_tests {
             assert!(!run(ask).unwrap().params.bench_markers);
         }
         let e = run("bench,game --bench-markers").unwrap_err();
-        assert!(e.contains("--bench-only"), "{e}");
+        for name in ["--bench-only", "windows", "cards"] {
+            assert!(e.contains(name), "{name}: {e}");
+        }
+    }
+
+    /// `bench_markers` without `bench_only`, as a run of `windows` or
+    /// `cards` beside `bench` has it, leaves `bench`'s blocks as they are.
+    ///
+    /// Catches: `bench` running one block alone, or in another order.
+    #[test]
+    fn the_markers_alone_leave_bench_as_it_is() {
+        let plain = Params::default();
+        let markers = Params {
+            bench_markers: true,
+            ..plain
+        };
+        let variants = workloads::bench::bench_variants;
+        assert_eq!(variants(&markers), [true, false]);
+        assert_eq!(variants(&markers), variants(&plain));
     }
 
     /// Without the feature: the groups and each unit's name are refused with
