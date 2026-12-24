@@ -34,9 +34,9 @@ pub trait FlatRenderer: Renderer {
     /// The arena's bytes for `flat`: 8·n + 4·subpaths, on every renderer.
     fn flat_bytes(&self, flat: FlatId) -> Result<u64, Error>;
 
-    /// design/018 section 3: the upload of a path [`CheckedFlat::new`]
-    /// validated. By default `upload_flat` of its path, which validates it
-    /// again.
+    /// design/018 section 3: the upload of a path validated in its
+    /// [`CheckedFlat`]. By default `upload_flat` of its path, which
+    /// validates it again.
     fn upload_checked(&mut self, flat: &CheckedFlat) -> Result<FlatId, Error> {
         self.upload_flat(flat.path())
     }

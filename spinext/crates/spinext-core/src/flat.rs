@@ -236,6 +236,15 @@ fn store(
 /// give the number of stored points and of subpaths before any point is
 /// evaluated.
 pub fn flatten(path: &Path, rule: FillRule, level: f64) -> Result<FlatPath, Error> {
+    flatten_noting_curves(path, rule, level).map(|(flat, _)| flat)
+}
+
+/// [`flatten`], and whether it met a `QuadTo` or a `CubicTo`.
+fn flatten_noting_curves(
+    path: &Path,
+    rule: FillRule,
+    level: f64,
+) -> Result<(FlatPath, bool), Error> {
     // F1: grammar, then the level, then the coordinates.
     validate_path(path)?;
     if !(level.is_finite() && level > 0.0) {
@@ -255,7 +264,7 @@ pub fn flatten(path: &Path, rule: FillRule, level: f64) -> Result<FlatPath, Erro
     // segments; and F3's box, which cannot fail.
     let Some(first) = path.commands.first() else {
         // F3: the empty path has no box, origin, half-extent or exponent.
-        return Ok(FlatPath {
+        let empty = FlatPath {
             rule,
             level,
             bbox: [0.0; 4],
@@ -265,7 +274,8 @@ pub fn flatten(path: &Path, rule: FillRule, level: f64) -> Result<FlatPath, Erro
             q_max: [0, 0],
             points: Vec::new(),
             subpath_ends: Vec::new(),
-        });
+        };
+        return Ok((empty, false));
     };
     let p0 = command_points(first).1[0];
     // x_min, x_max, y_min, y_max.
@@ -277,6 +287,7 @@ pub fn flatten(path: &Path, rule: FillRule, level: f64) -> Result<FlatPath, Erro
     let mut segments: u64 = 0;
     let mut stored: u64 = 0;
     let mut subpaths: usize = 0;
+    let mut curved = false;
     let mut current = (0.0, 0.0);
     for cmd in &path.commands {
         let (count, pts) = command_points(cmd);
@@ -309,6 +320,7 @@ pub fn flatten(path: &Path, rule: FillRule, level: f64) -> Result<FlatPath, Erro
                 current = (p.x, p.y);
             }
             PathCommand::QuadTo(c, p) => {
+                curved = true;
                 let r = curve_r(quad_m(current, (c.x, c.y), (p.x, p.y)), level, K2);
                 if r > R_LIMIT {
                     return Err(Error::TooManySegments {
@@ -319,6 +331,7 @@ pub fn flatten(path: &Path, rule: FillRule, level: f64) -> Result<FlatPath, Erro
                 current = (p.x, p.y);
             }
             PathCommand::CubicTo(c1, c2, p) => {
+                curved = true;
                 let m = cubic_m(current, (c1.x, c1.y), (c2.x, c2.y), (p.x, p.y));
                 let r = curve_r(m, level, K3);
                 if r > R_LIMIT {
@@ -428,7 +441,7 @@ pub fn flatten(path: &Path, rule: FillRule, level: f64) -> Result<FlatPath, Erro
     debug_assert_eq!(points.len() as u64, stored);
     debug_assert_eq!(subpath_ends.len(), subpaths);
 
-    Ok(FlatPath {
+    let flat = FlatPath {
         rule,
         level,
         bbox,
@@ -438,7 +451,8 @@ pub fn flatten(path: &Path, rule: FillRule, level: f64) -> Result<FlatPath, Erro
         q_max,
         points,
         subpath_ends,
-    })
+    };
+    Ok((flat, curved))
 }
 
 /// Places a flattened path under (M, t) (R19b G1 to G7), checks in the
@@ -953,20 +967,50 @@ pub fn item_bound(f: &FlatFigures, a: [i64; 4]) -> u64 {
 }
 
 /// design/018 section 3: a flattened path and its figures, which only
-/// [`CheckedFlat::new`] constructs (by [`validate_flat`]), so that a
-/// renderer taking one need not validate the path again.
+/// [`CheckedFlat::flatten`] and [`CheckedFlat::new`] construct (by
+/// [`validate_flat`]), so that a renderer taking one need not validate the
+/// path again.
+///
+/// design/032 section 1: it is marked ([`CheckedFlat::every_level`]) when
+/// [`CheckedFlat::flatten`] met no curve command. Two witnesses that
+/// differ in the mark alone are not equal.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CheckedFlat {
     path: FlatPath,
     figures: FlatFigures,
+    every_level: bool,
 }
 
 impl CheckedFlat {
+    /// [`flatten`], then [`CheckedFlat::new`] of the flat, marked if `path`
+    /// has no `QuadTo` and no `CubicTo`; or the first error of the two.
+    pub fn flatten(path: &Path, rule: FillRule, level: f64) -> Result<Self, Error> {
+        let (flat, curved) = flatten_noting_curves(path, rule, level)?;
+        Ok(Self {
+            every_level: !curved,
+            ..Self::new(flat)?
+        })
+    }
+
     /// [`validate_flat`] of `path`: the witness of the path and its
-    /// figures, or that function's error.
+    /// figures, or that function's error. It is never marked, as a flat
+    /// does not say whether its path had a curve:
+    /// [`CheckedFlat::flatten`] gives a witness that can be held once for
+    /// every level.
     pub fn new(path: FlatPath) -> Result<Self, Error> {
         let figures = validate_flat(&path)?;
-        Ok(Self { path, figures })
+        Ok(Self {
+            path,
+            figures,
+            every_level: false,
+        })
+    }
+
+    /// Whether the witness is marked: its path is known to have no curve
+    /// command, so that its flat at any other level (finite, above 0)
+    /// differs in `level` alone (design/027 section 1).
+    pub fn every_level(&self) -> bool {
+        self.every_level
     }
 
     /// The path.
