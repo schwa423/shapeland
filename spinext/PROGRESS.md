@@ -1334,3 +1334,4 @@ them are in the log below (search for "S2").
 - 2026-12-24 15:00 PST: c2 (effects report their cost) written on `spinext-cost2`, not compiled; a second agent reads it and writes tests. One test line beyond the approved list is in the walkthrough.
 - 2026-12-24 15:00 PST: gradients on Metal: the review's points are done (`c4939975`), ready for the first compile and run.
 - 2026-12-24 15:06 PST: the stroking study is done; its probes P1 and P4 are written next on `probe-stroke`.
+- 2026-12-24 15:08 PST: c2 read by a second agent: no time goes to the wrong frame, effect or session; one must fix (a frame begun and never ended keeps command buffers), four should fix, with the builder.
