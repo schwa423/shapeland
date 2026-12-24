@@ -3,7 +3,7 @@
 Probe at `78840d50` on `probe-paint`, 16 runs, on a quiet machine on AC power,
 2026-12-24 10:44 to 10:53. GPU time of the composite kernel alone. Table:
 `data/paint-p0/table.txt`. The formal reading was fixed before the run; the
-layered one is an addition, also fixed before.
+layered one was added after a first rough run, before the judged one.
 
 **Formal reading, one opaque full-screen frame: within the limit of 1.5.** A
 linear gradient costs 0.99 of a flat pixel at 1280 x 800 and 1.01 at 2048 x
