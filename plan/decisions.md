@@ -2292,3 +2292,15 @@ Four hand-made `Decisions` in `spinext-effects`' tests take the new fields'
 defaults (`common/cases.rs`, `glass/cases.rs` twice, `edge_cases/mod.rs`), and
 `the_hidden_make_room_for_the_glass` uses an area limit, with sigma 0.6 on its
 panel where the glass falls back.
+
+## D-160 — Images in Shapeland's interface, and absurd shapes (2026-12-24)
+
+- A colour on a colour image stays refused while nothing needs it. Multiplying
+  is the natural meaning if tinting is added later; refusing now keeps that
+  open.
+- An empty source rectangle draws nothing and is no error.
+- Images are resent whole for now; later only what changed (OQ-101).
+- **Shapes that are not finite, and huge circles: as built, gaps included.**
+  A scene with an infinite or undefined number is refused, and the error names
+  the item and the reason. The class of such refusals is documented, with the
+  two gaps, in `crates/render`.

@@ -1304,3 +1304,4 @@ them are in the log below (search for "S2").
 - 2026-12-24 12:54 PST: r1 done: the full numeric run holds (6,000 polygons, 669,309 pixels; one wrong condition in the new R35 check found and mended). Worst pixel of the old set 9.84 levels, 9.03 under today's rule; the bound there 38.1.
 - 2026-12-24 12:58 PST: loop skipping's fast tier passes with the GPU (842 tests of `spinext-timing`); its reviewer starts. The full check of GPU failure recovery runs.
 - 2026-12-24 13:01 PST: design/035's step c1 passes its fast tier (104 tests of `shapeland-effects`, 746 of the other two crates); 116 of 118 mutations caught, two small tests to come. Full tier next, after the one of `spinext-gf`.
+- 2026-12-24 13:04 PST: D-160 (image interface, absurd shapes) recorded and documented in `crates/render` (comments only). Loop skipping reviewed: no must-fix; its builder settles a copy that could cost more than it saves before the timing.
