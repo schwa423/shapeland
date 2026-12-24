@@ -358,6 +358,23 @@ def gen_raster(prep_cases):
         if not loops:
             continue
         cases.append(raster_case('random-%02d' % n, loops, rng.pick(['nonzero', 'evenodd'])))
+
+    # R26's q at its threshold: one slanted edge each, whose w is the largest
+    # for which the inequality holds at the column named ("at"), or one more
+    # ("past"), so that q is that column or the next. In the "past" cases of
+    # height above 1, w / h is not an integer and only its ceiling exceeds
+    # the left side. Each edge runs from a to b, down in the first four.
+    for name, a, b in [
+        ('h1-at-1', (0, 0), (3072, 1)),
+        ('h1-past-1', (0, 0), (3073, 1)),
+        ('h2-at-1', (0, 0), (6144, 2)),
+        ('h2-past-1', (0, 0), (6145, 2)),
+        # xl = -4999, so p = -157; from column -155 the left side is
+        # 64 * 39 + 1024 = 3520, and w = 3 * 3520. These go up.
+        ('negative-at-2', (-4999, -37), (5561, -40)),
+        ('negative-past-2', (-4999, -37), (5562, -40)),
+    ]:
+        cases.append(raster_case('q-threshold-' + name, closed([a, b, (a[0], b[1])]), 'nonzero'))
     return cases
 
 
