@@ -36,6 +36,8 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `probe-d2` | Per-tile coverage probe of 2026-12-21 | kept as a record | Holds uncommitted probe code; look before removing |
 | `probe-gscale` | GPU scaling probe of 2026-12-21 | kept as a record | Holds uncommitted probe code; look before removing |
 | `spinext-sort` | Its work is merged; one progress note is not | kept as a record | Can be removed |
+| `spinext-cpu2` | More small CPU savings (D-83 item 1, `steps/cpu2.md`) | being built | Written while a timing run holds the machine; each part timed alone before it is merged |
+| `probe-clk` | Whether the time of a frame's first commit sets the GPU's clock (`steps/clk.md`) | experiment | Never merged |
 
 ## Folders without a branch
 
