@@ -10,15 +10,19 @@
 //! - [`shadow`]: which shadows are drawn, what of them is kept, and the
 //!   items they are drawn as.
 //! - [`panel`]: the blurred panel in front of them (step e6).
+//! - [`glass`]: the glass panel in front of all (step e8).
 //! - [`play`]: the scene on a renderer.
 //! - [`scripts`]: the panel animated in one way at a time (step e7).
+//! - [`show`]: what of it the demo shows, one key stepping through all.
 //!
 //! [`RATE`] frames are a second, whatever the display shows of them.
 
+pub mod glass;
 pub mod panel;
 pub mod play;
 pub mod scripts;
 pub mod shadow;
+pub mod show;
 
 use std::f64::consts::TAU;
 
