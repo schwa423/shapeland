@@ -1297,3 +1297,4 @@ them are in the log below (search for "S2").
 - 2026-12-24 12:21 PST: **Josh approved design/035** (D-155, all four (a)); step c1's tests being written on `spinext-cost`. design/034 ready for him (six questions). `spinext-gf` 308562ae: metal's GPU tests 818 pass.
 - 2026-12-24 12:25 PST: rule I's text drafted (`spinext/reports/rule-i/`, nothing applied), second reader started. Quiet run 9 began 12:22:11. p2's second tests written, builder mending three faults (writing only).
 - 2026-12-24 12:31 PST: **Josh approved design/034** (D-156; Q3 a leaning). Rule I's text is with its second reader; r1 starts when that is settled.
+- 2026-12-24 12:37 PST: rule I's text is ready for Josh (`spinext/reports/rule-i/for-owner.md`); r1 (prototype from the text) started on `spinext-rule`, c1 on `spinext-cost`, both writing only. Gradient forms judged: all three stay out of p5 (rows 0.85 on linear layers but plain fills 1.09 to 1.12; stops 1.04 to 1.05).
