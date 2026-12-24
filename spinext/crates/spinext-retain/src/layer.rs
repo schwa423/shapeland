@@ -52,6 +52,11 @@ type SharedMap = FlatMap<u64>;
 /// design/032 section 5: the default cap in bytes on the shared flats.
 const SHARED_CAP: u64 = 16_000_000;
 
+/// design/032 section 3: the fewest bits of a [`SharedBits`] that has any
+/// (128 KB, room for 65,536 paths), so that a view that shares more paths
+/// than the last seldom makes the table anew.
+const SHARED_BITS_MIN: usize = 1 << 20;
+
 /// design/032 section 3: one bit per path, by a hash, set for every path
 /// of a [`SharedMap`], so that a request of a path whose bit is clear does
 /// not search that map. It only orders the searches: a bit set for a path
@@ -79,7 +84,7 @@ impl SharedBits {
         if paths == 0 {
             return Self::default();
         }
-        let bits = (16 * paths).next_power_of_two().max(64);
+        let bits = (16 * paths).next_power_of_two().max(SHARED_BITS_MIN);
         let mut table = Self {
             words: vec![0; bits / 64],
             shift: 64 - bits.trailing_zeros(),
@@ -1999,8 +2004,9 @@ mod kept_level_tests {
         let mut layer: Layer<u64> = Layer::new();
         let mut held = 0;
         // Paths uploaded, and the paths walked over to make the table the
-        // commit leaves: that of 1,110 paths has room for the last one.
-        for (uploads, walked) in [(10, 0), (100, 10), (1000, 110), (1, 110)] {
+        // commit leaves: the first has room for 65,536 paths, the second
+        // for the last one.
+        for (uploads, walked) in [(10, 0), (65_526, 0), (100, 65_536), (1, 65_536)] {
             layer.begin_frame(1.0);
             for path in held..held + uploads {
                 layer
