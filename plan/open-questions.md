@@ -1170,3 +1170,11 @@ section.
   within one dispatch, and on Arm GPUs it is advised to be small. To probe
   once per-tile's drawing stage exists (after design/034's t3). (Josh,
   2026-12-24)
+- **OQ-101 — Images: changed parts and see-through parts** (Josh,
+  2026-12-24). (a) A caller that changes part of an image sends the changed
+  rectangles only, for the copy into the renderer's memory and for the damage
+  on the display alike; today it sends all texels and the image's whole place
+  is damaged. Goes with design/028's step o4. (b) While an image is copied in,
+  the renderer could note which of its tiles are wholly transparent, and which
+  wholly opaque, and skip the first and hide what is below the second. An
+  image written by another renderer would need its writer to say so.
