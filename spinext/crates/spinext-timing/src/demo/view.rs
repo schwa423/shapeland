@@ -901,8 +901,12 @@ pub struct Readout {
     /// Wall time from the frame's start to `wait()` returning, ms: the CPU's
     /// work and the GPU's. The title calls it `frame`.
     pub cpu_ms: f64,
-    /// The render's GPU time (seam H1), ms; `None` when not reported.
+    /// The render's GPU time (seam H1), ms; `None` when not reported. Of the
+    /// scene `cards` it is that of every render and every pass of the frame.
     pub gpu_ms: Option<f64>,
+    /// What the effects cost (`crate::cards::cost`); `None` unless the demo
+    /// was asked (`--costs`).
+    pub costs: Option<String>,
     /// The zoom as a multiple of the home view's.
     pub zoom: f64,
     /// The rotation, degrees.
@@ -929,7 +933,8 @@ impl Readout {
     /// prepared | frame X ms (gpu Y ms) | zoom Zx, rotation R deg`, then `|
     /// error: E` when there is one. When the last frame drew clipped
     /// fills, `N prepared` is followed by `, C clipped (S shortened)`. An
-    /// animation is `| ANIMATION` right after the scene.
+    /// animation is `| ANIMATION` right after the scene, and the effects'
+    /// costs are `| COSTS` after the rotation, once they are asked for.
     pub fn title(&self) -> String {
         let kind = self.kind.map_or("no frame".to_string(), |k| k.to_string());
         let gpu = self
@@ -953,6 +958,10 @@ impl Readout {
             show_zoom(self.zoom),
             self.rotation_deg,
         );
+        if let Some(costs) = &self.costs {
+            t.push_str(" | ");
+            t.push_str(costs);
+        }
         if let Some(e) = &self.error {
             t.push_str(" | error: ");
             t.push_str(e);
@@ -1554,6 +1563,28 @@ mod tests {
             assert_eq!(g.rect(&changed), None);
             assert!(!g.holds(&changed, SIZE));
         }
+    }
+
+    /// The costs come after all that was there before, and the error still
+    /// last; unasked, the title has no trace of them.
+    ///
+    /// Catches: an empty field in the title of every scene; an error that the
+    /// costs push out of its place.
+    #[test]
+    fn the_title_has_the_costs_if_asked() {
+        let mut r = Readout {
+            scene: "cards".into(),
+            renderer: "metal".into(),
+            tile: 16,
+            zoom: 1.0,
+            error: Some("render".into()),
+            ..Readout::default()
+        };
+        let without = r.title();
+        assert!(without.ends_with("rotation 0.0 deg | error: render"));
+        r.costs = Some("costs of frame 7".into());
+        let with = without.replace("| error", "| costs of frame 7 | error");
+        assert_eq!(r.title(), with);
     }
 
     /// The title's counter: clipped fills and shortened segments follow
