@@ -22,7 +22,7 @@ index c8534256..a723dbf3 100644
  - `edge_tiles(T, sx, sy)`: tiles that contain at least one entry.
  - `span_tiles(T, sx, sy)`: tiles that contain no entry, and that
 diff --git a/spinext/SPEC.md b/spinext/SPEC.md
-index 78319f2d..0fff377b 100644
+index 78319f2d..c7138cf7 100644
 --- a/spinext/SPEC.md
 +++ b/spinext/SPEC.md
 @@ -95,13 +95,17 @@ image's size as its surface, the image must be a colour image, and no
@@ -434,20 +434,14 @@ index 78319f2d..0fff377b 100644
  5. *Vertex rounding.* w_r − w is the sum, over edges a → b of the
     original polygon, of the winding number of the region swept between
     a → b and its rounded version a_r → b_r. Each point of the edge moves
-@@ -630,10 +731,10 @@ For a fill prepared by R19b, the original polygon is the polygon of the
- exact rationals (S_x / 2^39, S_y / 2^39) in subpixels; R36 applies to
+@@ -631,7 +732,7 @@ exact rationals (S_x / 2^39, S_y / 2^39) in subpixels; R36 applies to
  it unchanged.
  
--*Observed (informative).* On 4000 random simple polygons (64,625
+ *Observed (informative).* On 4000 random simple polygons (64,625
 -pixels where an edge was near), the largest error was 9.03 levels
--(bound there 38.1), the largest ratio of error to bound was 0.965, and
--the largest error on grid-vertex polygons was 7.31 levels.
-+*Observed (informative).* [To be filled by the reference prototype at
-+step r1, in the form of the sentence this replaces: polygons and pixels
-+counted, the largest error and the bound there, the largest ratio of
-+error to bound, the largest error on grid-vertex polygons.]
- 
- ## 6. Compositing
++pixels where an edge was near), the largest error was 9.84 levels
+ (bound there 38.1), the largest ratio of error to bound was 0.965, and
+ the largest error on grid-vertex polygons was 7.31 levels.
  
 @@ -918,8 +1019,8 @@ from an earlier frame or made again; or the implementation (`cpu`,
  ## 9. Worked examples

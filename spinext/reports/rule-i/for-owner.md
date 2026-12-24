@@ -26,6 +26,10 @@ pixel, and on random polygons its worst pixel was worse: about 8.2 of
 the 255 steps off, where today's rule was 6.8 off (the study's table
 of errors).
 
+A second test set, 4,000 random simple polygons checked by the second
+implementation, says the same: at the worst pixel 9.8 steps off, where
+today's rule is 9.0 off. The limit the rule promises at that pixel is 38.
+
 **What will not change.** Vertical and horizontal edges, so rectangles
 with upright sides, at any position. Pixels no edge passes are still
 exactly full or empty. Two shapes sharing an edge leave no gap and no
