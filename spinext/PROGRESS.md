@@ -1299,3 +1299,4 @@ them are in the log below (search for "S2").
 - 2026-12-24 12:31 PST: **Josh approved design/034** (D-156; Q3 a leaning). Rule I's text is with its second reader; r1 starts when that is settled.
 - 2026-12-24 12:37 PST: rule I's text is ready for Josh (`spinext/reports/rule-i/for-owner.md`); r1 (prototype from the text) started on `spinext-rule`, c1 on `spinext-cost`, both writing only. Gradient forms judged: all three stay out of p5 (rows 0.85 on linear layers but plain fills 1.09 to 1.12; stops 1.04 to 1.05).
 - 2026-12-24 12:41 PST: D-157 (pixel differences: ordinary edges exact for now, distance formulas first); how they are controlled is under discussion with Josh.
+- 2026-12-24 12:44 PST: r1 written from the text alone: no point of R24 to R27 was unclear; its counts match the study's (128 of 171, 13 of 23), `frame.json` 19 of 52 where design/034 says 15 (one tile size). r2 (`cpu`) started, writing only.
