@@ -1381,7 +1381,7 @@ mod cases {
     /// and released before the next.
     fn go_on(mut w: World, n: u64, script: Script) {
         let what = w.what.clone();
-        let mut released = n % 2 == 0;
+        let mut released = n.is_multiple_of(2);
         for fail in [n, 1] {
             w.recover(released);
             released = !released;
