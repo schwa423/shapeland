@@ -146,7 +146,7 @@ impl Texture {
             out.extend_from_slice(&self.texels[first..first + line]);
         }
         if self.desc.format == TextureFormat::Bgra8 {
-            for t in out.chunks_exact_mut(4) {
+            for t in out.as_chunks_mut::<4>().0 {
                 t.swap(0, 2);
             }
         }
@@ -706,6 +706,15 @@ mod tests {
             assert_eq!(m.drawn(earlier, a), Some(&first[..]));
             assert_eq!(m.drawn(value, a), Some(&texels[..]));
             assert_eq!(m.drawn(value, b), Some(&[0; 1024][..]));
+
+            // Again, with no growth copy to mark every image busy.
+            m.copy_into_images(&[copy]).unwrap();
+            fill(&mut texels, d, copy.rect, 7);
+            let bytes = fill(&mut texels, d, after, 4);
+            m.write(a, after, &bytes).unwrap();
+            let value = m.render(&[a]).unwrap();
+            m.finish(value).unwrap();
+            assert_eq!(m.drawn(value, a), Some(&texels[..]));
         }
     }
 

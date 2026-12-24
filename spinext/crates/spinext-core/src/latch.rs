@@ -191,6 +191,11 @@ pub enum Settled {
     /// Neither, since the renderer refused it. The image keeps the content
     /// it has, and the paints of the run that show the image wait for its
     /// next content.
+    ///
+    /// The refused content's rectangles stay in the next [`Take::copy`],
+    /// since the image still lacks them. If one of them was the reason, the
+    /// next copy is refused too: the caller gets out of it by handing over
+    /// the next content with [`Changed::All`], which takes their place.
     Refused,
 }
 
