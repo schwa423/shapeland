@@ -1884,7 +1884,9 @@ impl MetalRenderer {
 
     /// Makes the renderer as new after a failed command buffer
     /// (design/030, section 3); does nothing without one
-    /// ([`Self::failure`]).
+    /// ([`Self::failure`]). It does not look for one: a command buffer
+    /// that ended in error unseen by any call so far leaves it `Ok`, and
+    /// the next call that polls or waits reports it.
     ///
     /// Waits until every command buffer in flight has finished, completed
     /// or not, then ends the failure: [`Self::completed`] becomes the last
@@ -1945,7 +1947,7 @@ impl MetalRenderer {
             frame_slot.reset();
         }
         if let Some(probe) = &self.probe {
-            probe.forget_open();
+            probe.forget_open(|value| self.timeline.is_lost(value));
         }
     }
 
@@ -6331,12 +6333,13 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
 
         /// Drops the entries not completed, at a recovery (design/030):
         /// the renders in place still open, whose counts buffers later
-        /// renders write, and the flushes not yet taken.
-        pub(super) fn forget_open(&self) {
+        /// renders write, and the flushes that `is_lost` holds for. A
+        /// completed flush not yet taken stays.
+        pub(super) fn forget_open(&self, is_lost: impl Fn(super::TimelineValue) -> bool) {
             self.log
                 .borrow_mut()
                 .retain(|e| matches!(e, Entry::Done(_)));
-            self.flushes.borrow_mut().clear();
+            self.flushes.borrow_mut().retain(|e| !is_lost(e.value));
         }
 
         /// Whether the probe samples stages, encoding markers.

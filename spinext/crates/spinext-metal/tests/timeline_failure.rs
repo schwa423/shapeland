@@ -23,8 +23,8 @@ use std::time::Duration;
 
 use spinext_core::{Error, RasterId};
 use spinext_metal::model::timeline::{
-    Early, Event, Guarded, Model, RECOVER_LIMIT, RenderKind, Rendered, ScriptedQueue, SlotState,
-    Timeline, TimelineValue,
+    Early, Event, Guarded, Model, PoolRead, RECOVER_LIMIT, RenderKind, Rendered, ScriptedQueue,
+    SlotState, Timeline, TimelineValue,
 };
 
 const MS: Duration = Duration::from_millis(1);
@@ -814,6 +814,41 @@ fn an_open_frame() {
     let write = m.set_writes()[writes];
     assert_eq!(write.set, 0, "a new frame's first set");
     checked("a frame after a recovery", &m);
+}
+
+/// After a recovery the new pool's state is known, though the last flush
+/// before it was not learned: it is not read until a flush has written it.
+///
+/// Mutation: a recovery that leaves the state unlearned.
+#[test]
+fn the_state_after_a_recovery() {
+    let reads = |m: &Model| {
+        let is_state = |e: &&Event| {
+            matches!(
+                e,
+                Event::Read {
+                    what: PoolRead::State,
+                    ..
+                }
+            )
+        };
+        m.events().iter().filter(is_state).count()
+    };
+    let mut m = Model::new();
+    m.queue(4);
+    m.render(true, false);
+    m.fail(tv(1), "never learned").expect("value 1 runs");
+    assert_eq!(m.try_poll(), Err(Error::GpuFailed));
+    m.recover(|_| panic!("nothing runs")).expect("recovers");
+
+    let a = m.queue(4);
+    let b = m.queue(4);
+    m.release(b).expect("a queued raster");
+    assert_eq!(reads(&m), 0, "read with nothing written");
+    m.flush(false);
+    m.release(a).expect("a held raster");
+    assert_eq!(reads(&m), 1, "not read once written");
+    checked("the state after a recovery", &m);
 }
 
 /// A release is the first to see the failure: `Ok`, no wait, the raster

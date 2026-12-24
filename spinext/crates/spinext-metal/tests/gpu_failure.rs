@@ -2718,7 +2718,7 @@ mod cases {
                 assert!(got.gpu_end >= got.gpu_start, "{what}: entry {k}");
             }
             let flushes = w.r.take_flush_times();
-            assert!(flushes.len() <= usize::from(!taken), "{what}");
+            assert_eq!(flushes.len(), usize::from(!taken), "{what}");
 
             let before = w.r.completed();
             probed(&mut w).expect("nothing fails");
