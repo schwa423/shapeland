@@ -14,9 +14,8 @@ median, with four rows to be timed again.**
 - **Wrong:** a stream of frames that each draw one image first waits for
   the GPU twice a frame, not once, when nothing slows the CPU down.
 - **The larger form of the drawing kernel costs little on ordinary
-  frames:** the drawing step is at most 3.4% slower (Paris) and up to 4.5%
-  faster (Tiger); the limit was 5%. The intervals of four Paris rows reach
-  or pass 5%, so those rows are timed again.
+  frames:** over two runs the drawing step's medians are at most 3.9% slower
+  (Paris) and up to 4.5% faster (Tiger); the limit was 5%.
 
 ## Changed or left out against the design
 
