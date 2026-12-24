@@ -848,7 +848,7 @@ fn a_panel_grows_through_a_limit_and_back() {
         let grown = (side + 52) as u64 * (side + 52) as u64;
         let (want, listed): (&[u64], _) = match side {
             ..=608 => (&[1, 2], None),
-            ..=648 => (&[2], Some((1, 63_504, 500_000 - grown))),
+            609..=648 => (&[2], Some((1, 63_504, 500_000 - grown))),
             _ => (&[1], Some((2, grown, 500_000))),
         };
         assert_eq!(drawn(&d), want, "{side}");
