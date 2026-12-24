@@ -96,7 +96,7 @@ pub fn diff(a: &[TraceFile], b: &[TraceFile]) -> Vec<DiffRow> {
             self_a_us,
             self_b_us,
             diff_us,
-            ratio: (self_a_us > 0.0).then(|| self_b_us / self_a_us),
+            ratio: (self_a_us > 0.0).then_some(self_b_us / self_a_us),
             items,
             diff_ns_an_item: an_item(diff_us, items),
         })

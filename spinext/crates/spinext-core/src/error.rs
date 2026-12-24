@@ -53,6 +53,30 @@ pub enum Refusal {
     Budget,
 }
 
+/// design/028, sections 3 and 5: why a copy from a producer's texture, or
+/// an import of one, was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum OutsideRefusal {
+    /// The image to copy into is not one the renderer holds in its image
+    /// pool.
+    Image,
+    /// The rectangle to copy into is one that
+    /// [`crate::ImageDesc::validate_write`] refuses.
+    Rect,
+    /// The rectangle to copy into shares a texel with that of an earlier
+    /// copy of the call into the same image.
+    Overlap,
+    /// The texture cannot be read as the design asks (two-dimensional, one
+    /// sample, level 0, readable by a shader, on the renderer's device), or
+    /// its format is not one for the image's kind.
+    Format,
+    /// The rectangle to copy from is not inside the texture; or the texture
+    /// to import is not of the image's size.
+    Extent,
+    /// The texture to import is imported already.
+    Imported,
+}
+
 /// Every error the specification defines, and [`Error::GpuFailed`], which
 /// it does not. An error in preparing or rasterizing a fill fails that
 /// fill; an error in a frame fails the whole frame and leaves the target
@@ -274,6 +298,25 @@ pub enum Error {
         /// The rectangle.
         rect: TexelRect,
     },
+    /// design/028: a producer's texture that cannot be copied from or
+    /// imported.
+    OutsideFormat {
+        /// The copy's index in its call; `None` from an import.
+        copy: Option<usize>,
+        /// What is wrong with it.
+        why: OutsideRefusal,
+    },
+    /// design/028: an image that is borrowed, and may not be written,
+    /// released or borrowed again before it is given back.
+    ImageBorrowed {
+        /// The image.
+        image: ImageId,
+    },
+    /// design/028: as many images are borrowed as one frame can read.
+    TooManyBorrowed {
+        /// The image that was not borrowed.
+        image: ImageId,
+    },
     /// R7, R14: a paint names an instance that the frame does not have.
     PaintUnknownInstance {
         /// The paint's index.
@@ -473,6 +516,14 @@ impl fmt::Display for Error {
                 f,
                 "{rect:?} of a coverage image does not begin and end on a multiple of 4 texels (R7)"
             ),
+            Self::OutsideFormat { copy, why } => match copy {
+                Some(k) => write!(f, "copy {k} from a texture refused: {why:?}"),
+                None => write!(f, "import of a texture refused: {why:?}"),
+            },
+            Self::ImageBorrowed { image } => write!(f, "image {} is borrowed", image.0),
+            Self::TooManyBorrowed { image } => {
+                write!(f, "image {} not borrowed: too many are", image.0)
+            }
             Self::PaintUnknownInstance { paint, instance } => {
                 write!(f, "paint {paint} names unknown instance {instance} (R7)")
             }

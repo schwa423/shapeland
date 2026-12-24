@@ -10,15 +10,19 @@
 //! - [`shadow`]: which shadows are drawn, what of them is kept, and the
 //!   items they are drawn as.
 //! - [`panel`]: the blurred panel in front of them (step e6).
+//! - [`glass`]: the glass panel in front of all (step e8).
 //! - [`play`]: the scene on a renderer.
 //! - [`scripts`]: the panel animated in one way at a time (step e7).
+//! - [`show`]: what of it the demo shows, one key stepping through all.
 //!
 //! [`RATE`] frames are a second, whatever the display shows of them.
 
+pub mod glass;
 pub mod panel;
 pub mod play;
 pub mod scripts;
 pub mod shadow;
+pub mod show;
 
 use std::f64::consts::TAU;
 
@@ -234,6 +238,22 @@ impl Cards {
         }
     }
 
+    /// The scene with every card but those of `motion` as it is in frame 0.
+    #[must_use]
+    pub fn only(mut self, motion: Motion) -> Self {
+        for i in 0..self.still.len() {
+            let card = self.still[i];
+            if card.motion != motion {
+                let motion = Motion::Rest;
+                self.still[i] = Card {
+                    motion,
+                    ..self.moved(card, 0)
+                };
+            }
+        }
+        self
+    }
+
     /// The surface's size.
     pub fn size(&self) -> SurfaceSize {
         self.size
@@ -291,5 +311,49 @@ impl Cards {
             Motion::Zoom => card.scale = mix(1.0, 1.07, wave(f, 540)),
         }
         card
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(cards: &Cards, f: u64) -> Vec<Card> {
+        let mut out = Vec::new();
+        cards.at(f, &mut out);
+        out
+    }
+
+    /// [`Cards::only`] of each motion: in every frame its cards are the whole
+    /// scene's of that frame, and the others the whole scene's of frame 0,
+    /// at rest. The panel is not touched.
+    ///
+    /// Catches: a card taken before its motion's frame 0 (a card's middle
+    /// size, not its least); the named motion stopped and the others left.
+    #[test]
+    fn only_one_motion_moves() {
+        let size = SurfaceSize::new(1920, 1080);
+        let whole = Cards::new(size);
+        let first = at(&whole, 0);
+        for motion in Motion::ALL {
+            let only = Cards::new(size).only(motion);
+            assert_eq!(only.panel(500), whole.panel(500));
+            for f in [0, 1, 77, 480] {
+                let now = at(&whole, f);
+                let got = at(&only, f);
+                assert_eq!(got.len(), now.len());
+                for ((got, now), first) in got.iter().zip(&now).zip(&first) {
+                    let want = if now.motion == motion {
+                        *now
+                    } else {
+                        Card {
+                            motion: Motion::Rest,
+                            ..*first
+                        }
+                    };
+                    assert_eq!(*got, want, "{motion:?}, frame {f}");
+                }
+            }
+        }
     }
 }

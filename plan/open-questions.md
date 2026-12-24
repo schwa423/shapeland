@@ -1068,6 +1068,10 @@ section.
   the worst test row reaches 1.31 of today's memory at best
   (`research/spinext-per-tile-open-points.md`, section 2). Later, if the
   exception of D-140 proves to hurt.
+  Counted (`spinext/reports/per-tile-pieces-count.md`): on Tiger 2048 with
+  a level change, blocks reserved are 7 times those used, 91% of them from
+  outline length; the tighter bound brings the reserve to 0.77 of today's,
+  not to the 0.715 needed, so Tiger's exception (D-140) stays either way.
 - **OQ-84 — Coverage in fewer bytes (per-tile).** Raised by D-140, studied in
   `research/spinext-coverage-storage-findings.md`: keep only the 4 x 4 cells
   of a tile that an edge can touch. Exact, perhaps a quarter to half fewer
@@ -1091,3 +1095,45 @@ section.
   the renderer.
 - **OQ-88 — Which further paint kinds come first** (design/029): sweep, and
   the others left out.
+- **OQ-89 — Working on only the part of a large outline in view.** Raised by
+  the owner (2026-12-24): cut an outline before it is flattened. Studied in
+  `research/spinext-outline-chunks-findings.md`: exact when each run of curves
+  out of view is replaced by the straight line between its ends (6,000 random
+  cases, no difference); survives zoom and rotation; matters for one outline
+  far larger than the view (a coast, a long road), hardly for the scenes held
+  today. It would feed the grid of pieces (D-142) in place of an index. Counted
+  (`spinext/reports/outline-chunks-count.md`): Paris zoomed far in walks 95 to
+  96% fewer segments (about 1.2 ms, computed), other views little; the coast
+  at 16 and 256 times walks at most 1.2 times what is in view. At 4,096 times
+  the rule's wording leaves the verdict open (about 50 segments are in view).
+  Open: whether to write the design, first step the demo's clipper.
+  Josh (2026-12-24): a made-up coastline is contrived, since a map
+  application would load tiles for its level of detail already; whether it is
+  worth it depends on the added complexity and the fixed cost for scenes that
+  do not use it, though the saving on Paris's deep zoom is not nothing. The
+  count says that saving (computed, about 1.2 of 7.6 ms) comes from dropping
+  whole small closed pieces out of view, not from cutting long outlines. So
+  the smaller candidate is a box for each closed piece of a large shape, with
+  no straight lines standing in: a closed piece wholly out of view adds
+  nothing to any pixel in view. Not designed; the fixed cost is to be stated.
+- **OQ-90 — The side-scroller with gradients.** Once gradients exist, a
+  version of the `meadow` scene that uses them, beside the plain one: for the
+  look, and because covered tiles then no longer hold one plain colour, so the
+  shortcut for those (probe `cov0`) misses them. A gradient that runs straight
+  down the screen keeps its pixels under a sideways pan; its map then has
+  A = 0 and D = 0, so comparing the map's integers would show it. That matters
+  once something downstream can redraw part of the screen (OQ on damage).
+  (Josh, 2026-12-24)
+  A more general test than "vertical" (Josh suspected one): with the map
+  restated about a fixed point of the screen, a tile's paint is unchanged
+  when those integers and the source are the same as last frame's. That
+  covers moves along the gradient's lines of equal colour in any direction,
+  and paints fixed to the screen; a tile wholly beyond an end stop is one
+  colour whatever the map does. Kept for the damage work.
+- **OQ-91 — A gradient's idea for more than colour.** Josh would like the
+  notion of a gradient (not necessarily the fast implementation) to be able to
+  feed varying inputs to physically based materials: roughness, height,
+  a normal. Part of OQ-26. A map gives a position from a pixel; what is read
+  there need not be a colour. To settle with OQ-26: how a material names
+  several such inputs, their formats, and that shading stays outside the
+  renderer boundary. (2026-12-24)

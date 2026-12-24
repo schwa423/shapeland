@@ -18,8 +18,8 @@
 //! [`frame_kind`] names what a change of view costs (design/012's frame
 //! kinds), [`map_clip`] maps a multi-app window rectangle, [`Guard`] is
 //! the guard rectangle G that culling and clipping use, [`Command`]
-//! names the keys that switch scene, renderer and tile size, and
-//! [`Readout`] is the window title's text.
+//! names the keys that switch scene, renderer, tile size and animation,
+//! and [`Readout`] is the window title's text.
 
 use std::f64::consts::PI;
 use std::fmt;
@@ -625,10 +625,12 @@ pub enum Command {
     Renderer(RendererKind),
     /// `t`: the next tile size ([`next_tile`]).
     Tile,
+    /// `a`: the next animation of the scene `cards`; nothing in another.
+    Animation,
 }
 
 impl Command {
-    /// The command a character names: `1` to `5`, `c`, `s`, `m`, `t`
+    /// The command a character names: `1` to `5`, `c`, `s`, `m`, `t`, `a`
     /// (and their capitals); `None` for any other.
     pub fn from_char(s: &str) -> Option<Command> {
         Some(match s {
@@ -641,6 +643,7 @@ impl Command {
             "s" | "S" => Command::Renderer(RendererKind::Simd),
             "m" | "M" => Command::Renderer(RendererKind::Metal),
             "t" | "T" => Command::Tile,
+            "a" | "A" => Command::Animation,
             _ => return None,
         })
     }
@@ -884,6 +887,9 @@ impl Controller {
 pub struct Readout {
     /// The scene's name, with `(loading)` while it is parsed.
     pub scene: String,
+    /// What is shown of it and what became of its blur, for a scene with
+    /// animations to choose from (`crate::cards::show`).
+    pub animation: Option<String>,
     /// The renderer's name.
     pub renderer: String,
     /// The tile size, px.
@@ -922,7 +928,8 @@ impl Readout {
     /// The title: `spinext-timing demo: SCENE | RENDERER T16 | KIND, N
     /// prepared | frame X ms (gpu Y ms) | zoom Zx, rotation R deg`, then `|
     /// error: E` when there is one. When the last frame drew clipped
-    /// fills, `N prepared` is followed by `, C clipped (S shortened)`.
+    /// fills, `N prepared` is followed by `, C clipped (S shortened)`. An
+    /// animation is `| ANIMATION` right after the scene.
     pub fn title(&self) -> String {
         let kind = self.kind.map_or("no frame".to_string(), |k| k.to_string());
         let gpu = self
@@ -933,9 +940,11 @@ impl Readout {
         } else {
             String::new()
         };
+        let animation = self.animation.as_ref();
+        let animation = animation.map_or(String::new(), |a| format!(" | {a}"));
         let mut t = format!(
-            "spinext-timing demo: {} | {} T{} | {kind}, {} prepared{clipped} | frame {:.2} ms \
-             (gpu {gpu}) | zoom {}x, rotation {:.1} deg",
+            "spinext-timing demo: {}{animation} | {} T{} | {kind}, {} prepared{clipped} | \
+             frame {:.2} ms (gpu {gpu}) | zoom {}x, rotation {:.1} deg",
             self.scene,
             self.renderer,
             self.tile,

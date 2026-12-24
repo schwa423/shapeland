@@ -92,7 +92,7 @@ fi
 : > $D/status
 step() { name=$1; shift; "$@" > $D/$name.log 2>&1; echo "$name $?" >> $D/status; }
 locked() {
-    until mkdir $GPU_LOCK 2>/dev/null; do sleep 15; done
+    until mkdir $GPU_LOCK 2>/dev/null; do sleep 0.5; done
     "$@"
     rmdir $GPU_LOCK
 }

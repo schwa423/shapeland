@@ -348,6 +348,69 @@ item when he has gone over it. He may undo any of them.
 - [ ] **Rounding allowed in the picture check of the cards' timing blocks**
   (`spinext/steps/fr0.md`): one level of 255 for each shadow lying over
   another, two more under a blurred panel; at most five.
+- [ ] **Why "send shapes to the GPU earlier" and "straight-lines sharing" are
+  hard to combine** (Josh asked for this one to be explained in more detail).
+  From the review (`spinext/reports/review-033-s.md`, point 1): sharing holds
+  each straight-edged shape once for all detail levels, and takes note of who
+  holds what at the end of a frame, in one step (`hold_shared`). Sending early
+  replaces the end of a frame by its own path (`commit_streamed`), which has no
+  such step: shapes would be sent, held by nobody, never freed, and sent again.
+  The clean-up of too many shared shapes also reads a list that is empty in
+  such a frame, and could drop shapes in use. Git reports no conflict. Show:
+  both frames side by side, the change, its tests, what it cost.
+- [ ] **One timing test is skipped on virtual machines** (2026-12-24):
+  GitHub's Mac does not report which core type a CPU has, so
+  `core_map_against_sysctl` could only fail there. On a real Mac nothing
+  changed.
 - [ ] **To revisit with Josh (D-148):** design/028's give-back from the CPU;
   design/033, less waiting for the GPU, with its test helper; design/027 and
   032 merged on timing alone, one main row never officially judged.
+- [ ] **Images from outside: eight small choices while building (design/028,
+      steps o1 and o2, branch `spinext-im`).** The three to look at:
+      (a) if a producer names a changed rectangle that lies outside its image,
+      later copies of that image are refused too, until the caller says
+      "all changed"; the design's own rule, but a trap for callers.
+      (b) More than 256 changed rectangles count as "all changed" (the number
+      is ours). (c) Taking an image away acts at once, ahead of updates still
+      waiting. The rest: which error is returned when; copies go by colour
+      channel for images stored in another order; a refused content leaves the
+      other images of its update alone.
+- [ ] **When the GPU fails: small choices while building (design/030, steps g1
+      and g2, branch `spinext-gf`).** Once a failure is known, every later
+      question about a frame answers with the error, even for a frame that had
+      finished before it. A call looks for the failure before it checks its
+      own arguments. The one restated test was also renamed
+      (`keep_flush_drops_a_flush_that_ended_in_error`). The error itself
+      arrived one step earlier than the design says.
+      Three rulings more: "is this frame complete" speaks of that frame only,
+      not of whether its target was spoilt by a later one that failed; while a
+      failure is known it is reported before a caller's own mistakes; a call
+      may report the failure of the very work it just sent.
+      From the recovery itself (g3): the big GPU buffers are used again as
+      they are, without being cleared; a picture finished before the failure
+      whose own error check nobody had read yet is no longer checked.
+- [ ] **Images from outside: two rulings after the step tests (design/028).**
+      (a) If one picture is refused, the image could no longer be moved until
+      its producer sent another. Ruled: only the picture itself, the part of it
+      shown and its opaque mark wait; moving, scaling and fading go on.
+      One exception, on the safe side: if the part shown is larger than the
+      part newly asked for, the move waits too, so that nothing is drawn
+      outside the place asked for.
+      And: a shape newly filled with a refused image, or taken away and put
+      back, draws nothing until the next picture, though the old one is still
+      held. Safe, but perhaps not what an application wants.
+      (b) If a texture is let go and brought in again, a later "you may draw
+      into it" value can be smaller than an earlier one: producers wait for the
+      largest they were given. Said in the comments; the design does not say
+      it.
+- [ ] **Per-tile, point 3 (the slow frame in long pans), counted**
+      (`spinext/reports/per-tile-pieces-count.md`). The grid of pieces fails
+      the rule set beforehand at 256, 512 and 1,024 pixels, with an index or
+      without: in the worst steady-pan frame most of the work is small shapes
+      coming into view, which no scheme avoids. It would lower memory on
+      zooms (25 to 47% fewer tile slots at 512). "Cut only shapes larger than
+      the rectangle" costs 17 to 50% more there and removes only a third of
+      the slow frame's segments on Paris. Keeping the prepared segments
+      (about 1.5 MB on Paris) removes practically all of its extra
+      preparation, from smoke times about 5.3 ms at 1280x800 and 2.2 at
+      2048. **Pick: that one; to be decided.**

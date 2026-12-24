@@ -8,8 +8,10 @@
 //! [`ImageId`] in a [`Paint`]. [`crate::validate_frame_with_images`]
 //! checks a frame's paints, given what each held image is.
 
+use core::ops::Range;
+
 use crate::error::Error;
-use crate::frame::Frame;
+use crate::frame::{Frame, Rect};
 use crate::limits::{
     MAX_IMAGE_DIMENSION, MAX_IMAGE_TEXELS, MAX_PAINT_ENLARGEMENT, MAX_PAINT_ORIGIN,
     MIN_IMAGE_DIMENSION,
@@ -163,6 +165,59 @@ pub struct Paint {
     pub opaque: bool,
 }
 
+impl Paint {
+    /// The surface pixels whose value reads a texel of `changed`, a
+    /// rectangle anywhere in the image, by the weights of R50; `None` if
+    /// there is none. They are always a rectangle inside the footprint, and
+    /// for `changed` the source rectangle they are the footprint
+    /// (design/028, section 4).
+    ///
+    /// The paint is one that passes R7's checks.
+    ///
+    /// ```
+    /// use spinext_core::{ImageId, Paint, Rect, TexelRect};
+    /// let paint = Paint {
+    ///     instance: 0,
+    ///     image: ImageId(0),
+    ///     source: TexelRect::new(0, 0, 4, 4),
+    ///     ax: 10,
+    ///     ay: 20,
+    ///     m: 1,
+    ///     opaque: false,
+    /// };
+    /// // Texel (1, 0) is enlarged to [12, 14) × [20, 22); a pixel to each
+    /// // side reads it too, where the footprint has one.
+    /// let pixels = paint.pixels_reading(TexelRect::new(1, 0, 2, 1));
+    /// assert_eq!(pixels, Some(Rect::new(11, 20, 15, 23)));
+    /// ```
+    pub fn pixels_reading(&self, changed: TexelRect) -> Option<Rect> {
+        let r = self.source;
+        let (x0, x1) = reading(self.ax, self.m, r.u0..r.u1, changed.u0..changed.u1)?;
+        let (y0, y1) = reading(self.ay, self.m, r.v0..r.v1, changed.v0..changed.v1)?;
+        Some(Rect::new(x0, y0, x1, y1))
+    }
+}
+
+/// [`Paint::pixels_reading`] on one axis: the first pixel and the end.
+///
+/// For S = 2^m ≥ 2 the numerator nx of R50 is odd, so both texels of a pixel
+/// have a weight above 0, and texel k of the source is read by the pixels
+/// from S·k − S/2 to S·(k + 1) + S/2 past the origin. At S = 1 a pixel reads
+/// one texel, and S/2 in whole numbers is 0.
+fn reading(origin: i32, m: u8, source: Range<u32>, changed: Range<u32>) -> Option<(i32, i32)> {
+    let first = changed.start.max(source.start);
+    let end = changed.end.min(source.end);
+    if first >= end {
+        return None;
+    }
+    // At most 2^13 texels enlarged by 2^8.
+    let s = 1i32 << m;
+    let at = |texel: u32| (texel - source.start) as i32 * s;
+    let x0 = (at(first) - s / 2).max(0);
+    let x1 = (at(end) + s / 2).min(at(source.end));
+    Some((origin + x0, origin + x1))
+}
+
 /// R7: checks a frame's paints in list order, each in this order, and
 /// returns the first error:
 ///
@@ -216,4 +271,61 @@ pub(crate) fn validate_paints(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The pixels past the origin, on one axis, that read a texel of
+    /// `changed` with a weight above 0, by the text of R50 for a source of
+    /// `n` texels from `t0`.
+    fn counted(m: u8, t0: i64, n: i64, changed: &Range<u32>) -> std::vec::Vec<i64> {
+        let s = 1i64 << m;
+        (0..n * s)
+            .filter(|d| {
+                let nx = 2 * d + 1 - s;
+                let i = nx.div_euclid(2 * s);
+                let w = nx.rem_euclid(2 * s);
+                [(i, 2 * s - w), (i + 1, w)].iter().any(|&(k, weight)| {
+                    let texel = (t0 + k.clamp(0, n - 1)) as u32;
+                    weight != 0 && changed.contains(&texel)
+                })
+            })
+            .collect()
+    }
+
+    /// Mutations: S/2 left out; S/2 at m = 0; no cut to the source or to
+    /// the footprint; the source's first texel not subtracted; the axes
+    /// exchanged.
+    #[test]
+    fn pixels_reading_is_the_count_from_r50() {
+        for m in 0..=MAX_PAINT_ENLARGEMENT {
+            for n in 1..=4 {
+                for c0 in 0..9 {
+                    for c1 in 0..9 {
+                        let paint = Paint {
+                            instance: 0,
+                            image: ImageId(0),
+                            source: TexelRect::new(3, 5, 3 + n, 6),
+                            ax: -7,
+                            ay: 11,
+                            m,
+                            opaque: false,
+                        };
+                        let pixels = counted(m, 3, n.into(), &(c0..c1));
+                        let expected = pixels.first().map(|first| {
+                            let end = pixels.last().unwrap() + 1;
+                            assert_eq!(pixels.len() as i64, end - first);
+                            Rect::new(*first as i32 - 7, 11, end as i32 - 7, 11 + (1 << m))
+                        });
+                        let got = paint.pixels_reading(TexelRect::new(c0, 0, c1, 9));
+                        assert_eq!(got, expected, "m {m}, n {n}, {c0}..{c1}");
+                        let above = TexelRect::new(c0, 0, c1, 5);
+                        assert_eq!(paint.pixels_reading(above), None);
+                    }
+                }
+            }
+        }
+    }
 }

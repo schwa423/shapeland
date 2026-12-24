@@ -16,6 +16,7 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | Branch | What it is | Status | What happens next |
 |---|---|---|---|
 | `spinext-sl` | Straight-edged paths shared across zoom levels: as built (design/027), then automatic (design/032) | waiting | Built and tested; the automatic form is timed against the one as built in the next quiet run (D-121, D-138), then Josh decides |
+| `spinext-sl-asked` | design/027 as first built, on today's `spinext`: the yardstick for design/032 | active experiment | Never: goes when `spinext-sl` is judged |
 | `spinext-pt0` | Per-tile rendering, panning and zooming (design/023) | experiment | Trimmed and timed: faster on all 12 zoom rows or level (`spinext/reports/per-tile-zoom-trimmed.md`). A memory count, a repeat of one row and a pan timing come before Josh decides |
 | `spinext-vk` | Whether independent GPU steps run faster side by side, on Metal (design/026, m1) | experiment | Measured and reported; the rest of the port waits for the per-tile decision (D-128) |
 | `probe-pad` | What one more dispatch costs in a real frame | throwaway measurement, never merged | `spinext/steps/pad.md` |
@@ -42,8 +43,13 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-stream` | design/033's first item on the checked commits (`spinext`, cpu1, tr5, cpu2) | waiting | When Josh approves design/033 and its timing holds; replaces `spinext-fc` |
 | `probe-run` | Whether a whole moving scene handed over as one list would halve a zooming frame (`steps/run0.md`) | experiment | Never merged |
 | `probe-cover` | How cheap a tile covered by one opaque shape can be (`steps/cov0.md`) | experiment | Never merged |
-| `spinext-fr0` | Timing groups for windows at 4K and for the cards with shadows and blur (`steps/fr0.md`) | active | After review and a full check |
-| `spinext-e8` | Frosted glass, and the demo's scripted motions (design/022, step e8) | merging | Its tests are being completed; then a full check |
+| `spinext-fr0` | Timing groups for application windows and cards | merged 2026-12-24 | Can be removed |
+| `spinext-gf` | Recovering when the GPU fails (design/030, steps g1 to g4) | active | When its checks pass; design approved (D-148) |
+| `spinext-im` | Images from outside: the bookkeeping (design/028, steps o1 and o2) | merged 2026-12-24 | Can be removed |
+| `probe-paint` | Speed probe for gradients and placed images (design/029, step p0) | active experiment | Never: a probe |
+| `spinext-paint` | Gradients and placed images (design/029, from step p1) | active | When its checks pass and Josh has seen the new rule text (D-144) |
+| `probe-chunks` | Count: working on only the part of a large outline in view (OQ-89) | active experiment | Never: a probe |
+| `spinext-e8` | Frosted glass and the cards' animations (design/022, step e8) | merged 2026-12-24 | Can be removed |
 | `probe-clk` | Whether the time of a frame's first commit sets the GPU's clock (`steps/clk.md`) | parked | Never merged |
 
 ## Folders without a branch
