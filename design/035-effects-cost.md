@@ -81,7 +81,7 @@ The core-portable subset names no effect kind (design/022) and still does not. I
 
 - **No caller limit:** every frame is drawn in full. A resize reuses nothing, so each frame's work is its charge, and the charge of the last frame, asked ahead, is the dearest. Frames may come late: the layer above weighs that, with the times of the frames before.
 - **Under a limit, or at the bytes:** at some size the panel, or one behind it, changes to its fallback in one frame. It is listed in that frame; `left` shrank in the frames before; asking ahead tells it before the first frame. It returns at the same size on the way back, since nothing of the past is used.
-- **Not solved:** which panel goes. With the front-most kept, a growing front panel can put out one behind it (OQ-94).
+- **Not solved:** which panel goes. With the front-most kept, a growing front panel can put out one behind it (OQ-96).
 
 ### 7. What changes, by name
 
@@ -100,7 +100,7 @@ The core-portable subset names no effect kind (design/022) and still does not. I
 ## Portability notes
 
 - **Core-portable:** the three records and their carriage; they name no kind. **Prototype-only:** all else. **Forma:** unaffected; nothing here is inside a renderer.
-- **Assumed of Metal (D-103):** a command buffer's start and end times cost nothing to read. Vulkan needs timestamp queries, which not every device has; the report then carries no time and says so (OQ-93). Charges and refusals need no GPU.
+- **Assumed of Metal (D-103):** a command buffer's start and end times cost nothing to read. Vulkan needs timestamp queries, which not every device has; the report then carries no time and says so (OQ-95). Charges and refusals need no GPU.
 
 ## Steps
 
@@ -138,8 +138,8 @@ This design with its picks; sections 1 to 6 as the amendment to design/022; the 
 
 ## Open questions introduced
 
-- **OQ-93 — Measured time on Vulkan:** which devices give it, at what delay, and what is reported without it.
-- **OQ-94 — Which effect goes first under a limit:** the front-most kept, or an order the caller names.
+- **OQ-95 — Measured time on Vulkan:** which devices give it, at what delay, and what is reported without it.
+- **OQ-96 — Which effect goes first under a limit:** the front-most kept, or an order the caller names.
 
 ## Questions for the owner
 
