@@ -2096,3 +2096,12 @@ API may decide by an image's lifetime which form it gets.
 The exception to the constant number of GPU steps (one step for every eight
 changed images copied) is asked for again when copying is to be built. The
 design's other questions are open.
+
+## D-146 — design/029 (paints) is approved (2026-12-24)
+
+Josh approved building design/029, gradients and images at any scale and
+rotation, with the picks of D-141, D-143 and D-144, and the changes to the
+protected files its section "What approval covers" names and no others
+(shown to Josh as a table before the answer). The speed probe comes first
+and returns to Josh if a gradient pixel costs over 1.5 flat ones; the new
+text of the pixel rules is shown before anything merges.

@@ -1,5 +1,5 @@
 # 029 — Paints: gradients, and images at any scale and rotation
-Status: In review
+Status: Approved (2026-12-24)
 Answers: OQ-25 (what design/024 left: linear and radial gradients, and
 images at any position, scale and rotation). Bears on OQ-26, OQ-52,
 OQ-69, OQ-70. Basis: `research/spinext-gradients-findings.md` (GF),
