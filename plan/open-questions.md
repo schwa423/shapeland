@@ -1175,3 +1175,11 @@ section.
   the copy into the renderer's memory and for the damage on the display
   alike; today it sends all texels and the image's whole place is damaged.
   Goes with design/028's step o4.
+- **OQ-102 — An image's use, stated by the caller** (Josh, 2026-12-24). Should
+  a caller say when it makes an image whether its texels will change? One that
+  never changes (an emoji, an icon) could go into a shared atlas; one that
+  does, or a video, has memory of its own. Proposed form: the caller states
+  the use (fixed, or rewritable) and the renderer picks the place, so that no
+  renderer's atlas shows in the interface; rewriting a fixed image is an
+  error. Images from outside (design/028) are a third use. Today every image
+  is rewritable, and the Vello renderer gives each a texture of its own.
