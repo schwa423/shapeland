@@ -190,6 +190,38 @@ frame may spend on second renders: the owner's), `Q = T / a`, `N`.
    rule and a third limit buys little. (That sum is not done here.)
 If none holds and `F` is under a tenth of `d(quarter)`: `A0 = 0`, plain area.
 
+## 7. The judged rows (2026-12-24)
+
+`spinext/reports/data/backdrop-image-split`, build `35cb41c`, 16 runs a side, power mode high.
+`d` is `frame_wall` of `split` less `image` where the content beneath moves: the second render
+alone, **without the blur** (e8m.md). All nine rows are established; every GPU probe beside them
+reads 255 µs or an equal level on both sides.
+
+| `d`, ms | quarter | sixteenth | strip | `a`, ms a megapixel | `F`, ms | largest residual, of the limit |
+|---|---|---|---|---|---|---|
+| meadow 1920 × 1080 | 0.83 | 0.49 | 0.43 | 0.81 | 0.22 | 0.10 of 0.17 |
+| meadow 3840 × 2160 | 1.79 | 0.75 | 0.78 | 0.64 | 0.17 | 0.19 of 0.36 |
+| text 1280 × 800 | 0.41 | 0.28 | 0.26 | 0.56 | 0.18 | 0.03 of 0.08 |
+
+- **The approved rule:** a quarter at 3840 × 2160 costs 1.79 ms, over 1 ms: **one backdrop a
+  display** until the owner decides otherwise.
+- **The checks of section 6 speak for area.** A sixteenth costs 0.58 and 0.42 of a quarter on the
+  two meadow units (limit two thirds); the residuals stay under a fifth of the quarter; `a` differs
+  by 1.15 between the 3840 × 2160 meadow and the text page (limit 2); a quarter costs over 1 ms.
+- **`A0`:** at 3840 × 2160 `F` is 9.4% of a quarter's cost, just under the tenth, so by the rule
+  `A0 = 0`, plain area. It is a near thing: at the smaller sizes `F` is 27 and 44% of a quarter.
+  The ceiling `N` covers that case.
+- **What the line hides:** the strip has 1.6 to 1.8 times a sixteenth's area and costs the same.
+  It lies along the top, where the meadow is sky and the page has fewer lines [G]. Content moves
+  the cost as much as the fixed part does.
+- **Content that stands still:** `split` less `image` reads 0.989 to 1.021, no row established.
+- **`backdrop-once-split`** (against the frame drawn once): the same differences, 0.80, 0.50, 0.45,
+  1.87, 0.70, 0.91, 0.40, 0.28 and 0.30 ms, but 16 of its 18 blocks are `drift`; only the quarter
+  at 3840 × 2160 (1.283) and one row of still content (the strip there, 1.020, 0.13 ms) are
+  established. Not used.
+- **`Q`:** `T / 0.64` megapixels of grown region: 1 ms is 1.6, 2 ms is 3.1, 4 ms is 6.3 (a quarter
+  of 3840 × 2160 is 2.4 with its reach). The blur's own time comes on top and is not in `T`.
+
 ## The question for the owner
 
 design/022 allows a display four frosted-glass panels, or one if they prove
