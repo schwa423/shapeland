@@ -29,7 +29,7 @@ impl Limits {
     pub const DEFAULT: Self = Self {
         depth: 4,
         effects: 16,
-        backdrops: 4,
+        backdrops: 1,
         display_areas: 6,
         least_sigma: 0.3,
     };
