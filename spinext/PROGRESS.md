@@ -1321,3 +1321,4 @@ them are in the log below (search for "S2").
 - 2026-12-24 14:33 PST: p4 (`simd` draws gradients) written, not compiled; p5 (Metal: model, then kernel) starts, writing only.
 - 2026-12-24 14:33 PST: design/036 reviewed: the proof holds; four must-fix points in the text, the pick for where the code lives changes to the test kit; its writer revises.
 - 2026-12-24 14:35 PST: per-tile's CPU model read against the design: it matches but for a division by zero and two memory bounds that were too large (one refused a valid shape); 16 tests written from the design; the builder fixes them, writing only.
+- 2026-12-24 14:38 PST: r4: the per-fill path has its write cap and reports an overflow (written, not compiled); first-run script ready. To close later: the renderer reads the overflow word only for flat chains, so a wrong bound in a prepared chain would lose pieces silently (older than r4).
