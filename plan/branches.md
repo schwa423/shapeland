@@ -35,6 +35,7 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-pt-model` | Per-tile's CPU model (design/034, t1) | active | merges after the rule has merged |
 | `spinext-stroke` | Stroke outlines without overlaps at inner corners (design/036) | active | merges after the new coverage rule |
 | `probe-stroke` | Lines made directly from strokes, against kurbo (stroking study, P1 and P4) | probe | never merged |
+| `probe-levels` | How far pixels differ, and what a device's record would cost to store (D-158) | probe | never merged |
 | `spinext-dg1` | The comparison tool judges by parts when only the GPU's probe moved (D-166) | active | merges after its full check |
 | `spinext-int3` | Loop skipping, the first frosted glass cost step and GPU failure recovery together, for one full check | active | merges when that check passes |
 | `spinext-cost` | Effects report their cost (design/035, D-155) | active | merges when its steps pass |

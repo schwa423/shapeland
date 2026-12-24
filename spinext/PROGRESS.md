@@ -1344,3 +1344,4 @@ them are in the log below (search for "S2").
 - 2026-12-24 15:23 PST: c3 (the demo shows what effects cost) written on `spinext-cost2` (`49baca12`), not compiled; the second agent reads it and c2's fixes.
 - 2026-12-24 15:28 PST: c2's fixes and c3 read by the second agent: no must fix; four should fix with the builder.
 - 2026-12-24 15:30 PST: dg1 (judging by parts) written on `spinext-dg1` (`bc42031f`), not compiled. Its rule, modelled on the 81 tables of the study, gives the study's counts exactly; on loops-1 (information only) it would establish Paris's far zoom faster at both sizes and nothing slower. `compare --rejudge DIR` reads today's later comparisons under it. A second agent reads it.
+- 2026-12-24 15:32 PST: c3's review points done (`ef5a765e`). New writing work: the pixel-difference count (gi1, D-158) and the old offset fault in frosted panels' input.
