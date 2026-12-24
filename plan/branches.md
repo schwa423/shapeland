@@ -48,7 +48,7 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-im` | Images from outside: the bookkeeping (design/028, steps o1 and o2) | active | When its checks pass; design approved (D-148) |
 | `probe-paint` | Speed probe for gradients and placed images (design/029, step p0) | active experiment | Never: a probe |
 | `probe-chunks` | Count: working on only the part of a large outline in view (OQ-89) | active experiment | Never: a probe |
-| `spinext-e8` | Frosted glass, and the demo's scripted motions (design/022, step e8) | merging | Its tests are being completed; then a full check |
+| `spinext-e8` | Frosted glass and the cards' animations (design/022, step e8) | merged 2026-12-24 | Can be removed |
 | `probe-clk` | Whether the time of a frame's first commit sets the GPU's clock (`steps/clk.md`) | parked | Never merged |
 
 ## Folders without a branch
