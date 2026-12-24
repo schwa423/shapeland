@@ -35,3 +35,13 @@ to the scratch directory `tr5-t`.
 - **Memory:** a worker's buffer is made when it first records, not when it
   starts, if the tracer's interface allows that without a change; else it is
   reported, and nothing in `spinext-trace` changes here.
+
+## Correction (2026-12-23, after the code was written)
+
+The ruling on memory went against design/021, which allows no first touch of
+a buffer in a timed frame. The design holds: the harness asks a `simd`
+renderer that a traced block times to make its workers' buffers before the
+first timed frame (a method on `SimdRenderer` that runs once on every
+worker), so that reference renderers still take none. The lazy way stays as
+the fallback for a renderer nobody asked. The stale comment at the head of
+`trace_sites.rs` is corrected with it.
