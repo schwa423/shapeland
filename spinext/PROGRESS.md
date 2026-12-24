@@ -1250,3 +1250,4 @@ them are in the log below (search for "S2").
 - 2026-12-23 22:49 PST: Tests and interface for the backdrop blur written, uncompiled; its builder writes against them (`steps/e8.md`).
 - 2026-12-23 22:59 PST: Backdrop blur's code written, uncompiled; no new kernel. A reviewer reads it with the demo motions.
 - 2026-12-23 23:08 PST: Review of the backdrop blur and the demo motions: no stale picture found; four small fixes and one joined tree before the first compile (`steps/e8.md`, round two).
+- 2026-12-23 23:12 PST: Backdrop blur, demo motions and their tests are one pair of patches, uncompiled. Study started: how to judge a build that itself changes the GPU's clock (`steps/drift.md`).
