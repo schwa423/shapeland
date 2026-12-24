@@ -2152,3 +2152,14 @@ D-146; the new rule text is still shown to him before any merge (he is
 reading it). His idea for the layered cost, bringing a tile's colour stops
 into the kernel once a tile and not reading them for every pixel, is tried as
 one more form of the probe before p5.
+
+## D-150 — Skip closed loops that are off screen, on a side branch (2026-12-24)
+
+Josh approved building, on a side branch, a box for each closed loop of a
+shape too large for the renderer's grid, in the demo's clipper only: a loop
+whose box misses the prepared area is not walked
+(`spinext/reports/outline-chunks-count.md`; computed, about 1.2 ms of
+Paris's 7.6 ms deep zoom; scenes without such shapes test no box). Cutting
+long outlines with straight lines standing in stays parked (OQ-89). The bar
+put to him for a merge: Paris's deep zoom at least 0.8 ms faster in a judged
+timing, nothing else slower; he sees the result first.
