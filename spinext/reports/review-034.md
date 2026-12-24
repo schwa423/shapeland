@@ -256,3 +256,136 @@ Not quite: 418 dense lines and about 60 figures. He needs the summary, section 1
 - Whether the four files of M1 are the whole of what is missing: found by a search for piece values,
   walks, stored hashes and example numbers. r2 and r4 should run every crate's tests, not the 13
   targets of the study, before the list is called final.
+
+# Second look
+
+At `62cad63c`. Reading and arithmetic only; same marks. Line numbers are the revised design's.
+
+**Verdict: ready for the owner after five small changes (N1 to N5), all in section 6, section 8 and
+Q4 and Q5.** The nine must-fix items are met but for what N2 and N3 leave open. No third review needed
+if the wording below, or its like, goes in.
+
+## The nine items
+
+| | Met? |
+|---|---|
+| M1, M2, M3, M4, M7, M9 | yes. The list reads 21 + 2 files, 16 rules, 3 examples: recounted. The two added dispatches at 5.9 us are 0.93% of 636 us: right |
+| M5 | in part: the blend and the second buffer are in; where a long tile's drawing starts (N2) and split fills (N3) are not |
+| M6 | yes, put to the owner as Q5; but the second fix cannot be judged by the rows there are (N4) |
+| M8 | in part: t4 checks the four `bench` rows before trimming exists (t5), against figures computed with trimming. Let t4 check the replay only; t5 has all twelve rows |
+
+## N1. The one dispatch for long tiles: fine to 50,000 shapes, not at the limit (lines 191-200, 290-294)
+
+By hand [C]: n keys in R = ⌈n / 2,048⌉ runs cost n·(R − 1) searches of 11 reads. Rate assumed 4 to 40
+thousand million reads a second [I; the top is what the probe's coverage stage reached]. Drawing: the
+probe's blend took 1.14 ms for at most 185,739 keys on 32 cores [M], so at least 0.2 us a key on the
+one core that draws a tile, perhaps 1 us when it draws that tile alone [I].
+
+| Shapes on one tile | Runs | Reads, one dispatch | Its time | Drawing the tile, either path | Reads, three passes of 9 runs |
+|---|---|---|---|---|---|
+| 5,000 | 3 | 0.11 million | under 0.03 ms | 1 to 5 ms | the same |
+| 50,000 | 25 | 13 million | 0.3 to 3 ms | 10 to 50 ms | 6 million |
+| 2^20 | 512 | 5,900 million | 0.15 to 1.5 s | 0.2 to 1 s | 370 million, 0.01 to 0.1 s |
+
+- **Can the drawing time out where today's does not?** Not by its loop: composite also has one
+  threadgroup walk the tile's whole list, with like reads a key [R]. It can by N2. What is new is the
+  placing dispatch, which near R7's limit costs as much as the drawing or more. "Seconds" is
+  possible, not shown.
+- **Why "may fail" is not acceptable at R7's limit.** R7 allows the input, so an error there is a
+  fault, not an answer. After a failed command buffer the renderer drops all it holds and the
+  application draws again (design/030): the same frame, which fails again, without end. Until
+  design/030 is merged it is a panic. And t6 tests 2^16 shapes, where nothing shows.
+
+**There is a form with a fixed count that does not grow so.** The same kernel run three times, each
+time merging groups of 9 runs: 9³ = 729 runs, over the 544 that R7 allows. The CPU knows when a frame
+has at most 2,048 instances and clip keys; then no tile can be long and none is encoded. Idle cost:
+Tiger nothing; Paris at most 18 us, 0.5% of its 3.6 ms pan.
+
+**Q4: my pick now is (a) in this form.** It keeps D-84's sense (none or three, whatever the scene),
+costs Tiger nothing, and leaves no depth that fails for the sort's sake. (b) then has no advantage:
+up to 10 passes and an exception. As written, I would still take (a) over (b), since the deepest
+tile seen holds 161, but only with 2^20 in t6. Wording for line 193:
+
+> **Three further dispatches, in a frame with more than 2,048 instances and clip keys, none
+> otherwise**, each merge groups of 9 runs: a key finds its place by binary search in the 8 other
+> runs of its group and is written to the other of two key buffers. Three passes merge 729 runs; R7
+> allows 544. After the third pass the long tiles are in the second buffer, from which the blend reads
+> them. A thread finds its tile by binary search in the tiles' starts; keys of short tiles are left
+> where they are.
+
+And for t6: "2^20 shapes over one tile equal `cpu`, in at most twice the sort-based path's time".
+OQ-94 goes.
+
+## N2. An opaque shape on a long tile is not used (lines 191-195)
+
+Today `segment` starts a tile's range at its last opaque key, whatever the list's length
+(`composite.metal` 77-97) [R]. The probe does this inside the sort's shared memory, for lists up to
+2,048 (`per_tile.metal`, `pt_sort`) [R]; section 6 does not say who does it for a long one. Without
+it a tile with 50,000 shapes under one opaque panel costs nearly nothing today and 10 to 50 ms on the
+new path, and near the limit it can time out where today's path does not. Pixels are equal, so no
+equality test would notice. Wording:
+
+> In the last pass each opaque key's place is folded into its tile's word by an atomic maximum; the
+> blend starts there, as it does for a short list.
+
+Add to t6: "a long tile under one opaque shape draws only what is above it, by the skipped-key
+counter".
+
+## N3. A shape split over chains: a bound exists, a better form too (lines 206-209)
+
+- **The bound of the form written.** Scratch is 1 KB for each slot that a segment enters, and each
+  such slot takes a block of 256 bytes in the pool: **four times the shape's own blocks**. For a shape
+  over the largest surface, 8192 × 8192, that is up to 262,144 slots, 256 MB beside its 64. For one
+  over the whole range R7 allows (4,096 × 4,096 slots) it is 16 GB. So as written, valid input cannot
+  be drawn.
+- **Better: split by place, not by segments.** The probe already makes a shape cut to a rectangle,
+  with the cover from its left carried in (`renderer/per_tile/trim.rs`; `pt_enumerate`) [R]. A large
+  shape is then several such rectangles of one raster, each complete in its own chain: no sums cross
+  chains, no scratch beyond the 4 MB, nothing taken as crowded. A segment enters at most a + b − 1
+  slots of a rectangle of a × b, so n segments need at most n·(a + b − 1) records, which gives the
+  rectangle's size without reading anything back. One slot always fits: 2^20 records of a chain's
+  2^24. The price: each part walks all the shape's segments.
+
+> A shape too large for one chain is made as several rectangles of its slots, each a chain of its own,
+> the cover from the left carried in as trimming does. No sums cross chains. The rectangles are sized
+> so that segments × (width + height − 1) is within a chain's records, and only a shape whose own
+> bound passes a chain's capacity is split.
+
+- D-84: say that the number of parts can exceed "bound over capacity" for such a shape, or measure
+  it. Memory for its slot words and blocks is as for any shape and is refused with an `Error`.
+- t6 tests a split shape, which needs chains: it comes after **t4**, not t3.
+
+**Crowded slots (lines 201-205): sound.** 4 MB is right for the probe's chain of 2^24 records; a
+million equal segments are 256 items side by side, no longer one long loop. Two things for the
+builder: the list's place no longer gives the block's (`block_base + group` in `pt_cover`), so an item
+must carry its block and its first record; and the scratch in use must be cleared in each chain.
+
+## N4. Q5's second fix: not visible in the rows that decide, and not free on Tiger (lines 253-260, 295)
+
+- **The rows.** A `remake` block jumps half a surface each frame, and the harness calls it an error
+  if a timed frame keeps its rectangle (`per_tile_zoom_blocks.rs` 322) [R]. There is no frame ahead
+  to spread the work over. Fix (ii) either leaves these rows as they are or makes them mean nothing.
+  It needs a row of its own: a steady pan over several surfaces at, say, a twelfth of a surface a
+  frame, judged on its **worst frame and its total**, since a median hides one slow frame in many.
+- **Tiger.** It loses 0.05 and 0.18 ms for 3 shapes. A chain is at least 10 dispatches, 17 to 59 us
+  whatever it holds [C]. Three frames with a shape each can cost more in all than one frame with
+  three. Say "at most one extra chain a pan's crossing on small scenes; a few a frame only where many
+  shapes cross".
+- **Fast pans.** If the view reaches the edge before the shapes are ready, all that is left is made in
+  that frame: the slow frame is rarer, not gone. Old and new rasters of a shape are both held
+  meanwhile. Say both.
+- Line 256's [M] is for the 2.6 ms rise; that fix (i) removes it is [I]: counted, not timed.
+
+**Pick (a) stands**, because of its last clause (a losing row goes to the owner and does not by itself
+keep the old default). Add to change 4: "fix (ii) is judged on a steady pan's worst frame and total;
+the `remake` rows are reported as the case it cannot help". Build (i) first; (ii) only if the steady
+pan shows a frame worth it.
+
+## N5. Smaller
+
+- Line 94: `gpu_flush_overlap_rows.rs` is in `spinext-timing/tests/`, not `spinext-metal/tests/`.
+- Line 93: say "the hash of `rasterize.metal`'s source, or all five (below)", since the approval lets
+  each file change "only as its row says".
+- Lines 349: t9 comes after both batches; say that it lands with t10's full check.
+- Checked and right: 735 minutes; the gates' sum of 95; the exceptions; checks 1 to 6; no step waits
+  for a side branch; frame slots left to the owner.
