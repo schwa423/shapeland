@@ -375,6 +375,9 @@ item when he has gone over it. He may undo any of them.
       One exception, on the safe side: if the part shown is larger than the
       part newly asked for, the move waits too, so that nothing is drawn
       outside the place asked for.
+      And: a shape newly filled with a refused image, or taken away and put
+      back, draws nothing until the next picture, though the old one is still
+      held. Safe, but perhaps not what an application wants.
       (b) If a texture is let go and brought in again, a later "you may draw
       into it" value can be smaller than an earlier one: producers wait for the
       largest they were given. Said in the comments; the design does not say
