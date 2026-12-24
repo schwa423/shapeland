@@ -11,13 +11,14 @@ or `COUNTERS.md` rule, no kernel, no pixel.
 ## Summary
 
 **Two items are proposed, the second on top of the first, and seven are
-not. S can start now: the figure it needed is on record. M waits for one
-figure of the traced run.**
+not. S waits for nothing. M's work is there in the traced run (2.9 ms in
+the layer's commit on a steady zoom); it is built after S if a second
+traced run, on a tree with step cpu2, still shows 1.5 ms.**
 
 | | Item | Kind | Helps | Bound, ms | Verdict |
 |---|---|---|---|---|---|
 | S | A miss goes to the renderer when its request returns, not at commit | work moved earlier; one 7 MB list deleted | frames whose GPU work is as long as their CPU work (Paris zoomed in) | 6.3 of 19.2 on `crossing-back-in`; 1.7 of 41.9 on `crossing-in`; 1.1 of 25.3 on `zoom` [I, differences of measured rows] | **propose** |
-| M | The frame's own map of keys becomes the map of held rasters: no second map is built at commit and no key is probed to retire | deleted work | after S, every frame that requests many keys | 2.7 on `zoom` [I, one old profile's share] | **propose, after S and only if S is kept**; needs 1.5 ms or more in the layer's commit (F4) |
+| M | The frame's own map of keys becomes the map of held rasters: no second map is built at commit and no key is probed to retire | deleted work | after S, every frame that requests many keys | 2.9 on `zoom`, less a copy cpu2 removes [M, `cpu-trace-paris.md`] | **propose, after S and only if S is kept**; needs 1.5 ms or more left in the layer's commit on a tree with cpu2 |
 | | A frame-wide mark that skips the held lookup (the rest of the study's 3b) | deleted lookups | as M | under 0.6 [I] | reject: a promise from the caller for one lookup a shape |
 | | Shift inside `prepare` (6a) | deleted copy | first preparation only | 3.5 [I] | reject: no `bench-second` row prepares a shape on a steady frame |
 | | One copy of segments (6b) | reworked copy | first preparation only | 3.5 [I] | reject: its like gave 0 of 4 [M] |
@@ -59,7 +60,8 @@ and second preparation, level, the four frames). In addition:
 [M] measured, source named · [R] read in the code · [I] inferred or
 computed here, basis given · [G] guessed. Times are Paris-30k at
 1280 × 800, `metal` in place, back to back, from
-`spinext/reports/data/j7-direct`, side A, unless another table is named.
+`spinext/reports/data/j7-direct`, side A, unless another table is named;
+"the trace" is `spinext/reports/cpu-trace-paris.md` (build `fe03a13`).
 Lines are of branch `spinext-cpu1` at `9bf5f8e`, under `spinext/crates/`.
 One M1 Max; nothing here is known for another GPU or for Vulkan (D-103).
 
@@ -77,7 +79,9 @@ The builder places every shape, then hands all misses to the renderer in
 one batch at commit (`spinext-retain/src/layer.rs` 626-723;
 `spinext-timing/src/demo/frame.rs` 1154-1218) [R]. In the four frames
 below the GPU gets its first work when 66 to 72% of the frame's CPU time
-is spent [I].
+is spent [I]. The placing loop alone is 10.2 ms on `zoom` and 5.2 on
+`crossing-back-in`, and the CPU then waits 4.8 of 25.5 and 8.1 of 19.3 ms
+for the GPU [M, the trace].
 
 | ms | `zoom` | `crossing-back-out` | `crossing-back-in` | `crossing-in` |
 |---|---|---|---|---|
@@ -122,9 +126,12 @@ work already committed for it is wasted.**
 fn rasterize_checked(&mut self, flat: FlatId, c: &CheckedPlaced) -> Result<RasterId, Error> {
     self.rasterize_placed(flat, &c.placed())
 }
-/// `release` of each raster, then `release_flat` of each flat, in order.
-/// On `metal`: one pass over the queues, however many are queued.
-fn release_obtained(&mut self, rasters: &[RasterId], flats: &[FlatId]) -> Result<(), Error>;
+/// `release` of each raster, then `release_flat` of each flat, in order:
+/// the default. On `metal`: one pass over the queues, however many.
+fn release_obtained(&mut self, rasters: &[RasterId], flats: &[FlatId]) -> Result<(), Error> {
+    rasters.iter().try_for_each(|&id| self.release(id))?;
+    flats.iter().try_for_each(|&id| self.release_flat(id))
+}
 
 // spinext-retain, impl Layer
 /// `request_with`, the miss handed to `r` before the call returns: the
@@ -183,7 +190,7 @@ touches no renderer (layer.rs 320-322, 802-817); only a failing
 | Event | The layer | The renderer |
 |---|---|---|
 | `request_streamed` or `commit_streamed` fails | as before the frame's first request: held rasters, flats and figures, both levels, retirees, the issued value; the frame's state dropped | one `release_obtained` of everything the frame obtained, before the call returns; it holds the set it held |
-| `abandon()` on a streamed frame (no renderer at hand) | as above, and the obtained become retirees due at once, after the existing ones, in the order obtained | unchanged until the caller releases them |
+| `abandon()` on a streamed frame (no renderer at hand) | as above, and the obtained become retirees due at once, rasters and flats each after the existing ones, in the order obtained | unchanged until the caller releases them: the rasters it takes with `take_retired`, by `release_obtained`; the flats by `release_due_flat` |
 | `take_all` mid-frame | returns held, then retirees, then the frame's obtained rasters; its obtained flats become flat retirees due at once | the caller releases |
 | `forget_all` | forgets them with the rest | dropped |
 
@@ -192,15 +199,22 @@ touches no renderer (layer.rs 320-322, 802-817); only a failing
   (`renderer.rs` 1965-1986, 2874-2892) [R]. A streamed frame can fail with
   most of a chain queued, about 17,000 fills on a Paris zoom [I]; one
   `release` each would be near a second. `metal`'s `release_obtained`
-  marks the slots, drops the queued ones in one pass over each queue,
-  rebuilds once, and releases the rest as `release` does. It never waits
-  or commits. The demo's `Stage::build` hands the retirees of an abandoned
-  frame to the same call at once.
+  polls, learns and folds once a call, marks the slots, drops the queued
+  ones in one pass over each queue and rebuilds once; the renderer is then
+  as after one `release` each. It never waits or commits.
+- **The demo** releases a failed frame's leftovers in `build_second`
+  itself, so every caller of `build_frame_second` is covered: after the
+  layer's `abandon`, the rasters of `take_retired` by `release_obtained`
+  and the flats by `release_due_flat`. A flat retired just before the
+  failing frame, which a successful frame would have released at its end,
+  is released then too.
 - **The group.** design/019's group closes only at a flush that is not
   early (1879-1893) [R]. `release_obtained`, when it leaves both queues
-  empty and the group made an early flush, closes the group as a flush
-  with nothing queued does: no commit, no wait. So the frame after a
-  failed one starts at early set 0 and may compact. That frame may still
+  empty and the group made an early flush or deferred one, closes the
+  group as a flush with nothing queued does: no commit, no wait, the
+  deferrals counted in the log it records. A call with nothing to release
+  closes such a group as well. So the frame after a failed one starts at
+  early set 0, may make early flushes and may compact. That frame may still
   find an early set busy with the failed frame's chains, which nobody
   waited for, and then defers: its early count follows GPU timing once.
 - **What remains**, none of it in a pixel: the ids are used up; chains
@@ -224,9 +238,10 @@ touches no renderer (layer.rs 320-322, 802-817); only a failing
 **The bound.** The wait beyond the render's own GPU time, the table's
 last row. T1 fires when a full chain has accumulated; with three chains
 the first closes between a third and a half of the piece bound [I], so
-the first commit of `crossing-back-in` moves from 7.4 ms to about 3 to 4.
-Where that point lies in the loop is not known exactly: 30,028 of the
-frame's 50,620 loop steps are culled and no slice shows where.
+the first commit of `crossing-back-in` moves from 7.4 ms to about 3 to 4,
+inside a loop of 5.2 ms [M, the trace]. Where that point lies in the loop
+is not known exactly: 30,028 of the frame's 50,620 loop steps are culled
+and no slice shows where.
 
 **Hazards.** (1) The loop gains a renderer call a shape. (2) The GPU's
 clock follows when work arrives (OQ-45; `probe-clk`): GPU rows are
@@ -287,10 +302,11 @@ Paris zoom, and that nothing else was looked at.
 **What it costs a hit.** One more load: the held index gives a position,
 the list gives the raster. No bench block hits every key.
 
-**Bound: 2.7 ms on `zoom`** [I: the study's share for the end of commit,
-from one profile of an older tree, carried to today's total]. Of that
-work a forward walk over the held list and the vector `Committed` returns
-remain; 1.5 to 2.5 ms [G]. It stops building a table, the kind of change
+**Bound: 2.9 ms on `zoom`, 1.4 on `crossing-back-in`** [M, the trace:
+the layer's own time in commit, without the renderer's slices under it].
+That figure still holds the placed list's second copy, which cpu2's E3
+removes and S removes with the list; a forward walk over the held list
+and the vector `Committed` returns also remain. So 1.5 to 2.5 ms [G]. It stops building a table, the kind of change
 that returned 80 to 110% of its share (q1, q3); changes that kept a table
 and searched it differently returned nothing or lost (o2, q4) [M, the
 study's section 4].
@@ -345,8 +361,8 @@ again (OQ-82).
    changes if the bits are equal: a step under D-83 item 1, after cpu2.
 2. With S the raster's id is known when the request returns, so the
    frame's instances could be written in the placing loop and the
-   `assemble` pass dropped (under 1 ms [I]). It changes what a `Want` is.
-   Looked at again only if the trace shows `assemble` above 1 ms (F5).
+   `assemble` pass dropped. That pass is under 0.15 ms on every traced
+   frame [M, the trace]: closed.
 3. Every raster of a zoom lives one frame, yet gets an id, a pool slot
    and a release of its own (the releases alone 0.5 ms [I]). That is
    design/012's "raster lifetime classes" and what design/023 decides.
@@ -355,16 +371,21 @@ Also left: the render call's validation of a frame the layer built (part
 of 1.35 ms [I]); skipping it needs a trusted frame across the protected
 `Renderer` trait.
 
-### Waiting for the traced run
+### What the traced run decides
 
-S waits for nothing. One traced run of `bench-second` on Paris at
-1280 × 800 (`run --trace`), on a tree that holds cpu2, gives:
+| Figure [M, the trace] | `zoom` | `crossing-back-in` | Decides |
+|---|---|---|---|
+| The placing loop (`place_instances`) | 10.2 | 5.2 | nothing by itself: the window S opens to the GPU |
+| Waiting for the GPU | 4.8 | 8.1 | S starts: far more wait than its rule's 2 ms on the frame that judges it |
+| The layer's own time in commit | 2.9 | 1.4 | M passes its limit of 1.5 ms, on a build without cpu2 |
+| `assemble` | under 0.15 | under 0.15 | closed |
 
-| Figure | Read from | Decides |
-|---|---|---|
-| F4. The layer's own time in commit, `zoom` | `layer_commit` less the renderer's slices under it | 1.5 ms or more: M is built once S is kept. Less: M is dropped. [I today: 2.7] |
-| F3. The length of `place_instances`, `zoom` and `crossing-back-in` | the slice | nothing; it sharpens P1 and replaces the study's "11 to 12 ms" |
-| F5. `assemble`, `zoom` | the slice | above 1 ms: item 2 of the list above is looked at again |
+**How M's condition is read.** After S is kept, one more traced run of
+`bench-second` on Paris at 1280 × 800 (`run --trace`, level `stage`), on
+the tree M would be built on, which holds cpu2 and S: the layer's own
+time in commit on `zoom`, less the renderer's slices under it. 1.5 ms or
+more: M is built. Less: M is dropped, since the walk that stays is part
+of it.
 
 ### Amendments
 
@@ -384,14 +405,15 @@ S waits for nothing. One traced run of `bench-second` on Paris at
 - **design/019.** T2 is also made by a `rasterize_all` of no fills. A
   group is also closed by a `release_obtained` that empties the queues.
 - **`spinext/TRACE.md`.** The flush rows also appear under
-  `frame/build/full/place_instances`; the existing rows stay.
+  `frame/build/full/place_instances` and `.../place_groups` (a group's
+  clip is a request too); the existing rows stay.
 
 **Existing tests that change, each with its smallest edit.**
 
 | Step | File, test | Edit |
 |---|---|---|
-| fc2 | `spinext-timing/tests/gpu_trace_renderer.rs`, `the_renderers_slices_in_a_run` (263-266) | for `bench-second`, require `rasterize_all` under `layer_commit` and a `flush` under `place_instances`, not `rasterize_checked_all` |
-| fc2 | `spinext-metal/tests/gpu_trace_sites.rs`, `rows` (84-104), read by `trace_md_lists_the_renderers_rows` | one more parent, `frame/build/full/place_instances`, with the flush sites |
+| fc2 | `spinext-timing/tests/gpu_trace_renderer.rs`, `the_renderers_slices_in_a_run`: the parent of a `flush` (242-247) and the batches required (263-266) | a `flush` may also lie under `place_instances` or `place_groups`; for `bench-second`, `rasterize_all` under `layer_commit` is required and `rasterize_checked_all` is not. A `flush` under `place_instances` is accepted, not required: Tiger at 1280 × 800 makes no early flush (design/019) |
+| fc2 | `spinext-metal/tests/gpu_trace_sites.rs`, `rows` (84-104), read by `trace_md_lists_the_renderers_rows` | two more parents, `frame/build/full/place_instances` and `.../place_groups`, with the flush sites |
 | fc4 | `spinext-timing/src/demo/frame_oracle.rs`, the frozen builder: `OracleCache` (183-184), its `take_all` (197-202), the stale list in `full` (545-549), the module's header | the cache also keeps the last frame's keys in request order; both lists follow it |
 
 No other existing test is edited: `layer_model.rs` compares retirees as
@@ -410,7 +432,7 @@ this design is approved and the rules keep the steps.
 | fc1 | The two trait methods; `request_streamed`, `commit_streamed`; `metal`'s overrides | fc1-t | fc1-t; every existing test unedited |
 | fc2-t | Demo equality and failure tests | fc1 | pass against a test-only copy of today's second pass |
 | fc2 | The demo's second pass streamed; `TRACE.md`; the judged timing | fc2-t | fc2-t; the two edits above; S's rule |
-| fc4-t | M's tests; the oracle's edit | S kept; F4 | pass on the new order, fail on the old |
+| fc4-t | M's tests; the oracle's edit | S kept; the second traced run at 1.5 ms or more | pass on the new order, fail on the old |
 | fc4 | M; the judged timing against fc2 | fc4-t | fc4-t; M's rule |
 
 **Predictions, each false as stated.** P1: `crossing-back-in`
@@ -419,7 +441,8 @@ steady `zoom` `frame_wall` between 1.1 less and equal; false if
 established slower. P3: for a waiting caller, a frame without prepared
 misses and without an upload has today's `FlushLog`, `PoolLog` and arena
 log under S; false at the first difference. P4: M takes 1.5 to 2.5 ms off
-`zoom`'s `frame_cpu` [G] and at least 1.0 off its `frame_wall`. P5: under
+`zoom`'s `frame_cpu` [G] and at least 1.0 off its `frame_wall`; false
+under 1.0. P5: under
 M every frame's pixels and `FrameLog` are today's; `PoolLog` differs.
 
 ## Portability notes
@@ -454,17 +477,22 @@ dispatch.
   Mutations each shown failing: the unwinding skips flats; `abandon`
   drops without retiring; the fill before its upload; the final
   `rasterize_all` left out (seen on `metal` by the early count).
-- **S, `metal`** (`gpu_early.rs`, new cases): `release_obtained` of n
-  queued fills rebuilds the open chains once (a counter on the testing
-  hooks) and leaves the queues, slots and records as n `release` calls
-  do; after a frame that failed behind an early flush the group is
-  closed, the next frame's first early flush writes set 0, no wait is
-  counted, and its pixels equal `cpu`'s.
+- **S, `metal`** (new GPU test files): `release_obtained` of n queued
+  fills rebuilds the open chains once (`Hooks::tracker_rebuilds()`) and
+  leaves the queues, slots and records as n `release` calls do; after a
+  frame that failed behind an early flush, and after one whose group only
+  deferred, the group is closed with its deferrals counted, the next
+  frame's first early flush writes set 0, no wait is counted, and its
+  pixels equal `cpu`'s. A trace test on a forced small capacity requires
+  a `flush` under `place_instances`.
 - **S, demo** (fc2-t): today's second pass frozen as test-only code;
   over the scripted views of every `bench-second` kind, a view that culls
   every instance, and seeded mixes: `Built` and `SecondBuilt` equal field
   by field, pixels equal on `cpu`, `simd` and `metal` (R46), ids and
   `metal`'s logs equal on frames without prepared misses or uploads.
+  `a_failed_streamed_frame_leaves_the_stage`: after a failing
+  `build_frame_second` the renderer holds the set it held, flats
+  included (mutation: the releases in `build_second` left out).
 - **M** (fc4-t): request order pinned for retirees and `take_all`; a hit
   after `take_all` or `forget_all` shown impossible (mutation: the held
   index left filled); `layer_model.rs` and the `flat_layer*` files
@@ -505,44 +533,50 @@ dispatch.
 
 ## Questions for the owner
 
-**Q1. Hand shapes to the GPU while the frame is still being laid out
-(S)?** On a zoomed-in Paris frame the GPU still works for at least 5.75 ms
-after the CPU has finished. (a) Yes, on a side branch; kept only if that
-frame gets 2 ms shorter and no frame of the group gets slower (pick).
-(b) No; then M is not built either.
+**Q1. Send shapes to the GPU while the frame is still being laid out
+(S)?** Gain: on a zoomed-in Paris frame the CPU waits 8.1 of 19.3 ms for
+the GPU, which got its first work 7.4 ms in [M]; up to 6.3 ms of that
+wait can go, 3 to 4 expected. A steady zoom: at most 1.1 of 25.3 ms.
+(a) Yes, on a side branch; kept only if the zoomed-in frame gets 2 ms
+shorter and no frame of the group gets slower (pick). (b) No; then Q3's
+item is not built either.
 
-**Q2. What may be left behind when a frame fails half-way.** (a) Nothing
-the frame made is kept; GPU work already started for it is thrown away
-and its handles are used up (pick: today's promise, except that work was
-started). (b) Hand over nothing until a first pass has shown the frame
-cannot fail: a second pass over every shape, of the kind that made steady
-frames slower before.
+**Q2. What may be left behind when a frame fails half-way?** No gain in
+ms; it is the price of Q1. (a) Nothing the frame made is kept; GPU work
+already started for it is thrown away (pick). (b) Send nothing until a
+first pass has shown the frame cannot fail: a second pass over every
+shape, the kind of change that made steady frames 0.8 to 0.9 ms slower
+before [M, step h3].
 
-**Q3. After S, stop building a second table each frame (M), and with it
-change the order in which shapes no longer drawn are released?** Today
-that order is an accident of a hash table; nothing visible depends on it,
-but one frozen test builder and two design docs state it. (a) Yes: the
-order the earlier frame asked for them, everywhere, with that builder
-edited as listed (pick). (b) Only under the second preparation, with two
-ways of bookkeeping side by side. (c) No; M is not built.
+**Q3. After Q1's item, stop building a second lookup table each frame
+(M)?** Gain: that work is 2.9 of a steady zoom's 25.5 ms today [M]; 1.5
+to 2.5 ms expected off the CPU, kept only if the frame gets 1 ms shorter.
+Its price: shapes no longer drawn are released in the order they were
+drawn, not in a hash table's accidental order. Nothing visible changes;
+one frozen test builder and two design docs state the old order. (a) Yes,
+everywhere (pick). (b) Only under the default way of preparing shapes,
+with two kinds of bookkeeping side by side. (c) No.
 
-**Q4. The three leftovers of the first preparation (6a to 6c).** (a)
-None now; "trusted prepared shapes" is taken up if that path becomes a
-default again (pick). (b) Trusted prepared shapes now, judged on `bench`.
-(c) All three.
+**Q4. Build the three leftovers of the older way of preparing shapes (6a
+to 6c)?** Gain: none on any frame the demo draws by default; 2.2 to 3.5
+ms each on the old `bench` redraw of 56.5 ms, by an old profile, not
+measured. (a) None now (pick). (b) "Trusted prepared shapes" only. (c)
+All three.
 
 ## What approval covers
 
 The picks above (or the owner's answers); steps fc1-t to fc4 with their
-rules and tests; the amendments as listed; the three test edits of the
-table under "Amendments", and no other. It does not cover: the `Renderer`
+rules and tests; the amendments as listed; the edits of existing tests
+in the table under "Amendments" (two test functions for S, one frozen
+builder for M), and no other. It does not cover: the `Renderer`
 trait, `SPEC.md`, `COUNTERS.md`, the conformance API, any other existing
 test, the first preparation's path, the frame-wide mark, change 6, or a
 new flush trigger. A step that needs one of these stops and asks.
 
 ## Not known
 
-- F4, F3, F5: the traced run.
+- What is left of the layer's 2.9 ms in commit once cpu2 and S are in:
+  the second traced run.
 - What the call a shape costs the loop, and whether the GPU slows
   between chains: fc2's timing.
 - Where in the loop the first chain closes: no slice shows the culled
