@@ -2205,3 +2205,15 @@ against resvg, where 80 are allowed (0.2% of 200 x 200). Josh approved listing
 it as an exception if our pixels are at least as close to the exact shape as
 resvg's; if they are not, it comes back to him. The two exceptions that the
 rule makes unnecessary leave the list.
+
+## D-154 — The three habits of design/025 stay; a false "opaque" is defined on Spinext only (2026-12-24)
+
+1. Callers announce a frame, hand over all its shapes before its first
+   drawing, and expect its drawings to run in the order called (design/025,
+   confirmed after D-122). Josh's reason: strict rules can be relaxed later,
+   for example by keeping more sets of tables, and no caller breaks; adding
+   them later would break callers.
+2. An image marked opaque that is not: Spinext reads every pixel as opaque
+   (D-130); Vello blends as usual and is left alone. The promise is written
+   down as Spinext's only. A possible security side is noted as OQ-99, not
+   pursued now.

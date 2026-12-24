@@ -105,7 +105,8 @@ item when he has gone over it. He may undo any of them.
       written whole, no partial writes; an image a caller wrongly calls
       opaque shows whatever that renderer shows. **To ask:** D-130 says a
       wrong claim gives a defined picture on every renderer. That holds
-      for Spinext's; Vello ignores the word. Is that enough?
+      for Spinext's; Vello ignores the word. Is that enough? **Answered
+      2026-12-24 (D-154): yes, and it is written down as Spinext's only.**
 
 - [ ] **Vello's images are textures of their own** (i6, 2026-12-23), where
       design/024's text says "uploaded into an atlas": Vello's atlas is
@@ -237,8 +238,8 @@ item when he has gone over it. He may undo any of them.
       on it) **design/025**, frames that draw several images first: seven
       questions; the pick is to approve, build only the CPU model now,
       and wait for blur to show the need. Reviewed twice; ready for
-      him. Approved since (D-122), its CPU model is merged; what is
-      owed is the talk he asked for.
+      him. Approved since (D-122), its CPU model is merged. Its three habits
+      were gone over and kept 2026-12-24 (D-154).
 - [x] (gone over 2026-12-23, D-126) **Three small openings for gradients in design/024** (approved):
       one word of its `SPEC.md` text (R37's footprint cut said of "a
       paint of R50's kind"), the paint kind as a switch with spare
@@ -427,3 +428,8 @@ item when he has gone over it. He may undo any of them.
       short gradient scrolled 200,000 pixels away. The other limits work as
       designed. Taken on the side branch; it is part of what the rule text
       shows before any merge.
+- [ ] **GPU failure recovery (design/030), two fixes after its code review**
+      (`spinext/reports/review-030-code.md`): the calls that take many shapes
+      set their list's size once again instead of growing it, and no render
+      times are read once the GPU has failed. Merge follows its timing and the
+      full check (approved, D-148).
