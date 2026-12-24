@@ -2082,3 +2082,17 @@ pixel rules is written in step p1, checked by the prototype, and shown to
 Josh before anything merges. With D-141 and D-143 every question of
 design/029 is answered; approval of the design as a whole is asked for
 separately.
+
+## D-145 — Images from outside: both forms designed, the bookkeeping built now (2026-12-24)
+
+design/028, question 4, option (a): images another renderer draws are
+designed in both forms, copied into our image memory and read in place, and
+only the bookkeeping (fences, who uses which image) is built now, with no
+GPU code. Josh added that copying is not feasible for pictures used once,
+such as video: those are read in place, whatever the copy's measured time,
+so a video producer is by itself a reason to build that form. A higher-level
+API may decide by an image's lifetime which form it gets.
+
+The exception to the constant number of GPU steps (one step for every eight
+changed images copied) is asked for again when copying is to be built. The
+design's other questions are open.
