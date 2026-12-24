@@ -14,8 +14,14 @@ Paris at 1280 x 800 (`zoom`, `crossing-back-in`, `deep-zoom`) and 2048 x 2048
 (`zoom`), next to the plain frame of the same view.
 
 *G* is the span less the traced slices a run would not need: writing tables,
-frame tables, placing items, validation. It comes from one traced run; the
-span from 16 runs.
+frame tables, placing items, validation, settling, clearing, planning. It
+comes from one traced run; the span from 16 runs.
+
+The GPU idles for some 18 ms before the timer in this frame, and its clock may
+fall. So the staged frame is timed twice: as above, and with the GPU kept busy
+until just before the timer by work that touches nothing of the frame's (the
+harness's own GPU probe job, repeated). Both are reported; the rule reads the
+busy one, since a running zoom does not leave the GPU idle that long.
 
 **B. The short pass.** The arithmetic a run leaves on the CPU, per shape, in
 64-bit floats: offset and phase, the placement's constants, the cull, the
@@ -24,12 +30,13 @@ instances, one thread, results kept from being optimized away and compared
 with what the demo's own placing computes. Milliseconds a frame, on `zoom` and
 `deep-zoom`; the memory it reads laid out as a retained list would hold it.
 
-**Rules, fixed before the run** (Paris, 1280 x 800, `zoom`):
+**Rule, fixed before the run** (Paris, 1280 x 800, `zoom`), on one figure,
+the frame a run could reach: *T* = *G* + *B* + 0.5 ms, against the plain
+frame of the same run set (24.1 ms with cpu1).
 
-- G at most 13.0 ms: a design is written. At least 16.0: the idea ends.
+- T at most 16.0 ms: a design is written. T at least 19.0: the idea ends.
   Between: Josh decides.
-- B over 4 ms: the design has to say how the pass is made cheaper, or the
-  expected saving is lowered by the excess.
+- `deep-zoom` and 2048 x 2048 are reported beside it and decide nothing.
 
 **Phase 1, while a timing run holds the machine: write only.** No cargo,
 rustc, GPU, app or window. Commit as `wip`, marked uncompiled. **Phase 2, when
