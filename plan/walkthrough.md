@@ -306,7 +306,7 @@ item when he has gone over it. He may undo any of them.
   inside another panel is refused for now. Blurs and shadows
   beneath a panel are cut at the edge, so a panel close to it is slightly off
   where one of them crosses it.
-- [ ] **When our own change moves the GPU's clock** (`research/spinext-drift-guard.md`).
+- [x] **When our own change moves the GPU's clock** (`research/spinext-drift-guard.md`). Answered: judge by parts (D-166).
   A timing is thrown out when the calibration job beside it changes speed. In
   108 of 1,796 blocks only the GPU's job moved, which never happened when a
   build was compared with itself (0 of 90). Proposed: from the next comparison

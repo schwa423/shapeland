@@ -1,5 +1,5 @@
 # 009 — Spinext timing harness
-Status: Approved (2026-12-17); amended 2026-12-17 (probes after each block and at the cadence, D-40; process names kept out of committed files, D-41; back-to-back rows are the benchmark metric and paced rows are reported, not judged, D-44; a row is not judged when its block's probes drift or its median is near zero, D-45; per-sample files stay on the machine under `target/timing-data/`, their checksums in the committed tables, D-46, D-47)
+Status: Approved (2026-12-17); amended 2026-12-17 (probes after each block and at the cadence, D-40; process names kept out of committed files, D-41; back-to-back rows are the benchmark metric and paced rows are reported, not judged, D-44; a row is not judged when its block's probes drift or its median is near zero, D-45; per-sample files stay on the machine under `target/timing-data/`, their checksums in the committed tables, D-46, D-47); amended 2026-12-24 (a block whose GPU probe alone moved is judged by parts, D-166)
 Answers: OQ-33 (b). Carries out D-35; prepares D-37 items 3 and 4.
 
 ## Summary
