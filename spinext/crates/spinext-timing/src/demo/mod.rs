@@ -83,13 +83,15 @@ starts time. The title names what is shown and says whether the last frame's
 blur of that panel, not of the glass, was kept, made in part, made whole or not
 drawn.
 
---costs, in the scene cards only, adds to the title what the effects of the last
-frame are charged, drawn or not, and what the frame made of them: pixels drawn a
-second time, passes, and megabytes of images and scratch. Then it lists the
-effects that do not fit, and the GPU's times: of each second render and each
-blur by its panel, of all shadows together and of copies. Each of these times is
-a part of the title's gpu time of that frame and is not to be added to it; what
-remains is the render of the frame itself. On cpu and simd there are none.
+--costs, in the scene cards only, puts in the title what its effects cost, and
+leaves out the frame's kind, zoom and rotation for it. First come the effects
+that do not fit and are shown without their blur, or not at all; then the GPU's
+time for each panel, for all shadows together and for copies of images. These
+times are parts of the title's gpu time and are not to be added to it; what
+remains is the render of the frame itself. On cpu and simd there are none. Then
+comes what this frame made anew, and last what the effects are charged, drawn or
+not, as if nothing were kept from the frame before: pixels drawn a second time,
+passes over images, and megabytes of memory.
 Without --costs nothing of this is computed or kept. --limit-area and
 --limit-passes, in that scene too, are the most pixels drawn a second time and
 the most passes that a frame may be charged: a panel that does not fit is shown
@@ -101,7 +103,8 @@ spin are refused there.
 The title shows the scene, renderer, tile size, the last frame's kind, fills
 prepared (with fills clipped to the guard rectangle and the kept segments
 shortened to the vertex range, when there are any), CPU time to wait()
-returning, GPU time, zoom, rotation, last error.
+returning, GPU time, zoom, rotation, last error. In the first frame after one
+that failed it shows no GPU time.
 ";
 
 /// The window's surface when `--size` is not given, physical pixels.

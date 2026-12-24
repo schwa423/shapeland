@@ -14,7 +14,7 @@ mod cards_common;
 use cards_common::{Desk, meet, node, plan};
 use shapeland_effects::{Conditions, Decisions, Entry, Limits, NodeId, Reason, SessionId, decide};
 use spinext_core::{Rect, SurfaceSize};
-use spinext_timing::cards::cost::{Costed, Costs, Report, Timers, Untimed};
+use spinext_timing::cards::cost::{Costed, Costs, Report, Timers};
 use spinext_timing::cards::shadow::{ShadowNode, Shadows};
 
 const SIZE: SurfaceSize = SurfaceSize::new(200, 160);
@@ -84,11 +84,11 @@ fn a_shadow_outgrows_its_image_and_comes_back() {
 }
 
 /// A frame with this report and no times.
-struct Reported(Report, Untimed);
+struct Reported(Report);
 
 impl Costed for Reported {
     fn timers(&mut self) -> Option<&mut dyn Timers> {
-        Some(&mut self.1)
+        None
     }
 
     fn report(&self) -> Option<&Report> {
@@ -119,13 +119,13 @@ fn charges_near_the_end_of_the_numbers() {
 
     let work = shown.work(&nodes, &decisions);
     let mut costs = Costs::default();
-    let mut frame = Reported(Report { decisions, work }, Untimed::default());
+    let mut frame = Reported(Report { decisions, work });
     costs.frame(&mut frame, |_| Ok::<_, String>(())).unwrap();
-    let text = costs.text();
+    let text = costs.text().expect("a frame that was drawn");
     for part in [
-        "charged 0 px, 0 passes, 18446744073709.55 MB; ",
-        "the shadow of card 1 left out: its size; ",
-        "the shadow of card 2 left out: its size; ",
+        "; charged, drawn or not: 0 px, 0 passes, 18446744073709.55 MB",
+        "the shadow of card 1 left out: too large; ",
+        "the shadow of card 2 left out: too large; ",
     ] {
         assert!(text.contains(part), "{text:?} lacks {part:?}");
     }

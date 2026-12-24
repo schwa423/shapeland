@@ -69,7 +69,7 @@ use super::view::{
     next_tile,
 };
 use crate::cards;
-use crate::cards::cost::{Costed, Costs, Report, Timers, Untimed};
+use crate::cards::cost::{Costed, Costs, Report, Timers};
 use crate::cards::show::Stop;
 use crate::meadow::{self, RATE};
 use crate::window::PREFERRED_HZ;
@@ -403,14 +403,14 @@ enum Player {
 /// The passes of the cards' effects, for the kind of renderer they are on.
 enum CardPasses {
     /// `cpu` and `simd`.
-    Cpu(CpuPasses, Untimed),
+    Cpu(CpuPasses),
     Metal(Box<MetalPasses>),
 }
 
 impl CardPasses {
     fn new(r: &mut DemoRenderer) -> Result<CardPasses, String> {
         let DemoRenderer::Metal(r) = r else {
-            return Ok(CardPasses::Cpu(CpuPasses::new(), Untimed::default()));
+            return Ok(CardPasses::Cpu(CpuPasses::new()));
         };
         let mut passes = MetalPasses::new(r)?;
         passes.set_timed(true);
@@ -426,7 +426,7 @@ impl CardPasses {
         match (self, r) {
             (CardPasses::Metal(passes), DemoRenderer::Metal(r)) => f(&mut passes.on(r)),
             (CardPasses::Metal(_), _) => Err("the passes of another renderer".into()),
-            (CardPasses::Cpu(passes, _), r) => f(&mut passes.on(r.renderer())),
+            (CardPasses::Cpu(passes), r) => f(&mut passes.on(r.renderer())),
         }
     }
 }
@@ -434,9 +434,8 @@ impl CardPasses {
 impl Costed for Player {
     fn timers(&mut self) -> Option<&mut dyn Timers> {
         match self {
-            Player::Meadow(_) => None,
-            Player::Cards(_, CardPasses::Cpu(_, untimed)) => Some(untimed),
             Player::Cards(_, CardPasses::Metal(passes)) => Some(&mut **passes),
+            Player::Cards(_, CardPasses::Cpu(_)) | Player::Meadow(_) => None,
         }
     }
 
@@ -569,6 +568,8 @@ struct Playing {
     /// What the frames of that player cost; `None` unless asked for. It goes
     /// with the player, whose passes hold the times it waits for.
     costs: Option<Costs>,
+    /// Whether the last frame failed, on the renderer that is still there.
+    has_failed: bool,
     /// Whether the scene could not be made on that renderer: it is not
     /// tried again there.
     is_lost: bool,
@@ -591,6 +592,7 @@ impl Playing {
         Playing {
             player: None,
             costs: None,
+            has_failed: false,
             is_lost: false,
             frame: 0,
             origin: None,
@@ -598,6 +600,28 @@ impl Playing {
             stop: None,
             is_owed: false,
         }
+    }
+
+    /// Forgets the player with all that was on its renderer, which is gone.
+    /// The next frame tries the scene on the new one, and if it cannot be
+    /// made there, no costs of the old one stand beside the error.
+    fn forget_player(&mut self) {
+        (self.player, self.costs) = (None, None);
+        (self.has_failed, self.is_lost) = (false, false);
+    }
+
+    /// Of the GPU time `read` in a frame that `failed` or did not, what the
+    /// title shows: nothing in the first frame after one that failed. Such a
+    /// frame may leave a render of a blur's input on the GPU, whose time is
+    /// read with those of the next frame, since the renderer gives all that
+    /// have finished and does not say whose they are. The sum would be of
+    /// two frames, and the effects' times no longer all of it but the frame's
+    /// own render. That one reading takes what was left, so the frame after
+    /// it is right again. To wait here for what a failed frame left would
+    /// need no gap, but would wait for a GPU that may be what failed.
+    fn gpu_shown(&mut self, read: Option<f64>, failed: bool) -> Option<f64> {
+        let is_after_failure = std::mem::replace(&mut self.has_failed, failed);
+        read.filter(|_| !is_after_failure)
     }
 
     /// The next animation from its start, of a scene that has some. Time
@@ -787,9 +811,9 @@ impl Render {
         }
         // Its rasters went with the renderer.
         if let Content::Playing(p) = &mut self.shown_scene.content {
-            p.player = None;
-            p.is_lost = false;
+            p.forget_player();
         }
+        self.readout.costs = None;
         if let DemoRenderer::Metal(r) = self.stage.renderer()
             && !self.presenter.is_on(r.device())
         {
@@ -992,10 +1016,10 @@ impl Render {
             shown
         })();
         playing.is_lost = playing.player.is_none();
-        self.readout.costs = playing.costs.as_ref().map(Costs::text);
+        self.readout.costs = playing.costs.as_ref().and_then(Costs::text);
         self.readout.animation = playing.stop.map(|stop| stop.label(blur_made));
         (self.readout.clipped, self.readout.shortened) = (0, 0);
-        self.readout.gpu_ms = gpu_ms;
+        self.readout.gpu_ms = playing.gpu_shown(gpu_ms, presented.is_err());
         self.readout.error = presented.err().or_else(|| self.notice.clone());
     }
 
@@ -1289,7 +1313,7 @@ mod tests {
 
     /// The cards on `cpu`, without the window: a frame that nobody asks about
     /// leaves no report. Asked, the costs are those of the frame, and say
-    /// that the CPU has no times. A frame that fails after it was built, as
+    /// that the CPU made the effects. A frame that fails after it was built, as
     /// in its present, is given up: the title has nothing of it, and the next
     /// one is told as usual. A limit of no pass shows both panels without
     /// their blur, and says so.
@@ -1319,12 +1343,13 @@ mod tests {
         let mut costs = Costs::default();
         let first = costs.frame(&mut player, |p| frame(p, &mut r, 0));
         assert_eq!(first, Ok(()));
-        let text = costs.text();
+        let text = costs.text().expect("a frame that was drawn");
         for part in [
-            "costs of frame 1: charged ",
-            "the panel not blurred: the limit of passes (needs ",
-            "the glass not blurred: the limit of passes (needs ",
-            "no GPU times: the CPU",
+            "the blurred panel without its blur: needs ",
+            "the frosted glass without its blur: needs ",
+            " passes, 0 left of the limit; ",
+            "; effects made by the CPU; made in this frame: 0 px, 0 passes, ",
+            "; charged, drawn or not: ",
         ] {
             assert!(text.contains(part), "{text:?} lacks {part:?}");
         }
@@ -1333,11 +1358,41 @@ mod tests {
             Err::<(), _>("present".to_string())
         });
         assert_eq!(failed, Err("present".to_string()));
-        assert_eq!(costs.text(), "no costs of a frame that failed");
+        assert_eq!(costs.text(), None);
         player.start_over(&mut r);
-        costs.frame(&mut player, |p| frame(p, &mut r, 1)).unwrap();
-        assert!(costs.text().starts_with("costs of frame 3: charged "));
+        costs.frame(&mut player, |p| frame(p, &mut r, 0)).unwrap();
+        assert_eq!(costs.text(), Some(text), "all is made anew again");
         player.close(&mut r).unwrap();
+    }
+
+    /// With the renderer go the player, its costs and the word that a frame
+    /// failed there, and the scene is tried anew.
+    ///
+    /// Catches: the costs of the renderer before beside the error of the new
+    /// one; a scene that was lost on one renderer lost on all.
+    #[test]
+    fn a_new_renderer_starts_without_costs() {
+        let mut p = Playing::new();
+        p.costs = Some(Costs::default());
+        (p.has_failed, p.is_lost) = (true, true);
+        p.forget_player();
+        assert!(p.player.is_none() && p.costs.is_none() && !p.is_lost);
+        assert_eq!(p.gpu_shown(Some(1.0), false), Some(1.0));
+    }
+
+    /// The first frame after a failed one shows no GPU time, also if it fails
+    /// itself, and the one after it does.
+    ///
+    /// Catches: a time that is two frames'; a time that stays away.
+    #[test]
+    fn no_gpu_time_right_after_a_failure() {
+        let mut p = Playing::new();
+        assert_eq!(p.gpu_shown(Some(1.0), false), Some(1.0));
+        assert_eq!(p.gpu_shown(None, true), None);
+        assert_eq!(p.gpu_shown(Some(2.0), true), None);
+        assert_eq!(p.gpu_shown(Some(3.0), false), None);
+        assert_eq!(p.gpu_shown(Some(4.0), false), Some(4.0));
+        assert_eq!(p.gpu_shown(None, false), None);
     }
 
     /// A title set at every update of 120 Hz for two seconds goes out four

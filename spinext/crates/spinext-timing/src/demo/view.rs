@@ -933,8 +933,14 @@ impl Readout {
     /// prepared | frame X ms (gpu Y ms) | zoom Zx, rotation R deg`, then `|
     /// error: E` when there is one. When the last frame drew clipped
     /// fills, `N prepared` is followed by `, C clipped (S shortened)`. An
-    /// animation is `| ANIMATION` right after the scene, and the effects'
-    /// costs are `| COSTS` after the rotation, once they are asked for.
+    /// animation is `| ANIMATION` right after the scene.
+    ///
+    /// With the effects' costs, which only the scene `cards` has: `SCENE |
+    /// ANIMATION | RENDERER T16 | frame X ms (gpu Y ms)`, then the error and
+    /// last `| COSTS`. A window shows some 200 characters and cuts off the
+    /// rest, so the costs, which are long, must not push out an error, and
+    /// what says nothing of that scene makes room: it has no view to zoom or
+    /// turn, and its rasters are in no cost.
     pub fn title(&self) -> String {
         let kind = self.kind.map_or("no frame".to_string(), |k| k.to_string());
         let gpu = self
@@ -947,24 +953,31 @@ impl Readout {
         };
         let animation = self.animation.as_ref();
         let animation = animation.map_or(String::new(), |a| format!(" | {a}"));
-        let mut t = format!(
-            "spinext-timing demo: {}{animation} | {} T{} | {kind}, {} prepared{clipped} | \
-             frame {:.2} ms (gpu {gpu}) | zoom {}x, rotation {:.1} deg",
-            self.scene,
-            self.renderer,
-            self.tile,
-            self.prepared,
-            self.cpu_ms,
-            show_zoom(self.zoom),
-            self.rotation_deg,
-        );
-        if let Some(costs) = &self.costs {
-            t.push_str(" | ");
-            t.push_str(costs);
-        }
+        let mut t = if self.costs.is_some() {
+            format!(
+                "{}{animation} | {} T{} | frame {:.2} ms (gpu {gpu})",
+                self.scene, self.renderer, self.tile, self.cpu_ms,
+            )
+        } else {
+            format!(
+                "spinext-timing demo: {}{animation} | {} T{} | {kind}, {} prepared{clipped} | \
+                 frame {:.2} ms (gpu {gpu}) | zoom {}x, rotation {:.1} deg",
+                self.scene,
+                self.renderer,
+                self.tile,
+                self.prepared,
+                self.cpu_ms,
+                show_zoom(self.zoom),
+                self.rotation_deg,
+            )
+        };
         if let Some(e) = &self.error {
             t.push_str(" | error: ");
             t.push_str(e);
+        }
+        if let Some(costs) = &self.costs {
+            t.push_str(" | ");
+            t.push_str(costs);
         }
         t
     }
@@ -1565,11 +1578,11 @@ mod tests {
         }
     }
 
-    /// The costs come after all that was there before, and the error still
-    /// last; unasked, the title has no trace of them.
+    /// With the costs the title is short, and they come last, after an error;
+    /// unasked, it is as it was, the error last.
     ///
     /// Catches: an empty field in the title of every scene; an error that the
-    /// costs push out of its place.
+    /// costs push out of the window.
     #[test]
     fn the_title_has_the_costs_if_asked() {
         let mut r = Readout {
@@ -1577,14 +1590,20 @@ mod tests {
             renderer: "metal".into(),
             tile: 16,
             zoom: 1.0,
+            animation: Some("still: panel blur kept".into()),
+            cpu_ms: 5.0,
+            gpu_ms: Some(3.0),
             error: Some("render".into()),
             ..Readout::default()
         };
         let without = r.title();
         assert!(without.ends_with("rotation 0.0 deg | error: render"));
-        r.costs = Some("costs of frame 7".into());
-        let with = without.replace("| error", "| costs of frame 7 | error");
+        r.costs = Some("made in this frame".into());
+        let start = "cards | still: panel blur kept | metal T16 | frame 5.00 ms (gpu 3.00 ms)";
+        let with = format!("{start} | error: render | made in this frame");
         assert_eq!(r.title(), with);
+        r.error = None;
+        assert_eq!(r.title(), format!("{start} | made in this frame"));
     }
 
     /// The title's counter: clipped fills and shortened segments follow

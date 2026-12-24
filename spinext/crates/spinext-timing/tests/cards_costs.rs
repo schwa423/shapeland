@@ -388,12 +388,12 @@ fn a_frame_that_fails_is_given_up_wherever_it_does() {
     let mut costs = Costs::default();
     let slide = Stop::FractionalSlide;
     costs.frame(&mut s, |s| s.draw(slide, 60)).unwrap();
-    assert!(costs.text().starts_with("costs of frame 1: charged "));
+    assert!(costs.text().is_some());
 
     s.fails = true;
     let error = costs.frame(&mut s, |s| s.draw(slide, 61)).unwrap_err();
     assert!(error.contains("InvalidLevel"), "{error}");
-    assert_eq!(costs.text(), "no costs of a frame that failed");
+    assert_eq!(costs.text(), None);
     s.start_over();
 
     let after = costs.frame(&mut s, |s| {
@@ -402,11 +402,11 @@ fn a_frame_that_fails_is_given_up_wherever_it_does() {
         Err::<(), _>("present".to_string())
     });
     assert_eq!(after, Err("present".to_string()));
-    assert_eq!(costs.text(), "no costs of a frame that failed");
+    assert_eq!(costs.text(), None);
     s.start_over();
 
     costs.frame(&mut s, |s| s.draw(slide, 62)).unwrap();
-    assert!(costs.text().starts_with("costs of frame 4: charged "));
+    assert!(costs.text().is_some());
     let calls = [
         "start 1",
         "end 1",
@@ -492,8 +492,9 @@ fn written() -> Written {
 }
 
 /// The text of a frame, by hand. The scratch is the larger one, and once:
-/// 0.5 + 0.5 + 1 + 2 + 0.75 = 4.75 MB. Times of one name are one, and the
-/// text says that they are parts of the gpu time.
+/// 0.5 + 0.5 + 1 + 2 + 0.75 = 4.75 MB. A panel's render and its blur are one
+/// time, 0.32 + 0.43 = 0.75 ms, and the copies are one; the text says that
+/// all are of the gpu time. What does not fit comes first.
 ///
 /// Catches: the scratch charged twice; work taken for the charge; a time
 /// named for the other panel, or left out; seconds for milliseconds; a text
@@ -532,32 +533,34 @@ fn the_text_of_a_frame() {
     s.timers.ended.push_back(Times::Known(parts.to_vec()));
     let mut costs = Costs::default();
     costs.frame(&mut s, |_| Ok::<_, String>(())).unwrap();
-    let want = "costs of frame 1: charged 3000 px, 9 passes, 4.75 MB; \
-                made 1000 px, 4 passes, 1.25 MB; \
-                the glass not blurred: the area limit (needs 2000 px, 1500 left); \
-                the shadow of card 4 left out: its size; \
-                of the gpu time of frame 1: copying kept images 0.20 ms, \
-                drawing again what is beneath the glass 0.21 ms, \
-                drawing the panel to blur it 0.32 ms, blurring for the panel 0.43 ms, \
-                all shadows 0.05 ms, the rest for the frame itself";
-    assert_eq!(costs.text(), want);
+    let want = "the frosted glass without its blur: needs 2000 px, 1500 left of the limit; \
+                the shadow of card 4 left out: too large; \
+                of the gpu time: copies of images 0.20 ms, the frosted glass 0.21 ms, \
+                the blurred panel 0.75 ms, all shadows 0.05 ms; \
+                made in this frame: 1000 px, 4 passes, 1.25 MB; \
+                charged, drawn or not: 3000 px, 9 passes, 4.75 MB";
+    assert_eq!(costs.text().as_deref(), Some(want));
 }
 
 /// Times come late and in any order: until the first come the text says so;
-/// those of an older frame do not take the place of a later one's; a frame
-/// whose times are lost is named, with all that comes behind it taken in the
-/// same call, until a later frame's times are there. The CPU's have none.
+/// those of an older frame do not take the place of a later one's, and say
+/// how old they are; that a frame's times are lost is told, with all that
+/// comes behind it taken in the same call, unless and until a later frame's
+/// times are there. Without timers the CPU made the effects.
 ///
 /// Catches: a time shown for the wrong frame; an error that hides the frames
-/// after it, stays for ever, or fails the frame drawn; times waited for.
+/// after it, stays for ever, stands beside a later frame's times, or fails
+/// the frame drawn; times waited for; a good frame without timers told as
+/// one that failed.
 #[test]
 fn times_come_when_they_come() {
     let mut s = written();
     let mut costs = Costs::default();
     let mut text = |s: &mut Written| {
         costs.frame(s, |_| Ok::<_, String>(())).unwrap();
-        let text = costs.text();
-        let (_, times) = text.split_once("its size; ").expect("the refusals");
+        let text = costs.text().expect("a frame that was drawn");
+        let (_, times) = text.split_once("too large; ").expect("the refusals");
+        let (times, _) = times.split_once("; made in").expect("the work");
         times.to_string()
     };
     let known = |frame, milliseconds: f64| FrameCost {
@@ -568,35 +571,58 @@ fn times_come_when_they_come() {
             seconds: milliseconds / 1e3,
         }]),
     };
-    let shadows = |frame: u64, ms: &str| {
-        format!(
-            "of the gpu time of frame {frame}: all shadows {ms} ms, the rest for the frame itself"
-        )
+    let lost = |frame, reason: &str| {
+        Err(CostError {
+            frame,
+            reason: reason.into(),
+        })
     };
-    assert_eq!(text(&mut s), "GPU times not known yet");
+    let unknown = "gpu time of the effects not known yet";
+    assert_eq!(text(&mut s), unknown);
     // Frame 2 made nothing, and frame 1 is told after it.
     s.timers.ended.push_back(Times::Known(Vec::new()));
     s.timers.known.push_back(Ok(vec![known(1, 1.0)]));
-    let nothing = "no GPU time for effects in frame 2: nothing was made";
-    assert_eq!(text(&mut s), nothing);
-    // Frame 3 is lost.
-    s.timers.known.push_back(Err(CostError {
-        frame: 3,
-        reason: "the driver's words".into(),
-    }));
-    let lost = "no times of frame 3: the driver's words";
-    assert_eq!(text(&mut s), format!("{nothing}; {lost}"));
-    assert_eq!(text(&mut s), format!("{nothing}; {lost}"));
-    // Frame 4 is lost and 5 is not, by one call each.
-    s.timers.known.push_back(Err(CostError {
-        frame: 4,
-        reason: "again".into(),
-    }));
+    assert_eq!(text(&mut s), "of the gpu time: nothing for effects");
+    // Frame 3 is not known yet, and is then lost.
+    let before = "of the gpu time of the frame before: nothing for effects";
+    assert_eq!(text(&mut s), before);
+    s.timers.known.push_back(lost(3, "the driver's words"));
+    let is_lost = "gpu time of the effects lost: the driver's words";
+    assert_eq!(text(&mut s), is_lost);
+    assert_eq!(text(&mut s), is_lost);
+    // Frame 4 is lost and 5 is not, by one call each, in the title of 6.
+    s.timers.known.push_back(lost(4, "again"));
     s.timers.known.push_back(Ok(vec![known(5, 5.0)]));
-    assert_eq!(text(&mut s), shadows(5, "5.00"));
-    s.timers.ended.push_back(Times::Unavailable);
-    let none = "no GPU times: the CPU makes the effects, in the frame's time";
-    assert_eq!(text(&mut s), none);
+    let old = "of the gpu time of the frame before: all shadows 5.00 ms";
+    assert_eq!(text(&mut s), old);
+    let older = "of the gpu time 2 frames ago: all shadows 5.00 ms";
+    assert_eq!(text(&mut s), older);
+    // Frame 8 made nothing, and 7 is lost after that is told.
+    s.timers.ended.push_back(Times::Known(Vec::new()));
+    s.timers.known.push_back(lost(7, "too late to matter"));
+    assert_eq!(text(&mut s), "of the gpu time: nothing for effects");
+
+    let mut on_cpu = Costs::default();
+    let mut s = Untimed(s.report);
+    on_cpu.frame(&mut s, |_| Ok::<_, String>(())).unwrap();
+    let text = on_cpu.text().expect("a frame that was drawn");
+    assert!(
+        text.contains("; effects made by the CPU; made in"),
+        "{text}"
+    );
+}
+
+/// A report without timers.
+struct Untimed(Report);
+
+impl Costed for Untimed {
+    fn timers(&mut self) -> Option<&mut dyn Timers> {
+        None
+    }
+
+    fn report(&self) -> Option<&Report> {
+        Some(&self.0)
+    }
 }
 
 /// The GPU's timers, and all that they told.
