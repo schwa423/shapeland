@@ -61,7 +61,9 @@
 //! [`Error::GpuFailed`] from then on, commit nothing and read nothing the
 //! GPU wrote; those that return none and would wait or read panic, each
 //! with a `try_` twin that does not; `release` and drop go on from the
-//! CPU's own record. A call the failure met half way is not undone.
+//! CPU's own record. A call the failure met half way is not undone:
+//! [`MetalRenderer::recover`] drops what it left with everything held, and
+//! the renderer goes on as a new one, its ids and values never repeating.
 //!
 //! Two staging sets hold the CPU-written tables of a flush's chains
 //! (design/014, "The second staging set", Q3 (a)): a flush takes the
@@ -108,6 +110,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
 use objc2_metal::{MTLBuffer, MTLCommandBuffer, MTLDevice, MTLResourceOptions};
@@ -129,7 +132,7 @@ use spinext_core::{
 
 use crate::batch::{
     Arg, ChainInput, ChainScratch, GpuPool, Grown, MappedMut, POOL_START, TABLE_ALIGN, encode_emit,
-    encode_emit_after, encode_sort_reduce, read_one, write_at,
+    encode_emit_after, encode_sort_reduce, overwrite, read_one, write_at,
 };
 use crate::flat::{
     FlatChainPlan, FlatFill, FlatLayout, ItemBuffers, QueuedFlat, UnreadWords, cut_flat_chains,
@@ -158,7 +161,9 @@ pub use crate::model::timeline::Failure;
 /// A value on the renderer's timeline (design/014, "The public surface"):
 /// see [`MetalRenderer::completed`].
 pub use crate::model::timeline::TimelineValue;
-use crate::model::timeline::{Completion, EARLY_SETS, STAGING_SETS, Timeline, WAIT_FAILED};
+use crate::model::timeline::{
+    Completion, EARLY_SETS, RECOVER_LIMIT, STAGING_SETS, Timeline, WAIT_FAILED,
+};
 use crate::msl::ImageHead;
 use crate::raster::{self, PIECE_CAPACITY, PieceKeys, TAIL_FLOOR};
 use spinext_sort::metal::{Count, IndirectCount, MetalSorter, Path, ResultBuffer, WriteOut};
@@ -184,6 +189,13 @@ const SORT_BLOCK: usize = 1024;
 /// The sets of frame buffers: one render may be encoded while the one
 /// before it runs; a third waits for the first.
 pub const SLOTS: usize = 2;
+
+/// The sleep between two looks at the command buffers in flight while a
+/// recovery waits for them, up to [`RECOVER_LIMIT`]: chosen, not measured.
+const RECOVER_SLEEP: Duration = Duration::from_millis(1);
+
+/// What [`testing::Hooks::lose_at_recovery`] writes over lost memory.
+const LOST_WORD: u32 = 0xa5a5_a5a5;
 
 /// The shortest persistent buffer, in bytes, so that an empty table can
 /// still be bound.
@@ -577,6 +589,17 @@ impl FrameSlot {
         }
         self.generation.fetch_add(1, Ordering::AcqRel);
         Ok(())
+    }
+
+    /// Frees the frame slot at a recovery (design/030, section 3), its
+    /// last render finished: as [`Self::reclaim`], but nothing is waited
+    /// for or read. The tokens of its renders read no error word after it.
+    fn reset(&mut self) {
+        if let Some(busy_until) = self.busy_until.take() {
+            self.reclaimed = busy_until;
+        }
+        self.unread = false;
+        self.generation.fetch_add(1, Ordering::AcqRel);
     }
 }
 
@@ -998,6 +1021,8 @@ pub(crate) struct Unwaited {
 struct Pixels<'a> {
     buffer: &'a Buffer,
     offset: usize,
+    /// The target buffer's; `None` for an image's texels.
+    writers: Option<&'a Writers>,
 }
 
 /// A frame's images: its rows, and every image its command buffer names,
@@ -1100,14 +1125,36 @@ impl SharedTimeline {
     ///
     /// # Panics
     ///
-    /// If `result` is an error, with the text of the failure latched.
+    /// If `result` is an error, with [`Timeline::panic_text`].
     #[track_caller]
     pub(crate) fn or_panic<T>(&self, result: Result<T, Error>) -> T {
-        match (result, self.failure()) {
-            (Ok(value), _) => value,
-            (Err(_), Some(failure)) => panic!("{WAIT_FAILED}: {}", failure.error),
-            (Err(_), None) => panic!("{WAIT_FAILED}: lost to an earlier failure"),
+        match result {
+            Ok(value) => value,
+            Err(_) => {
+                let text = self.lock().panic_text();
+                panic!("{text}");
+            }
         }
+    }
+
+    /// Ends a failure (design/030, section 3, steps 1 and 2): waits, up to
+    /// [`RECOVER_LIMIT`], until every command buffer in flight has
+    /// finished, completed or not, then resets the timeline. Every command
+    /// buffer committed without a value has finished already, waited for
+    /// where it was committed. Counts no wait.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::GpuFailed`] if one still runs at the limit; nothing is
+    /// changed.
+    fn reset(&self) -> Result<(), Error> {
+        let start = Instant::now();
+        let mut timeline = self.lock();
+        timeline.wait_finished(RECOVER_LIMIT, |_| {
+            std::thread::sleep(RECOVER_SLEEP);
+            start.elapsed()
+        })?;
+        timeline.reset()
     }
 
     /// Polls and returns completed ([`Timeline::try_poll`]). Never
@@ -1148,7 +1195,7 @@ impl SharedTimeline {
     ///
     /// # Panics
     ///
-    /// Above issued.
+    /// Above issued, with no failure latched.
     pub(crate) fn try_wait_until(&self, value: TimelineValue) -> Result<bool, Error> {
         let mut timeline = self.lock();
         timeline.check()?;
@@ -1168,13 +1215,25 @@ impl SharedTimeline {
     }
 }
 
-/// The values of the renders issued into one target buffer and not seen
-/// complete when the last was issued, oldest first; the last is the
-/// target's ready-at (design/014, "Per-buffer state"). A read of the
-/// buffer waits until each of them, one wait each, as the command buffers
-/// this list held before design/014 were waited for: the earlier values
-/// are kept for that count alone.
-type Writers = Arc<Mutex<Vec<TimelineValue>>>;
+/// What was issued into one target buffer, shared by the renderer and the
+/// buffer's tokens.
+type Writers = Arc<Mutex<TargetWriters>>;
+
+/// See [`Writers`].
+#[derive(Default)]
+struct TargetWriters {
+    /// The values of the renders issued into it and not seen complete when
+    /// the last was issued, oldest first; the last is the target's
+    /// ready-at (design/014, "Per-buffer state"). A read of the buffer
+    /// waits until each of them, one wait each, as the command buffers
+    /// this list held before design/014 were waited for: the earlier
+    /// values are kept for that count alone.
+    values: Vec<TimelineValue>,
+    /// Whether a command buffer without a value that drew into it failed
+    /// (a band's below [`Stages::Place`]): the buffer then holds no
+    /// render's pixels, though no value says so.
+    lost: bool,
+}
 
 /// A render committed by [`MetalRenderer::render_in_place()`]: its pixels
 /// are in the renderer's target buffer once it completes.
@@ -1184,7 +1243,8 @@ type Writers = Arc<Mutex<Vec<TimelineValue>>>;
 /// one on the same queue, so it sees this one's pixels. The renderer
 /// keeps one target buffer, shared by [`MetalRenderer::render()`] and
 /// [`MetalRenderer::render_in_place()`], made (zeroed) when a render's
-/// surface size differs from the last render's.
+/// surface size differs from the last render's, and at the first render
+/// after a recovery ([`MetalRenderer::recover`]).
 ///
 /// [`Self::pixels`] copies the whole W × H surface after waiting for
 /// every render issued into the target buffer up to the read, so the
@@ -1253,6 +1313,10 @@ impl InPlace {
     /// Whether the render, and every render issued before it, has
     /// completed on the GPU; false for good once a failed command buffer
     /// lost one of them. Polls, never blocks.
+    ///
+    /// It says nothing of the target buffer, which a render issued since
+    /// may have written, or a failure of one lost: before a read of the
+    /// buffer, ask [`Self::try_wait`].
     pub fn is_complete(&self) -> bool {
         // Completed, which a failure freezes, answers either way.
         let _ = self.timeline.try_poll();
@@ -1268,7 +1332,10 @@ impl InPlace {
         self.timeline.check_kept(self.value.as_slice())?;
         self.timeline.check_kept(&self.earlier)?;
         let writers = self.writers.lock().expect("the writers' lock");
-        self.timeline.check_kept(&writers)
+        if writers.lost {
+            return Err(Error::GpuFailed);
+        }
+        self.timeline.check_kept(&writers.values)
     }
 
     /// Waits until the render, and every render issued before it, has
@@ -1287,8 +1354,9 @@ impl InPlace {
     /// # Errors
     ///
     /// [`Error::GpuFailed`] from a failed command buffer until the
-    /// renderer recovers (design/030), and for good if it lost the render,
-    /// a render before it or one issued into its target buffer since.
+    /// renderer recovers ([`MetalRenderer::recover`]), and for good if it
+    /// lost the render, a render before it or one issued into its target
+    /// buffer since.
     ///
     /// # Panics
     ///
@@ -1331,8 +1399,10 @@ impl InPlace {
     /// As [`Self::try_wait`].
     pub fn try_pixels(&self) -> Result<Vec<u8>, Error> {
         self.try_wait()?;
-        let writers = self.writers.lock().expect("the writers' lock").clone();
-        self.timeline.try_wait_each(&writers)?;
+        let writers = self.writers.lock().expect("the writers' lock");
+        let values = writers.values.clone();
+        drop(writers);
+        self.timeline.try_wait_each(&values)?;
         let len = 4 * self.size.width as usize * self.size.height as usize;
         // SAFETY: shared storage holding the surface's pixels, written by
         // no pending GPU work: every render issued into it up to here has
@@ -1402,9 +1472,9 @@ fn wait_each<T>(buffers: &[T], wait: impl FnMut(&T) -> Result<(), String>) {
 /// [`Self::render_in_place()`] does neither. A command
 /// buffer that does not complete is [`Error::GpuFailed`] from every later
 /// call that returns a `Result` and a panic, with the error's text, from
-/// the others that would wait or read (design/030; [`Self::failure`]). A
-/// kernel that sets the counts buffer's error word is an internal error
-/// and panics.
+/// the others that would wait or read (design/030; [`Self::failure`]),
+/// until [`Self::recover`] makes the renderer as new. A kernel that sets
+/// the counts buffer's error word is an internal error and panics.
 pub struct MetalRenderer {
     stages: Stages,
     pub(crate) kernels: Kernels,
@@ -1529,6 +1599,8 @@ pub struct MetalRenderer {
     /// T2's floor ([`TAIL_FLOOR`], or as [`testing::Hooks::set_tail_floor`]
     /// set it); `u32::MAX`: no T2.
     tail_floor: u32,
+    /// See [`testing::Hooks::lose_at_recovery`].
+    lose_at_recovery: bool,
     /// The open group.
     group: Group,
     /// The open chain of the prepared queue and of the flat queue.
@@ -1639,6 +1711,7 @@ impl MetalRenderer {
                 early_set: None,
                 early_held: [false; EARLY_SETS],
                 tail_floor: TAIL_FLOOR,
+                lose_at_recovery: false,
                 group: Group::default(),
                 open: OpenChain::default(),
                 open_flat: OpenChain::default(),
@@ -1687,8 +1760,9 @@ impl MetalRenderer {
     /// mismatch; and [`Error::TooManyDamageRects`] or
     /// [`Error::DamageOutOfRange`] for `damage` as for the frame's. Before
     /// them all, [`Error::GpuFailed`] at a failed command buffer seen
-    /// before this call (design/030); one seen inside it is the same error,
-    /// though command buffers of the call may have been committed.
+    /// before this call (design/030); one seen inside it, which may be the
+    /// call's own, is the same error, though command buffers of the call
+    /// may have been committed.
     ///
     /// # Panics
     ///
@@ -1808,6 +1882,97 @@ impl MetalRenderer {
         self.timeline.is_lost(value)
     }
 
+    /// Makes the renderer as new after a failed command buffer
+    /// (design/030, section 3); does nothing without one
+    /// ([`Self::failure`]).
+    ///
+    /// Waits until every command buffer in flight has finished, completed
+    /// or not, then ends the failure: [`Self::completed`] becomes the last
+    /// value issued, and the values above what it was are lost for good
+    /// ([`Self::is_lost`]). Every raster, flat path and image is released,
+    /// queued fills included, whose ids are unknown from then on; no id or
+    /// value is ever given twice. The next render makes a new, zeroed
+    /// target buffer. The device, the compiled kernels and the buffers'
+    /// capacities stay.
+    ///
+    /// The caller then makes its images, paths and rasters again (a layer
+    /// that keeps ids forgets them all) and draws with the whole surface
+    /// damaged. A token whose render was lost, or a render into its target
+    /// buffer, gives [`Error::GpuFailed`] for good; any other goes on. When
+    /// to stop trying is the caller's to decide.
+    ///
+    /// Counts no wait and reads nothing the GPU wrote.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::GpuFailed`] when a command buffer still runs after 2
+    /// seconds: nothing is changed, and it may be called again.
+    pub fn recover(&mut self) -> Result<(), Error> {
+        if self.timeline.check().is_ok() {
+            return Ok(());
+        }
+        self.timeline.reset()?;
+        if self.lose_at_recovery {
+            self.overwrite_lost();
+        }
+        self.release_all();
+        Ok(())
+    }
+
+    /// The recovery's step 3 (design/030, section 3), nothing being in
+    /// flight: releases every raster, flat path and image, drops the
+    /// target, and drops what a call the failure met left half way: the
+    /// queues, the open group and chains, marks that wait for a value, the
+    /// unread error words and flat rows, the timing probe's open entries.
+    /// The staging sets keep their busy-until, which is complete.
+    fn release_all(&mut self) {
+        self.rasters.fill(RELEASED);
+        self.bounds.clear();
+        self.pool.reset();
+        self.flat.reset();
+        self.images.reset();
+        self.target = None;
+        self.queue.clear();
+        self.queue_segments.clear();
+        self.queue_cell_runs.clear();
+        self.group = Group::default();
+        self.rebuild_tracker();
+        self.staging_uncommitted = None;
+        self.flushes.clear();
+        self.forget_last_chains();
+        self.skip_stats.clear();
+        for frame_slot in &mut self.frame_slots {
+            frame_slot.reset();
+        }
+        if let Some(probe) = &self.probe {
+            probe.forget_open();
+        }
+    }
+
+    /// Hook 2 of design/030 (section 5): writes over the memory a recovery
+    /// is to drop, nothing being in flight. See
+    /// [`testing::Hooks::lose_at_recovery`].
+    fn overwrite_lost(&self) {
+        if let Some((_, target, _)) = &self.target {
+            overwrite(target, LOST_WORD);
+        }
+        self.pool.overwrite(LOST_WORD);
+        if let Some(arena) = self.flat.arena.buffer_opt() {
+            overwrite(arena, LOST_WORD);
+        }
+        self.images.overwrite(LOST_WORD);
+        let passes = self.frame_slots.iter().flat_map(|s| &s.passes);
+        for counts in passes.filter_map(|p| p.counts.buffer.as_ref()) {
+            write_at(counts, 4 * COUNT_ERROR as usize, &[1u32]);
+        }
+        for unread in self.flat.unread.iter().flatten() {
+            for &at in &unread.offsets {
+                let word = at + 4 * crate::msl::RC_OVERFLOW as usize;
+                write_at(&unread.rc, word, &[1u32]);
+            }
+        }
+    }
+
     /// The value after which `raster` can be read (design/014, "The
     /// public surface"): the later of its ready-at, the value of the
     /// command buffer that wrote it (0 for a raster written from the
@@ -1860,8 +2025,10 @@ impl MetalRenderer {
     ///
     /// # Panics
     ///
-    /// If `value` is above the last value issued.
+    /// If `value` is above the last value issued, with no failure seen
+    /// before.
     pub fn try_wait_until(&self, value: TimelineValue) -> Result<(), Error> {
+        self.timeline.check()?;
         let issued = self.timeline.issued();
         assert!(
             value <= issued,
@@ -3304,6 +3471,7 @@ impl MetalRenderer {
         let pixels = Pixels {
             buffer: &target_buffer,
             offset: target_offset,
+            writers: writers.as_ref(),
         };
         let issued = self.issue(&tables, images, &plans, tile, size, &pixels, frame_cb)?;
         self.on_commit(issued.value);
@@ -3314,8 +3482,8 @@ impl MetalRenderer {
             let polled = self.timeline.try_poll();
             let completed = self.timeline.completed();
             let mut writers = writers.lock().expect("the writers' lock");
-            writers.retain(|&v| v > completed);
-            writers.push(issued.value);
+            writers.values.retain(|&v| v > completed);
+            writers.values.push(issued.value);
             polled?;
         }
         if joined {
@@ -3472,7 +3640,14 @@ impl MetalRenderer {
             if !gpu_place && n > 0 {
                 // The model's keys of this pass are written into `A` from
                 // the CPU: the pass before must be done with it.
-                timeline.commit_and_wait(&command_buffer)?;
+                if let Err(e) = timeline.commit_and_wait(&command_buffer) {
+                    // It drew into the target, and has no value that would
+                    // say so to the tokens of the renders before.
+                    if let Some(writers) = pixels.writers {
+                        writers.lock().expect("the writers' lock").lost = true;
+                    }
+                    return Err(e);
+                }
                 log.waits += 1;
                 command_buffer = k.command_buffer();
                 log.command_buffers += 1;
@@ -4850,6 +5025,16 @@ pub mod testing {
         /// and a second call replaces it.
         fn fail_commit(&mut self, n: u64);
 
+        /// design/030 (section 5, hook 2): whether each later
+        /// [`super::MetalRenderer::recover`] that ends a failure, once
+        /// nothing is in flight and before it drops them, overwrites the
+        /// raster pool with its state, the arena, the image pool and the
+        /// target buffer with a pattern, and the renders' error words and
+        /// the unread flat overflow rows with 1. So the loss a failure may
+        /// mean is real. It waits for nothing itself. A token not lost
+        /// reads the pattern too, from the target buffer it holds.
+        fn lose_at_recovery(&mut self, on: bool);
+
         /// The Metal device the renderer runs on, whose objects its
         /// buffers and command queue are.
         fn device(&self) -> &Device;
@@ -5269,6 +5454,10 @@ pub mod testing {
 
         fn fail_commit(&mut self, n: u64) {
             MetalRenderer::fail_commit(self, n)
+        }
+
+        fn lose_at_recovery(&mut self, on: bool) {
+            MetalRenderer::lose_at_recovery(self, on)
         }
 
         fn device(&self) -> &Device {
@@ -6140,6 +6329,16 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
                 .collect()
         }
 
+        /// Drops the entries not completed, at a recovery (design/030):
+        /// the renders in place still open, whose counts buffers later
+        /// renders write, and the flushes not yet taken.
+        pub(super) fn forget_open(&self) {
+            self.log
+                .borrow_mut()
+                .retain(|e| matches!(e, Entry::Done(_)));
+            self.flushes.borrow_mut().clear();
+        }
+
         /// Whether the probe samples stages, encoding markers.
         pub(super) fn samples_stages(&self) -> bool {
             self.marker.is_some()
@@ -6401,6 +6600,11 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
         /// See [`crate::renderer::testing::Hooks::fail_commit`].
         pub(crate) fn fail_commit(&mut self, n: u64) {
             self.timeline.fail_commit(n);
+        }
+
+        /// See [`crate::renderer::testing::Hooks::lose_at_recovery`].
+        pub(crate) fn lose_at_recovery(&mut self, on: bool) {
+            self.lose_at_recovery = on;
         }
 
         /// See [`crate::renderer::testing::Hooks::device`].

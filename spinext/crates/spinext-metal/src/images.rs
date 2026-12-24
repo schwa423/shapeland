@@ -30,7 +30,7 @@ use spinext_core::{
     validate_frame_with_images,
 };
 
-use crate::batch::{Arg, Grown, run, write_at, zero_at};
+use crate::batch::{Arg, Grown, overwrite, run, write_at, zero_at};
 use crate::image_hooks::ImageLog;
 use crate::kernels::{Kernels, bytes_of};
 use crate::metal::{Buffer, CommandBuffer, Device, compute_encoder, shared_buffer};
@@ -358,6 +358,25 @@ impl ImagePool {
         }
     }
 
+    /// Forgets every image and what is pending for them (design/030,
+    /// section 3), every command buffer that named one having finished.
+    /// The next id, the pool's buffer and the counts stay; a new image is
+    /// zeroed when made.
+    pub(crate) fn reset(&mut self) {
+        self.held.clear();
+        self.ranges = Ranges::new(self.ranges.words());
+        self.uploads = Uploads::default();
+        self.copy = None;
+        self.held_back.clear();
+    }
+
+    /// [`overwrite`]s the pool with `word`.
+    pub(crate) fn overwrite(&self, word: u32) {
+        if let Some(buffer) = &self.buffer {
+            overwrite(buffer, word);
+        }
+    }
+
     /// See `ImageHooks::force_image_pool`.
     pub(crate) fn force_words(&mut self, device: &Device, words: u32) {
         assert!(
@@ -435,7 +454,8 @@ impl ImageRender {
     /// # Errors
     ///
     /// [`Error::GpuFailed`] from a failed command buffer until the
-    /// renderer recovers (design/030), and for good if it lost the render.
+    /// renderer recovers ([`MetalRenderer::recover`]), and for good if it
+    /// lost the render.
     ///
     /// # Panics
     ///

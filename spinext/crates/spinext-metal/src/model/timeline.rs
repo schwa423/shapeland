@@ -177,6 +177,8 @@ pub struct Timeline<C: Completion> {
     blocked: u64,
     /// The first failure since the last reset.
     failed: Option<Failure>,
+    /// Whether a poll met it, for [`Self::panic_text`].
+    polled: bool,
     /// The values lost at each reset, oldest first: above the first of a
     /// pair, up to the second.
     lost: Vec<(TimelineValue, TimelineValue)>,
@@ -195,6 +197,7 @@ where
             waits: self.waits,
             blocked: self.blocked,
             failed: self.failed.clone(),
+            polled: self.polled,
             lost: self.lost.clone(),
         }
     }
@@ -213,6 +216,7 @@ where
             .field("waits", &self.waits)
             .field("blocked", &self.blocked)
             .field("failed", &self.failed)
+            .field("polled", &self.polled)
             .field("lost", &self.lost)
             .finish()
     }
@@ -229,6 +233,7 @@ impl<C: Completion> Timeline<C> {
             waits: 0,
             blocked: 0,
             failed: None,
+            polled: false,
             lost: Vec::new(),
         }
     }
@@ -316,6 +321,7 @@ impl<C: Completion> Timeline<C> {
                 }
                 Status::Failed(e) => {
                     let value = *value;
+                    self.polled = true;
                     return Err(self.latch(Some(value), e));
                 }
             }
@@ -335,6 +341,18 @@ impl<C: Completion> Timeline<C> {
         }
     }
 
+    /// What a call of the renderer's that returns no `Result` panics with:
+    /// a poll's text or a wait's, by which of them met the failure latched,
+    /// then the error's; with none latched, that an earlier failure lost
+    /// the work.
+    pub fn panic_text(&self) -> String {
+        match &self.failed {
+            Some(f) if self.polled => format!("{POLL_FAILED}: {}", f.error),
+            Some(f) => format!("{WAIT_FAILED}: {}", f.error),
+            None => format!("{WAIT_FAILED}: lost to an earlier failure"),
+        }
+    }
+
     /// The latched failure's text.
     fn failure_text(&self) -> &str {
         self.failed.as_ref().map_or("", |f| &f.error)
@@ -348,19 +366,20 @@ impl<C: Completion> Timeline<C> {
     /// # Errors
     ///
     /// As [`Self::try_poll`]; while a failure is latched it neither waits
-    /// nor counts a wait.
+    /// nor counts a wait, whatever `value`.
     ///
     /// # Panics
     ///
-    /// If `value` is above issued (it would never complete).
+    /// If `value` is above issued (it would never complete) and no failure
+    /// is latched.
     pub fn try_wait_until(&mut self, value: TimelineValue) -> Result<bool, Error> {
+        self.check()?;
         assert!(
             value <= self.issued,
             "internal error: waiting for value {} above issued {}",
             value.get(),
             self.issued.get()
         );
-        self.check()?;
         self.waits += 1;
         if value <= self.try_poll()? {
             return Ok(false);
@@ -453,6 +472,7 @@ impl<C: Completion> Timeline<C> {
         self.completed = self.issued;
         self.in_flight.clear();
         self.failed = None;
+        self.polled = false;
         Ok(())
     }
 
@@ -1103,7 +1123,7 @@ impl Model {
     ///
     /// # Panics
     ///
-    /// Above issued.
+    /// Above issued, with no failure latched.
     pub fn try_wait_until(&mut self, value: TimelineValue) -> Result<bool, Error> {
         self.begin();
         self.wait_logged(value)
@@ -2709,6 +2729,7 @@ mod tests {
         assert_eq!(t.latch(None, "later".to_owned()), Error::GpuFailed);
         assert_eq!(t.failure(), Some(&failure), "the first is kept");
         assert_eq!(t.try_wait_until(v(1)), Err(Error::GpuFailed));
+        assert_eq!(t.try_wait_until(v(9)), Err(Error::GpuFailed), "not issued");
         assert_eq!((t.completed(), t.waits()), (v(1), 0));
         assert_eq!(commit(&mut t), v(4));
         let lost =
@@ -2738,6 +2759,31 @@ mod tests {
         assert_eq!(t.try_poll(), Err(Error::GpuFailed));
         assert_eq!(t.reset(), Ok(()));
         assert_eq!((t.try_poll(), t.is_lost(v(0))), (Ok(v(0)), false));
+    }
+
+    /// A call without a `Result` panics with a poll's text where a poll met
+    /// the failure, with a wait's where a wait did, or one that has no
+    /// value; after a reset, a later failure has its own.
+    ///
+    /// Wrong model caught: the text of the failure before the reset.
+    #[test]
+    fn the_panic_text_says_what_met_the_failure() {
+        let mut t = Timeline::new(ScriptedQueue::new());
+        for n in 1..=2 {
+            let ticket = t.source_mut().ticket();
+            t.commit(ticket);
+            t.source_mut().fail(n, "boom").unwrap();
+        }
+        let mut waited = t.clone();
+        assert_eq!(t.try_poll(), Err(Error::GpuFailed));
+        assert_eq!(t.panic_text(), format!("{POLL_FAILED}: boom"));
+        t.reset().unwrap();
+        let earlier = format!("{WAIT_FAILED}: lost to an earlier failure");
+        assert_eq!(t.panic_text(), earlier);
+        let _ = t.latch(None, "bang".to_owned());
+        assert_eq!(t.panic_text(), format!("{WAIT_FAILED}: bang"));
+        let _ = waited.latch(Some(v(1)), "boom".to_owned());
+        assert_eq!(waited.panic_text(), format!("{WAIT_FAILED}: boom"));
     }
 
     /// The wait for the work in flight returns once it has finished, in
