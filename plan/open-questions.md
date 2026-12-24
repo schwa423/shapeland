@@ -1193,3 +1193,14 @@ section.
   2026-12-12): kurbo's stroke outline overlaps itself at every inner join, and
   R32 sums the overlap inside a pixel before it clamps. Josh, 2026-12-24: this
   is the important one; design/036 is drafted. (D-162)
+- **OQ-104 — Shapes that overlap themselves** (2026-12-24, design/036). Fonts
+  with overlapping contours, strokes that cross themselves, authors' fills:
+  remove overlaps once per glyph, sample such shapes only, or accept it?
+  Decided with Shapeland's text design.
+- **OQ-105 — A standard stroker of our own** (2026-12-24, D-163). High quality
+  and good speed, outside the renderer. Which method for offset curves, joins
+  and caps; its error bound; edges made per stroke; what is kept when only the
+  zoom or the width changes; CPU, threads or GPU; which crate. Later, not now:
+  dashes, a width that varies along the stroke, a brush that follows a curve,
+  hairlines (perhaps in the renderer). Charter:
+  `research/stroking-charter.md`.

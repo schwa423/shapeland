@@ -1,5 +1,5 @@
 # 036 — Stroke outlines that do not overlap at inner corners
-Status: In review
+Status: Approved (2026-12-24)
 Answers: OQ-103 (b). Bears on OQ-103 (a), D-16, D-162.
 Basis: `research/spinext-corpus-failures.md`; `spinext/SPEC.md` R20, R31, R32, R36; design/023 and 034 (rule I); kurbo 0.13.1, `src/stroke.rs`.
 

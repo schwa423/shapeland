@@ -2325,3 +2325,17 @@ corners of the 1-pixel frame, which the old rule draws the same. Josh approved
 listing it all the same. It is edited in step r2's tree with the rule, and the
 two exceptions the rule makes unnecessary leave the list. To come back to:
 OQ-103.
+
+## D-163 — design/036: inner corners of strokes made well by our own function (2026-12-24)
+
+Josh approved the five picks: our own inner corners (his word: for now);
+corners beside curves as a second step under its stop; a module of the test
+kit that needs kurbo alone; after the coverage rule merges (r5), both steps
+together, goldens made once; fonts with overlapping contours later (OQ-104).
+The protected files of its section 5 change; Josh sees the final list before
+the merge.
+
+Beyond it, Josh wants a standard stroker of our own, of high quality and good
+speed: stroking is not part of the renderer, but it is standard vector
+graphics. Dashes can wait. A width that varies along the stroke, or a brush
+that follows an animation curve, may interest him later, not now (OQ-105).
