@@ -285,3 +285,9 @@ item when he has gone over it. He may undo any of them.
 - [x] (kept, 2026-12-23) **Three timing-tool tests edited for Linux** (2026-12-23): they
       expected a checksum, which design/009 has on macOS only. What they
       check on macOS is unchanged.
+- [ ] **Frosted glass: a budget by area in place of a count.** The approved
+  design allows four panels a frame, or one. Proposed: the panels' total area
+  is limited, with a small surcharge each if the judged run shows one, and a
+  ceiling on their number (`research/spinext-backdrop-limit.md`). To decide
+  once the judged figures are in: whether, and how many milliseconds a frame
+  the panels may take.

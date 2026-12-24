@@ -60,3 +60,9 @@ A timing run holds the machine: **no cargo, no rustc, no GPU, no app.**
   plus a fixed cost for each is put to Josh with the figures.
 - A row of the page counts only if the GPU probes beside it read near 255 µs;
   in the rough runs they stood near 845 at times.
+
+**Corrected 2026-12-23, before the judged run; the rule is unchanged.** The
+strip is an eighth of the display, half of a quarter's area, so "about half
+of a quarter" is what cost in proportion to area gives. The rough run shows
+no fixed cost for each region. `research/spinext-backdrop-limit.md` says how
+the judged rows would show one.
