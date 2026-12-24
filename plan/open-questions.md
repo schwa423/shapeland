@@ -1050,3 +1050,10 @@ section.
   Status: **Open**; when a file format is designed. Related: OQ-63.
 - **OQ-80 — The cap on shared levels (design/032).** 16 MB is provisional;
   should it follow the view's size? Status: **Open**; blocks nothing.
+- **OQ-81 — Feeding the GPU when shapes arrive slower than it rasterizes them
+  (design/033).** What is left of OQ-44 once shapes are handed over while the
+  frame is laid out: a cap on batches in flight, or a first batch before a full
+  one. Status: **Open**; taken up from that step's timing.
+- **OQ-82 — Is the first preparation worth tuning any more (design/033)?** It
+  draws only the `bench` group, refused shapes and clipped ones today. Status:
+  **Open**; blocks nothing.

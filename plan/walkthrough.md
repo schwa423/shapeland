@@ -307,3 +307,9 @@ item when he has gone over it. He may undo any of them.
   on, still judge CPU time, and a whole frame only where the GPU's clock could
   not explain the difference; shown beside today's verdict at first. It was
   thought of after seeing a row it would affect, so no past verdict changes.
+- [ ] **design/033, four questions** (`design/033-spinext-frame-cpu.md`): send
+  shapes to the GPU while the frame is still being laid out (19 ms to about 15
+  to 16.5 expected on one zoomed-in Paris frame); what a failed frame may leave
+  behind; then stop building a second table each frame, which changes an order
+  nothing visible depends on and edits a frozen test builder. The first is
+  written on a side branch meanwhile (D-83 item 3).
