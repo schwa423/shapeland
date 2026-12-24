@@ -1,34 +1,32 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! design/027 step s0: paths without curves held once for every level.
+//! design/027 step s0 as design/032 step a1 changes it: paths without
+//! curves held once for every level, with nothing asked of the caller.
 //!
-//! **The claim of section 1**, on `spinext-core` as it is (these run
-//! today): for a path without a curve command, `flatten` at S =
-//! `f64::MAX` gives what it gives at every level, and placing under S,
-//! with G2's refusal made by the caller, is placing at the level.
+//! **The claim** (design/027 section 1): the flat of a path without a
+//! curve command is the same at every level but for the level it carries.
 //!
-//! - `shared_flat_is_the_flat_of_every_level`: hand-made paths at the
+//! - `a_marked_flat_is_the_flat_of_every_level`: hand-made paths at the
 //!   extremes of R19b, at every power of two an `f64` holds, field by
 //!   field, errors included.
-//! - `shared_flat_is_the_flat_of_every_level_seeded`: seeded paths over
+//! - `a_marked_flat_is_the_flat_of_every_level_seeded`: seeded paths over
 //!   the whole range of scales, at seeded levels.
 //! - `segment_limit_does_not_read_the_level`: 2^20 and 2^20 + 1 lines.
-//! - `placing_under_s_is_placing_at_the_level`,
-//!   `caller_refusal_by_hand`: outcomes of placing.
 //! - `curves_do_read_the_level`: the claim is not vacuous.
-//! - `no_frame_level_is_s`.
 //!
-//! **The layer** (section 2), against [`Stub`], a `FlatRenderer` that
-//! logs its calls, keeps what each raster holds, fails on demand, and
-//! panics when a flat is released while a frame can still use it or is
-//! released twice.
+//! **The layer** (design/032 sections 2, 3 and 5), against [`Stub`], a
+//! `FlatRenderer` that logs its calls, keeps what each raster holds, fails
+//! on demand, and panics when a flat is released while a frame can still
+//! use it or is released twice.
 //!
 //! - The request: `one_upload_serves_three_levels`,
-//!   `witness_not_at_s_is_refused`, `two_entries_in_one_frame`,
-//!   `held_both_ways_is_no_conflict`, `panics_with_the_setting_off`,
-//!   `panics_without_begin_frame`, `refusal_is_the_callers`,
-//!   `first_of_two_shared_paths_is_placed`.
+//!   `request_path_gives_flattens_outcome`,
+//!   `served_figures_place_as_a_fresh_flattening`,
+//!   `marked_witness_of_another_level_is_served_at_the_frames`,
+//!   `unmarked_witness_of_another_level_is_refused`,
+//!   `two_entries_in_one_frame`, `held_by_one_entry_found_by_another`,
+//!   `panics_without_begin_frame`, `first_of_two_shared_paths_is_placed`.
 //! - What is held: `level_change_leaves_shared_flats`,
 //!   `scene_of_lines_only`, `take_all_flats_order`,
 //!   `forget_all_forgets_shared_flats`, `failed_commits_change_nothing`,
@@ -36,15 +34,17 @@
 //! - The setting: `setting_reads_back_and_survives`,
 //!   `going_on_leaves_the_levels_flats`,
 //!   `going_off_retires_every_shared_flat`,
-//!   `set_shared_levels_panics_inside_a_frame`, and with it off nothing
-//!   is counted, held or removed that is not today:
-//!   `default_layer_is_today`, `off_is_today`.
+//!   `set_shared_levels_panics_inside_a_frame`, and with it off, or with
+//!   no marked witness, nothing is counted, held or removed that is not
+//!   today: `default_layer_is_today`, `off_is_today`.
 //! - The cap: `cap_counts_the_commits_uploads`,
 //!   `cap_acts_only_at_a_level_change`, `cap_acts_at_a_swap`,
 //!   `cap_keeps_what_placed_misses_name`, `cap_at_a_plain_commit`,
 //!   `thinned_bytes_leave_the_sum`, `client_that_mints_paths`.
+//! - The bit table: `the_bit_table_only_orders_searches`, against
+//!   [`Model`], which has none.
 //! - `model_and_twin`: seeded operations on a layer with sharing against
-//!   [`Model`], written from section 2's text, and against a second layer
+//!   [`Model`], written from the designs' text, and against a second layer
 //!   without sharing whose rasters must be equal.
 //!
 //! Each test's comment names the mutations it is meant to catch. Where
@@ -52,7 +52,7 @@
 //! depends on is marked `READING`.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use spinext_core::flat::{CheckedFlat, CheckedPlaced, FlatFigures, place_figures};
@@ -62,7 +62,7 @@ use spinext_core::{
     RasterBytes, RasterId, RasterValue, Refusal, Renderer, Target, TileSize, TimelineValue,
     Transform, flatten, prepare, transform_flat,
 };
-use spinext_retain::{CommittedFlats, FlatRef, Flats, Layer, Make, SHARED_LEVEL, Want};
+use spinext_retain::{CommittedFlats, FlatRef, Flats, Layer, Make, Want};
 
 // ---------------------------------------------------------------------
 // Seeded randomness and floats.
@@ -114,7 +114,7 @@ fn down(x: f64) -> f64 {
 }
 
 // ---------------------------------------------------------------------
-// Section 1: the claim on `spinext-core`.
+// The claim, on `spinext-core`.
 
 /// Whether two flat paths are equal bit for bit in every field but the
 /// level. Both are taken apart, so a new field does not go unnoticed.
@@ -185,13 +185,18 @@ fn same_figures(a: &FlatFigures, b: &FlatFigures) -> Result<(), String> {
     }
 }
 
-/// `path` at S against `path` at `level`: the same error, or flats and
-/// figures equal but for the level, each carrying its own.
-fn check_level(path: &Path, at_s: &Result<CheckedFlat, Error>, level: f64, what: &str) {
+/// A level no frame has, for a first flattening: finite, and no power of
+/// two.
+const FAR: f64 = f64::MAX;
+
+/// `path` marked at [`FAR`] against `path` at `level`: the same error, or
+/// flats and figures equal but for the level, each carrying its own.
+fn check_level(path: &Path, far: &Result<CheckedFlat, Error>, level: f64, what: &str) {
     let at_level = flatten(path, FillRule::EvenOdd, level).and_then(CheckedFlat::new);
-    match (at_s, &at_level) {
+    match (far, &at_level) {
         (Ok(s), Ok(l)) => {
-            assert_eq!(s.figures().level.to_bits(), SHARED_LEVEL.to_bits());
+            assert!(s.every_level(), "{what}: the mark");
+            assert_eq!(s.figures().level.to_bits(), FAR.to_bits());
             assert_eq!(l.figures().level.to_bits(), level.to_bits());
             assert_eq!(same_flat(s.path(), l.path()), Ok(()), "{what}: {level:e}");
             assert_eq!(
@@ -202,15 +207,15 @@ fn check_level(path: &Path, at_s: &Result<CheckedFlat, Error>, level: f64, what:
         }
         (Err(s), Err(l)) => assert_eq!(s, l, "{what}: {level:e}"),
         (s, l) => panic!(
-            "{what}: at S {:?}, at {level:e} {:?}",
+            "{what}: far {:?}, at {level:e} {:?}",
             s.as_ref().map(|_| ()),
             l.as_ref().map(|_| ())
         ),
     }
 }
 
-fn at_s(path: &Path) -> Result<CheckedFlat, Error> {
-    flatten(path, FillRule::EvenOdd, SHARED_LEVEL).and_then(CheckedFlat::new)
+fn at_far(path: &Path) -> Result<CheckedFlat, Error> {
+    CheckedFlat::flatten(path, FillRule::EvenOdd, FAR)
 }
 
 /// A polyline through `pts`, its subpath closed.
@@ -370,21 +375,20 @@ fn extremes() -> Vec<(&'static str, Path, Option<Error>)> {
     list
 }
 
-/// Every path of [`extremes`] at S has the outcome the table gives it,
-/// and equals its flat at each of the 2,098 powers of two an `f64` holds
-/// (every level `begin_frame` can give), S's own neighbour, and levels
-/// that are no power of two; its stored points are its `MoveTo` and
-/// `LineTo` commands.
+/// Every path of [`extremes`] at [`FAR`] has the outcome the table gives
+/// it, and equals its flat at each of the 2,098 powers of two an `f64`
+/// holds (every level `begin_frame` can give) and at levels that are no
+/// power of two; its stored points are its `MoveTo` and `LineTo`
+/// commands.
 ///
-/// Catches: S not a level F1 accepts; a rule of `flatten` or
-/// `validate_flat` that reads the level for a line.
+/// Catches: a rule of `flatten` or `validate_flat` that reads the level
+/// for a line; a path here without the mark.
 #[test]
-fn shared_flat_is_the_flat_of_every_level() {
-    assert_eq!(SHARED_LEVEL.to_bits(), f64::MAX.to_bits(), "Q5");
+fn a_marked_flat_is_the_flat_of_every_level() {
     let mut levels: Vec<f64> = (-1074..=1023).map(p2).collect();
     levels.extend([down(f64::MAX), 0.1, 3.0, 1e300, up(p2(-1074))]);
     for (what, path, want) in extremes() {
-        let s = at_s(&path);
+        let s = at_far(&path);
         assert_eq!(s.as_ref().err(), want.as_ref(), "{what}");
         if let Ok(s) = &s {
             let points = path
@@ -438,7 +442,7 @@ fn seeded_path(rng: &mut Rng, scale: i32) -> Path {
 ///
 /// Catches: as the last, for paths not chosen by hand.
 #[test]
-fn shared_flat_is_the_flat_of_every_level_seeded() {
+fn a_marked_flat_is_the_flat_of_every_level_seeded() {
     let paths = if cfg!(debug_assertions) {
         2_000
     } else {
@@ -454,7 +458,7 @@ fn shared_flat_is_the_flat_of_every_level_seeded() {
             rng.range(-1074, 1010)
         };
         let path = seeded_path(&mut rng, scale);
-        let s = at_s(&path);
+        let s = at_far(&path);
         match &s {
             Ok(_) => held += 1,
             Err(Error::ExtentOutOfRange) => refused += 1,
@@ -500,7 +504,7 @@ fn segment_limit_does_not_read_the_level() {
         ),
     ] {
         let path = lines(n);
-        let s = at_s(&path);
+        let s = at_far(&path);
         assert_eq!(s.as_ref().err(), want.as_ref(), "{n} lines");
         for level in [p2(-1074), 1.0, p2(1023)] {
             check_level(&path, &s, level, &format!("{n} lines"));
@@ -508,198 +512,16 @@ fn segment_limit_does_not_read_the_level() {
     }
 }
 
-/// Curved paths do depend on the level: at S an ordinary curve is F2's
+/// Curved paths do depend on the level: at [`FAR`] an ordinary curve is F2's
 /// error, and at two levels its stored points differ. Without this the
 /// comparisons above could pass on a `flatten` that ignores its level.
 #[test]
 fn curves_do_read_the_level() {
     let path = path_of(CURVED);
-    assert!(matches!(at_s(&path), Err(Error::TooManySegments { .. })));
+    assert!(matches!(at_far(&path), Err(Error::TooManySegments { .. })));
     let [a, b] =
         [2.0, 64.0].map(|l| flatten(&path, FillRule::NonZero, l).expect("an ordinary curve"));
     assert!(same_flat(&a, &b).is_err(), "levels 2 and 64");
-}
-
-/// ‖M‖_F as R19b's G2 writes it.
-fn norm_of(m: Transform) -> f64 {
-    (((m.m00 * m.m00) + (m.m01 * m.m01)) + ((m.m10 * m.m10) + (m.m11 * m.m11))).sqrt()
-}
-
-/// What section 1 asks of the caller of a flat at any level: place, then
-/// refuse a fill not empty whose ‖M‖_F exceeds the frame's `level`.
-fn place_for_level(
-    f: &FlatFigures,
-    m: Transform,
-    t: [f64; 2],
-    level: f64,
-) -> Result<Placed, Error> {
-    let placed = place_figures(f, m, t)?;
-    if !f.empty && norm_of(m) > level {
-        return Err(Error::Refused(Refusal::Level));
-    }
-    Ok(placed)
-}
-
-/// How a placement came out, for the counts below.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Outcome {
-    /// Placed, equal at both.
-    Placed,
-    /// Refused by the caller alone: placing under S succeeded.
-    ByCaller,
-    /// Refused by a check that does not read the level.
-    ByPlacing,
-    /// Not finite.
-    Error,
-}
-
-/// Placing the flat at S for `level` against placing the flat at
-/// `level`: `Ok` with the same integers and the same `CheckedPlaced`, or
-/// refused by both, or the same error. When both refuse, the kinds may
-/// differ in one way only: today's is `Level` (G2 is checked before G3 to
-/// G7), the shared one names a later check. The caller takes R19 either
-/// way.
-fn check_placing(s: &CheckedFlat, l: &CheckedFlat, m: Transform, t: [f64; 2]) -> Outcome {
-    let level = l.figures().level;
-    let what = format!("{m:?} {t:?} at {level:e}");
-    let today = place_figures(l.figures(), m, t);
-    match (today, place_for_level(s.figures(), m, t, level)) {
-        (Ok(a), Ok(b)) => {
-            assert_eq!(a, b, "{what}");
-            assert_eq!(
-                CheckedPlaced::new(l.figures(), a),
-                CheckedPlaced::new(s.figures(), b),
-                "{what}: the witness"
-            );
-            assert_eq!(
-                transform_flat(l.path(), &a),
-                transform_flat(s.path(), &b),
-                "{what}: the fill"
-            );
-            Outcome::Placed
-        }
-        (Err(Error::Refused(a)), Err(Error::Refused(b))) => {
-            assert!(a == b || a == Refusal::Level, "{what}: {a:?} and {b:?}");
-            if place_figures(s.figures(), m, t).is_ok() {
-                assert_eq!((a, b), (Refusal::Level, Refusal::Level), "{what}");
-                Outcome::ByCaller
-            } else {
-                Outcome::ByPlacing
-            }
-        }
-        (Err(a), Err(b)) => {
-            assert_eq!(a, b, "{what}");
-            Outcome::Error
-        }
-        (a, b) => panic!("{what}: at the level {a:?}, shared {b:?}"),
-    }
-}
-
-/// Seeded paths, levels and transforms, the norm in the level's band, at
-/// it, one step over it and far over it, translations past G3 and G4,
-/// entries whose squares overflow or vanish, and entries not finite.
-///
-/// Catches (in the caller's helper, which the builder of s1 writes
-/// again): the check left out; `>=` for `>`; the check against S; a norm
-/// by another grouping.
-#[test]
-fn placing_under_s_is_placing_at_the_level() {
-    let cases = if cfg!(debug_assertions) {
-        20_000
-    } else {
-        200_000
-    };
-    let mut rng = Rng(2701);
-    let mut counts: BTreeMap<Outcome, usize> = BTreeMap::new();
-    for i in 0..cases {
-        // Most where squares neither overflow nor vanish.
-        let scale = if i % 8 != 0 {
-            rng.range(-400, 400)
-        } else {
-            rng.range(-900, 900)
-        };
-        let path = seeded_path(&mut rng, scale);
-        // Boxes of 2^-6 to 2^18 pixels: G3's end is 2^15.
-        let level = p2(-scale + rng.range(-6, 18));
-        let Ok(s) = at_s(&path) else { continue };
-        let l = flatten(&path, FillRule::EvenOdd, level)
-            .and_then(CheckedFlat::new)
-            .expect("flattens as at S");
-        let mut m = [rng.unit(), rng.unit(), rng.unit(), rng.unit()].map(|v| v * level);
-        match rng.below(12) {
-            // ‖M‖_F the level exactly, and the next f64 above.
-            0 => m = [level, 0.0, 0.0, 0.0],
-            1 => m = [0.0, up(level), 0.0, 0.0],
-            2 => m = m.map(|v| v * 3.0),
-            3 => m = [0.0, -0.0, 0.0, 0.0],
-            4 => m[rng.below(4) as usize] = p2(rng.range(-1074, 1023)),
-            5 => {
-                m[rng.below(4) as usize] =
-                    [f64::NAN, f64::INFINITY, -f64::INFINITY][rng.below(3) as usize];
-            }
-            _ => m = m.map(|v| v * 0.5),
-        }
-        let mut t = [rng.unit(), rng.unit()].map(|v| v * 64.0);
-        match rng.below(12) {
-            0 => t[0] = 32767.0 + rng.unit() * 2.0,
-            1 => t[1] = p2(rng.range(10, 1023)),
-            2 => t[0] = f64::NAN,
-            _ => {}
-        }
-        let m = Transform::new(m[0], m[1], m[2], m[3]);
-        *counts.entry(check_placing(&s, &l, m, t)).or_default() += 1;
-    }
-    for kind in [
-        Outcome::Placed,
-        Outcome::ByCaller,
-        Outcome::ByPlacing,
-        Outcome::Error,
-    ] {
-        let n = counts.get(&kind).copied().unwrap_or(0);
-        assert!(n > cases / 100, "{kind:?}: {n} of {cases}: {counts:?}");
-    }
-}
-
-/// The edges by hand, at level 2: a norm of exactly 2 is placed and the
-/// next f64 above is refused, by the caller alone; an empty path passes
-/// under any finite M (G1 alone), a path of one `MoveTo` does not; a norm
-/// that overflows is refused under S by G2 itself.
-///
-/// Catches: the caller's check made before `place_figures`, or without
-/// the `empty` test.
-#[test]
-fn caller_refusal_by_hand() {
-    let diag = |v: f64| Transform::new(v, 0.0, 0.0, 0.0);
-    let one = polygon(&[(3.0, -7.0)]);
-    let line = polygon(&[(0.0, 0.0), (3.0, 1.0), (1.0, 4.0)]);
-    let cases = [
-        ("at the level", &line, diag(2.0), Outcome::Placed),
-        ("over it", &line, diag(up(2.0)), Outcome::ByCaller),
-        ("empty, over it", &Path::new(), diag(9.0), Outcome::Placed),
-        ("one MoveTo", &one, diag(9.0), Outcome::ByCaller),
-        ("overflow", &line, diag(1e200), Outcome::ByPlacing),
-        ("not finite", &Path::new(), diag(f64::NAN), Outcome::Error),
-    ];
-    for (what, path, m, want) in cases {
-        let s = at_s(path).expect("flattens");
-        let l = flatten(path, FillRule::EvenOdd, 2.0)
-            .and_then(CheckedFlat::new)
-            .expect("flattens");
-        assert_eq!(check_placing(&s, &l, m, [0.0, 0.25]), want, "{what}");
-    }
-}
-
-/// `begin_frame` gives a power of two for every norm it takes, the
-/// largest included, so no frame's level is S.
-#[test]
-fn no_frame_level_is_s() {
-    for norm in [f64::from_bits(1), 1.0, up(p2(1022)), p2(1023)] {
-        let level = L::new().begin_frame(norm);
-        let j = (-1074..=1023).find(|&j| p2(j).to_bits() == level.to_bits());
-        assert!(j.is_some(), "norm {norm:e}: {level:e} is no power of two");
-        assert!(level < SHARED_LEVEL, "norm {norm:e}");
-    }
-    assert!((-1074..=1023).all(|j| p2(j) != SHARED_LEVEL));
 }
 
 // ---------------------------------------------------------------------
@@ -731,6 +553,11 @@ struct Stub {
     rasters: BTreeMap<RasterId, PreparedFill>,
     next_flat: u32,
     flats: BTreeMap<FlatId, FlatPath>,
+    /// The flats uploaded with a marked witness while the setting was on
+    /// ([`World::share`]), which the layer should hold as shared; kept
+    /// after their release.
+    shared: BTreeSet<FlatId>,
+    sharing: bool,
     /// Every flat's `flat_bytes`, kept after its release.
     bytes: BTreeMap<FlatId, u64>,
     /// The value of the last frame that names each flat.
@@ -756,13 +583,9 @@ impl Stub {
         self.flats.keys().copied().collect()
     }
 
-    /// The flats held that were flattened at S.
+    /// The flats held that were uploaded as shared.
     fn shared_ids(&self) -> BTreeSet<FlatId> {
-        self.flats
-            .iter()
-            .filter(|(_, f)| f.level.to_bits() == SHARED_LEVEL.to_bits())
-            .map(|(&id, _)| id)
-            .collect()
+        self.shared.intersection(&self.ids()).copied().collect()
     }
 
     fn sum(&self, ids: &BTreeSet<FlatId>) -> u64 {
@@ -876,6 +699,14 @@ impl FlatRenderer for Stub {
         Ok(id)
     }
 
+    fn upload_checked(&mut self, flat: &CheckedFlat) -> Result<FlatId, Error> {
+        let id = self.upload_flat(flat.path())?;
+        if self.sharing && flat.every_level() {
+            self.shared.insert(id);
+        }
+        Ok(id)
+    }
+
     fn rasterize_placed(&mut self, _flat: FlatId, _placed: &Placed) -> Result<RasterId, Error> {
         panic!("the layer rasterizes placed misses in batches")
     }
@@ -954,31 +785,61 @@ fn path_of(id: u64) -> Path {
     p
 }
 
-/// The flat of path `id` at `level`, with its witness.
+/// The flat of path `id` at `level`, with a witness never marked.
 fn checked(id: u64, level: f64) -> Result<CheckedFlat, Error> {
     CheckedFlat::new(flatten(&path_of(id), FillRule::NonZero, level)?)
 }
 
-/// `flat_bytes` of path `id` at S should the stub give it handle `flat`.
-fn shared_bytes_of(id: u64, flat: u32) -> u64 {
-    bytes_of(
-        checked(id, SHARED_LEVEL).expect("flattens").path(),
-        FlatId(flat),
-    )
+/// The same with the witness that is marked for a path without a curve.
+fn marked(id: u64, level: f64) -> Result<CheckedFlat, Error> {
+    CheckedFlat::flatten(&path_of(id), FillRule::NonZero, level)
 }
 
-/// Which entry a request takes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The figures a fresh flattening of path `id` at `level` has: what every
+/// request of it in a frame of that level must give.
+fn fresh(id: u64, level: f64) -> FlatFigures {
+    *checked(id, level).expect("flattens").figures()
+}
+
+/// `flat_bytes` of path `id`, without a curve, should the stub give it
+/// handle `flat`.
+fn shared_bytes_of(id: u64, flat: u32) -> u64 {
+    assert!(id < CURVED);
+    bytes_of(checked(id, 1.0).expect("flattens").path(), FlatId(flat))
+}
+
+/// Which entry a request takes, and with which witness.
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Via {
-    /// `request_flat_shared`.
-    Shared,
-    /// `request_flat_checked`.
+    /// `request_path`.
+    Path,
+    /// `request_flat_checked` with `CheckedFlat::flatten` at the frame's
+    /// level.
+    Marked,
+    /// The same at this level, whatever the frame's is.
+    MarkedAt(f64),
+    /// `request_flat_checked` with `CheckedFlat::new`, as callers that
+    /// know nothing of the mark write it.
     Checked,
     /// `request_flat`.
     Plain,
 }
 
-/// One request of path `id`, counting the calls of its closure.
+impl Via {
+    /// Whether an upload by this entry of a path without a curve is
+    /// shared, with the setting on.
+    fn marks(self) -> bool {
+        matches!(self, Via::Path | Via::Marked | Via::MarkedAt(_))
+    }
+}
+
+/// `request_path` of path `id`.
+fn by_path(flats: &mut Flats<'_>, id: u64) -> Result<(FlatRef, FlatFigures), Error> {
+    flats.request_path(id, &path_of(id), FillRule::NonZero)
+}
+
+/// One request of path `id`, counting the calls of its closure, which
+/// `request_path` has none of.
 fn ask(
     flats: &mut Flats<'_>,
     id: u64,
@@ -986,9 +847,14 @@ fn ask(
     makes: &mut usize,
 ) -> Result<(FlatRef, FlatFigures), Error> {
     match via {
-        Via::Shared => flats.request_flat_shared(id, || {
+        Via::Path => by_path(flats, id),
+        Via::Marked => flats.request_flat_checked(id, |level| {
             *makes += 1;
-            checked(id, SHARED_LEVEL)
+            marked(id, level)
+        }),
+        Via::MarkedAt(level) => flats.request_flat_checked(id, |_| {
+            *makes += 1;
+            marked(id, level)
         }),
         Via::Checked => flats.request_flat_checked(id, |level| {
             *makes += 1;
@@ -1008,9 +874,9 @@ fn transform(norm: f64) -> Transform {
 }
 const T: [f64; 2] = [3.0, 0.25];
 
-/// The placement of figures at `norm`, which fits the frame's level.
-fn placed_at(fig: &FlatFigures, norm: f64, level: f64) -> CheckedPlaced {
-    let p = place_for_level(fig, transform(norm), T, level).expect("places");
+/// The placement of figures at `norm`, which fits their level.
+fn placed_at(fig: &FlatFigures, norm: f64) -> CheckedPlaced {
+    let p = place_figures(fig, transform(norm), T).expect("places");
     CheckedPlaced::new(fig, p).expect("in range")
 }
 
@@ -1033,21 +899,37 @@ struct World {
 }
 
 impl World {
-    /// A layer as `Layer::new` makes it.
+    /// A layer as `Layer::new` makes it: sharing is on.
     fn new() -> World {
         World {
             layer: L::new(),
-            r: Stub::default(),
+            r: Stub {
+                sharing: true,
+                ..Stub::default()
+            },
             key: 0,
         }
+    }
+
+    /// A layer with sharing off.
+    fn off() -> World {
+        let mut w = World::new();
+        w.share(None);
+        w
     }
 
     /// A layer with sharing on under `cap`, at levels kept `kept`.
     fn on(cap: u64, kept: u8) -> World {
         let mut w = World::new();
         w.layer.set_levels_kept(kept);
-        w.layer.set_shared_levels(Some(cap));
+        w.share(Some(cap));
         w
+    }
+
+    /// `set_shared_levels`, of which the stub is told.
+    fn share(&mut self, cap: Option<u64>) {
+        self.layer.set_shared_levels(cap);
+        self.r.sharing = cap.is_some();
     }
 
     /// Begins a frame at `norm` and requests `asks` under fresh keys, one
@@ -1069,9 +951,10 @@ impl World {
                 .layer
                 .request_with(self.key, |_, flats| {
                     let (r, fig) = ask(flats, id, via, &mut out.makes)?;
+                    assert_eq!(fig, fresh(id, level), "path {id} by {via:?}");
                     out.refs.push(r);
                     out.figs.push(fig);
-                    let c = placed_at(&fig, norm, flats.level());
+                    let c = placed_at(&fig, norm);
                     Ok::<_, Error>((Make::PlacedChecked(r, c), ()))
                 })
                 .expect("the request succeeds");
@@ -1111,7 +994,7 @@ impl World {
     }
 
     /// The counts, when the layer has no retiree: every flat the stub
-    /// holds is held, and those at S are shared.
+    /// holds is held, and those uploaded as shared are shared.
     fn counts_match(&self, what: &str) {
         let shared = self.r.shared_ids();
         assert_eq!(self.layer.flats_shared(), shared.len(), "{what}: shared");
@@ -1130,7 +1013,7 @@ fn via(via: Via, ids: &[u64]) -> Vec<(u64, Via)> {
 }
 
 fn shared(ids: &[u64]) -> Vec<(u64, Via)> {
-    via(Via::Shared, ids)
+    via(Via::Path, ids)
 }
 
 /// The handles of refs that are all `Held`.
@@ -1161,36 +1044,47 @@ const NO_CAP: u64 = u64::MAX;
 // ---------------------------------------------------------------------
 // The request.
 
-/// Path 7 twice in a frame at level 2 is one upload and one call of
-/// `make`; frames at levels 4 and 16 find it held, with the same handle,
-/// figures at S and no call; each frame's rasters are those of a layer
-/// that flattens at the frame's level, whose uploads are three. Seen at
-/// levels kept 1 and 2.
+/// The entries whose witness fits any frame.
+const ENTRIES: [Via; 4] = [Via::Path, Via::Marked, Via::Checked, Via::Plain];
+
+/// Path 7 twice in a frame at level 2 is one upload; frames at levels 4
+/// and 16 find it held, with the same handle and no upload; each time the
+/// figures given are those of a flattening at that frame's level
+/// ([`World::build`] checks each), and each frame's rasters are those of a
+/// layer that flattens at the frame's level, whose uploads are three. By
+/// both entries that give a mark, at levels kept 1 and 2.
 ///
 /// Catches: the map keyed by the level; a hit calling `make`; the
-/// frame's uploads not searched; shared flats retired with a level.
+/// frame's uploads not searched; shared flats retired with a level; the
+/// figures given with the level of the first flattening.
 #[test]
 fn one_upload_serves_three_levels() {
-    for kept in [1, 2] {
+    for (kept, entry) in [
+        (1, Via::Path),
+        (2, Via::Path),
+        (1, Via::Marked),
+        (2, Via::Marked),
+    ] {
         let mut w = World::on(NO_CAP, kept);
-        let mut today = World::new();
+        let mut today = World::off();
         today.layer.set_levels_kept(kept);
         let mut uploads = (0, 0);
         for (i, (norm, level)) in [(1.5, 2.0), (3.0, 4.0), (12.0, 16.0)]
             .into_iter()
             .enumerate()
         {
-            let out = w.frame(norm, &shared(&[7, 7]));
+            let out = w.frame(norm, &via(entry, &[7, 7]));
             assert_eq!(out.level, level);
             let first = usize::from(i == 0);
-            assert_eq!((out.makes, out.flats.uploaded), (first, first), "{norm}");
+            assert_eq!(out.flats.uploaded, first, "{norm}");
+            assert_eq!(out.makes, first * usize::from(entry != Via::Path));
             if i == 0 {
                 assert_eq!(out.refs, [FlatRef::Pending(0); 2]);
             } else {
                 assert_eq!(out.refs, [FlatRef::Held(FlatId(0)); 2], "{norm}");
             }
-            let want = *checked(7, SHARED_LEVEL).expect("flattens").figures();
-            assert_eq!(out.figs, [want; 2], "{norm}: the figures at S");
+            let levels = [out.figs[0].level, out.figs[1].level];
+            assert_eq!(levels, [level; 2], "{norm}: the figures' level");
             let there = today.frame(norm, &via(Via::Checked, &[7, 7]));
             assert_eq!(out.fills, there.fills, "{norm}: the rasters");
             assert_eq!(out.flats.placed, there.flats.placed);
@@ -1203,234 +1097,406 @@ fn one_upload_serves_three_levels() {
     }
 }
 
-/// A witness at the frame's level, one bit under S, or at S's half is
-/// `Error::InvalidFlatPath`, for a path without curves (flattened there)
-/// and for a curved one, and nothing is held: the closure can ask again
-/// at S and gets upload 0, and the commit uploads only that.
+/// `request_path` of every path of [`extremes`] and of a curved one, by
+/// both rules, with sharing on and off, gives the figures `flatten` and
+/// the checks give at the frame's level, or their error, by which nothing
+/// is held; the next request of a path that failed fails again. In a frame
+/// at another level the flats without a curve are found held.
 ///
-/// Catches: the check left out; the check against the frame's level; the
-/// upload pushed before the check.
+/// Catches: the rule not passed on; an error renamed, or a path that
+/// failed left pending; a path without a segment, or without a command,
+/// not held.
 #[test]
-fn witness_not_at_s_is_refused() {
-    for (id, level) in [
-        (7, 2.0),
-        (7, down(SHARED_LEVEL)),
-        (7, p2(1023)),
-        (CURVED, 2.0),
-    ] {
-        let mut w = World::on(NO_CAP, 1);
-        w.layer.begin_frame(1.5);
-        let mut makes = 0;
-        w.layer
-            .request_with(1, |_, flats| {
-                let got = flats.request_flat_shared(id, || checked(id, level));
-                assert_eq!(got, Err(Error::InvalidFlatPath), "{level:e}");
-                let (r, fig) = ask(flats, 7, Via::Shared, &mut makes)?;
-                assert_eq!((r, makes), (FlatRef::Pending(0), 1), "{level:e}");
-                let c = placed_at(&fig, 1.5, flats.level());
-                Ok::<_, Error>((Make::PlacedChecked(r, c), ()))
-            })
-            .expect("the request succeeds");
-        let (_, flats) = w.layer.commit_flat(&mut w.r).expect("commits");
-        assert_eq!(flats.uploaded, 1, "{level:e}");
-        w.issue();
-        w.settle("after a refusal");
-        assert_eq!(w.layer.flats_shared(), 1);
-    }
-}
-
-/// One path through both kinds of entry in one frame, while its upload is
-/// pending, panics, whichever comes first and whichever of today's
-/// entries it is, in one closure or in two; the second closure is not
-/// called. Two paths, one each way, do not.
-///
-/// Catches: a pending upload found by path alone (the second entry would
-/// place a flat at S as one at the level, or a flat that leaves with its
-/// level as a shared one); the check in one direction only, or in
-/// `request_flat_checked` but not in `request_flat`.
-#[test]
-fn two_entries_in_one_frame() {
-    for other in [Via::Checked, Via::Plain] {
-        for (first, second) in [(Via::Shared, other), (other, Via::Shared)] {
-            for one_closure in [true, false] {
-                let what = format!("{first:?} then {second:?}, one closure: {one_closure}");
-                let mut w = World::on(NO_CAP, 1);
-                let mut makes = 0;
-                if one_closure {
-                    w.layer.begin_frame(1.5);
-                    let _ = w.layer.request_with(1, |_, flats| {
-                        ask(flats, 7, first, &mut makes)?;
-                        let twice = panics(|| {
-                            let _ = ask(flats, 7, second, &mut makes);
-                        });
-                        assert!(twice, "{what}: no panic");
-                        Err::<(Make, ()), _>(Error::InvalidFlatPath)
+fn request_path_gives_flattens_outcome() {
+    let mut paths: Vec<(&str, Path, bool)> = extremes()
+        .into_iter()
+        .map(|(what, path, _)| (what, path, true))
+        .collect();
+    paths.push(("curved", path_of(CURVED), false));
+    for rule in [FillRule::NonZero, FillRule::EvenOdd] {
+        for on in [true, false] {
+            let mut w = if on { World::new() } else { World::off() };
+            for (frame, norm) in [1.5, 3.0].into_iter().enumerate() {
+                let level = w.layer.begin_frame(norm);
+                let (mut pending, mut lines, mut curves) = (0, 0, 0);
+                for (i, (what, path, free)) in paths.iter().enumerate() {
+                    let id = i as u64;
+                    let want = CheckedFlat::flatten(path, rule, level).map(|c| *c.figures());
+                    let key = (frame * paths.len() + i) as u32;
+                    let done = w.layer.request_with(key, |_, flats| {
+                        for _ in 0..2 {
+                            let got: Result<(FlatRef, FlatFigures), Error> =
+                                flats.request_path(id, path, rule);
+                            match (got, &want) {
+                                (Ok((r, fig)), Ok(want)) => {
+                                    assert_eq!(same_figures(&fig, want), Ok(()), "{what}");
+                                    assert_eq!(fig.level, level, "{what}");
+                                    let found = matches!(r, FlatRef::Held(_));
+                                    assert_eq!(found, on && frame > 0 && *free, "{what}");
+                                    if !found {
+                                        assert_eq!(r, FlatRef::Pending(pending), "{what}");
+                                    }
+                                }
+                                (Err(got), Err(want)) => assert_eq!(got, *want, "{what}"),
+                                (got, _) => panic!("{what}: {got:?}"),
+                            }
+                        }
+                        Ok::<_, Error>((Make::Prepared(prepared(1, Transform::IDENTITY)), ()))
                     });
-                    assert_eq!(makes, 1, "{what}: the second closure");
-                } else {
-                    w.build(1.5, &[(7, first)]);
-                    assert!(
-                        panics(|| {
-                            w.build(1.5, &[(7, second)]);
-                        }),
-                        "{what}: no panic"
-                    );
+                    assert!(done.is_ok(), "{what}");
+                    if want.is_ok() {
+                        lines += usize::from(*free);
+                        curves += usize::from(!free);
+                        pending += u32::from(!(on && frame > 0 && *free));
+                    }
                 }
-                let mut w = World::on(NO_CAP, 1);
-                let out = w.frame(1.5, &[(7, first), (8, second), (7, first)]);
-                assert_eq!(out.flats.uploaded, 2, "{what}: two paths");
-                w.settle("two paths");
+                let (_, flats) = w.layer.commit_flat(&mut w.r).expect("commits");
+                assert_eq!(flats.uploaded, pending as usize);
+                w.issue();
+                w.settle("outcomes");
+                assert_eq!(w.layer.flats_shared(), if on { lines } else { 0 });
+                assert_eq!(w.layer.flats_held(), lines + curves);
+                assert!(lines > 10 && curves == 1);
             }
         }
     }
 }
 
-/// The panic is for a pending upload only. Path 7 held as shared and
-/// asked for at the level, or held at the level and asked for as shared,
-/// is uploaded once more for the other entry; from then on both entries
-/// find it held, each its own flat, in either order in one frame.
+/// How a placement came out, for the counts below.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Outcome {
+    Placed,
+    /// Refused by G2, which reads the level.
+    ByLevel,
+    /// Refused by a check that does not.
+    ByAnother,
+    /// Not finite.
+    Error,
+}
+
+/// Seeded paths without curves asked for in frames at three levels, the
+/// first time by a marked witness made at the frame's level, below it or
+/// above it: every time the figures are bit for bit those of a fresh
+/// flattening at the frame's level, and placing them under seeded
+/// transforms gives what placing the fresh ones gives, integers, witness
+/// and the name of a refusal. The norms are in the level's band, at it,
+/// the next f64 above it and far over it.
 ///
-/// Also a frame where the path is held through one entry and pending
-/// through the other: the first entry still hits its held flat.
-///
-/// Catches: a shared request that searches the level's map (or the
-/// reverse); the panic made for held flats; the uploads searched before
-/// the held map.
+/// Catches: a level left as the witness has it, which G2 then reads; the
+/// layer checking norms itself.
 #[test]
-fn held_both_ways_is_no_conflict() {
-    for (first, second) in [(Via::Shared, Via::Checked), (Via::Checked, Via::Shared)] {
-        let mut w = World::on(NO_CAP, 1);
-        w.frame(1.5, &[(7, first)]);
-        let out = w.frame(1.5, &[(7, second), (7, first), (7, second)]);
-        assert_eq!(
-            out.refs,
-            [
-                FlatRef::Pending(0),
-                FlatRef::Held(FlatId(0)),
-                FlatRef::Pending(0)
-            ],
-            "{second:?} after {first:?}"
-        );
-        assert_eq!((out.makes, out.flats.uploaded), (1, 1));
-        let level = |v: Via| if v == Via::Shared { SHARED_LEVEL } else { 2.0 };
-        let levels: Vec<f64> = out.figs.iter().map(|f| f.level).collect();
-        assert_eq!(levels, [level(second), level(first), level(second)]);
-        assert_eq!(out.fills[0], out.fills[1], "one raster by both");
-        let out = w.frame(1.5, &[(7, first), (7, second)]);
-        assert_eq!(held(&out.refs), flat_ids(&[0, 1]));
-        assert_eq!(w.settle("both ways"), []);
-        assert_eq!((w.layer.flats_shared(), w.layer.flats_held()), (1, 2));
-        // The level's flat leaves with its level, the shared one stays.
-        let out = w.frame(3.0, &[(7, Via::Shared)]);
-        let id = held(&out.refs)[0];
-        assert_eq!(id, FlatId(u32::from(first != Via::Shared)));
-        assert_eq!(w.settle("the level left"), [FlatId(1 - id.0)]);
+fn served_figures_place_as_a_fresh_flattening() {
+    let count = if cfg!(debug_assertions) { 400 } else { 4_000 };
+    let mut rng = Rng(3202);
+    let paths: Vec<Path> = (0..count)
+        .map(|_| {
+            let scale = rng.range(-4, 14);
+            seeded_path(&mut rng, scale)
+        })
+        .collect();
+    let mut w = World::on(NO_CAP, 1);
+    let mut counts: BTreeMap<Outcome, usize> = BTreeMap::new();
+    let mut key = 0;
+    for (frame, norm) in [1.5, 3.0, 0.4].into_iter().enumerate() {
+        let level = w.layer.begin_frame(norm);
+        for (id, path) in paths.iter().enumerate() {
+            key += 1;
+            let made_at = [level, 0.125, 1024.0][id % 3];
+            let cases: Vec<(Transform, [f64; 2])> = (0..8)
+                .map(|case| {
+                    let mut m = [rng.unit(), rng.unit(), rng.unit(), rng.unit()].map(|v| v * level);
+                    match case {
+                        0 => m = [level, 0.0, 0.0, 0.0],
+                        1 => m = [0.0, up(level), 0.0, 0.0],
+                        2 => m = m.map(|v| v * 3.0),
+                        3 => m[rng.below(4) as usize] = f64::NAN,
+                        _ => m = m.map(|v| v * 0.5),
+                    }
+                    let mut t = [rng.unit(), rng.unit()].map(|v| v * 64.0);
+                    if case == 4 {
+                        t[0] = p2(rng.range(10, 60));
+                    }
+                    (Transform::new(m[0], m[1], m[2], m[3]), t)
+                })
+                .collect();
+            let own = CheckedFlat::flatten(path, FillRule::EvenOdd, level).expect("flattens");
+            let own = own.figures();
+            w.layer
+                .request_with(key, |_, flats| {
+                    let (r, fig) = flats.request_flat_checked(id as u64, |_| {
+                        CheckedFlat::flatten(path, FillRule::EvenOdd, made_at)
+                    })?;
+                    assert_eq!(matches!(r, FlatRef::Held(_)), frame > 0, "path {id}");
+                    assert_eq!(same_figures(&fig, own), Ok(()), "path {id}");
+                    assert_eq!(fig.level.to_bits(), level.to_bits(), "path {id}");
+                    for (m, t) in cases {
+                        let (got, want) = (place_figures(&fig, m, t), place_figures(own, m, t));
+                        assert_eq!(got, want, "path {id}: {m:?} {t:?}");
+                        let outcome = match got {
+                            Ok(p) => {
+                                let witness = CheckedPlaced::new(&fig, p);
+                                assert_eq!(witness, CheckedPlaced::new(own, p), "path {id}");
+                                Outcome::Placed
+                            }
+                            Err(Error::Refused(Refusal::Level)) => Outcome::ByLevel,
+                            Err(Error::Refused(_)) => Outcome::ByAnother,
+                            Err(_) => Outcome::Error,
+                        };
+                        *counts.entry(outcome).or_default() += 1;
+                    }
+                    Ok::<_, Error>((Make::Prepared(prepared(1, Transform::IDENTITY)), ()))
+                })
+                .expect("the request succeeds");
+        }
+        w.layer.commit_flat(&mut w.r).expect("commits");
+        w.issue();
+        w.settle("placed");
+        assert_eq!(w.layer.flats_shared(), paths.len());
+    }
+    for kind in [
+        Outcome::Placed,
+        Outcome::ByLevel,
+        Outcome::ByAnother,
+        Outcome::Error,
+    ] {
+        let n = counts.get(&kind).copied().unwrap_or(0);
+        assert!(n > count / 10, "{kind:?}: {n}: {counts:?}");
     }
 }
 
-/// With the setting off (by default, set off, or set on then off) the
-/// entry panics before calling its closure, whether or not the path is
-/// held at the level or pending.
+/// Path 7 by a marked witness made at a level below the frame's and above
+/// it (a power of two, the next f64, any other, the least and the largest
+/// there are), for each of: the first request, a second in the same
+/// closure, one in another closure of the frame, a later frame's, and
+/// frames at a higher and at a lower level. Each is given with the frame's
+/// level, so that a norm of exactly that level is placed and the next f64
+/// above refused by G2; and the frame's rasters, counts and bytes held are
+/// those of a layer whose witness was made at the frame's level.
 ///
-/// Catches: the entry falling back to today's path when off.
+/// Catches: "the level written only on a shared-map hit" (the first
+/// request, or a pending one, then places by the witness's level: a norm
+/// that fits is refused below, one that does not is placed above); a
+/// marked witness refused, as an unmarked one is.
 #[test]
-fn panics_with_the_setting_off() {
-    type Set = fn(&mut L);
-    let ways: [(&str, Set); 3] = [
-        ("default", |_| {}),
-        ("None", |l| l.set_shared_levels(None)),
-        ("on then off", |l| {
-            l.set_shared_levels(Some(NO_CAP));
-            l.set_shared_levels(None);
-        }),
-    ];
-    for (what, set) in ways {
-        let none: &[(u64, Via)] = &[];
-        for before in [none, &[(7, Via::Checked)]] {
-            let mut w = World::new();
-            set(&mut w.layer);
-            w.frame(1.5, before);
-            w.layer.begin_frame(1.5);
+fn marked_witness_of_another_level_is_served_at_the_frames() {
+    let g2 = |fig: &FlatFigures, level: f64, what: &str| {
+        assert_eq!(*fig, fresh(7, level), "{what}");
+        let at = |norm: f64| place_figures(fig, Transform::new(norm, 0.0, 0.0, 0.0), T);
+        assert!(at(level).is_ok(), "{what}: at the level");
+        let over = Err(Error::Refused(Refusal::Level));
+        assert_eq!(at(up(level)), over, "{what}: over it");
+    };
+    let least = f64::from_bits(1);
+    for made_at in [1.0, down(2.0), 0.3, least, 4.0, up(2.0), 3.0, FAR] {
+        let what = format!("made at {made_at:e}");
+        let mut w = World::on(NO_CAP, 1);
+        let mut own = World::on(NO_CAP, 1);
+        for (world, entry) in [(&mut w, Via::MarkedAt(made_at)), (&mut own, Via::Marked)] {
+            world.layer.begin_frame(1.5);
             let mut makes = 0;
-            let _ = w.layer.request_with(9, |_, flats| {
-                assert!(
-                    panics(|| {
-                        let _ = ask(flats, 7, Via::Shared, &mut makes);
-                    }),
-                    "{what}: no panic"
-                );
-                Err::<(Make, ()), _>(Error::InvalidFlatPath)
-            });
-            assert_eq!(makes, 0, "{what}");
+            for key in [1001, 1002] {
+                world
+                    .layer
+                    .request_with(key, |_, flats| {
+                        let (r, fig) = ask(flats, 7, entry, &mut makes)?;
+                        g2(&fig, 2.0, &format!("{what}, key {key}"));
+                        let (again, fig) = ask(flats, 7, entry, &mut makes)?;
+                        g2(&fig, 2.0, &format!("{what}, key {key}, again"));
+                        assert_eq!([r, again], [FlatRef::Pending(0); 2], "{what}");
+                        let c = placed_at(&fig, 1.5);
+                        Ok::<_, Error>((Make::PlacedChecked(r, c), ()))
+                    })
+                    .expect("the request succeeds");
+            }
+            assert_eq!(makes, 1, "{what}");
+        }
+        let mut fills = Vec::new();
+        for world in [&mut w, &mut own] {
+            let (rasters, flats) = world.layer.commit_flat(&mut world.r).expect("commits");
+            assert_eq!((flats.uploaded, flats.placed), (1, 2), "{what}");
+            let of = |i: usize| world.r.rasters[&rasters.rasters[i].0].clone();
+            fills.push([of(0), of(1)]);
+            world.issue();
+            world.settle(&what);
+        }
+        assert_eq!(fills[0], fills[1], "{what}: the first frame's rasters");
+        for (norm, level) in [(1.6, 2.0), (3.0, 4.0), (0.4, 0.5)] {
+            let out = w.frame(norm, &[(7, Via::MarkedAt(made_at)); 2]);
+            let there = own.frame(norm, &[(7, Via::Marked); 2]);
+            assert_eq!(held(&out.refs), flat_ids(&[0, 0]), "{what}");
+            assert_eq!((out.level, out.makes), (level, 0), "{what}");
+            for fig in &out.figs {
+                g2(fig, level, &format!("{what}, held, at {level}"));
+            }
+            assert_eq!(out.fills, there.fills, "{what}: the rasters at {level}");
+            assert_eq!(out.flats, there.flats, "{what}: the counts at {level}");
+            assert_eq!(w.settle(&what), []);
+            assert_eq!(own.settle(&what), []);
+            assert_eq!(
+                w.layer.flat_bytes_held(&w.r),
+                own.layer.flat_bytes_held(&own.r),
+                "{what}: bytes held"
+            );
         }
     }
 }
 
-/// READING: as its two siblings, the entry panics in a frame without
-/// `begin_frame` (such a frame's uploads would be held by nothing).
+/// A witness made at another level than the frame's is
+/// `Error::InvalidFlatPath` when it is not marked (path 7 by
+/// `CheckedFlat::new`; a curved path by either constructor), and when it
+/// is marked but the setting is off; nothing is held: the closure can ask
+/// again for upload 0, and the commit uploads only that.
+///
+/// Catches: the check left out for every witness, or made to read the path
+/// for curves; a marked witness accepted with the setting off, where it
+/// would be held at a level that is not its own; the upload pushed before
+/// the check.
+#[test]
+fn unmarked_witness_of_another_level_is_refused() {
+    type Made = fn(u64, f64) -> Result<CheckedFlat, Error>;
+    let cases: [(&str, bool, u64, Made); 6] = [
+        ("on, unmarked", true, 7, checked),
+        ("on, curved, by new", true, CURVED, checked),
+        ("on, curved, by flatten", true, CURVED, marked),
+        ("off, unmarked", false, 7, checked),
+        ("off, marked", false, 7, marked),
+        ("off, curved", false, CURVED, marked),
+    ];
+    for (what, on, id, made) in cases {
+        for level in [1.0, down(2.0), up(2.0), 4.0] {
+            let mut w = if on { World::new() } else { World::off() };
+            w.layer.begin_frame(1.5);
+            w.layer
+                .request_with(1, |_, flats| {
+                    let got = flats.request_flat_checked(id, |_| made(id, level));
+                    assert_eq!(got, Err(Error::InvalidFlatPath), "{what}: {level:e}");
+                    let (r, fig) = by_path(flats, 7)?;
+                    assert_eq!(r, FlatRef::Pending(0), "{what}: {level:e}");
+                    let c = placed_at(&fig, 1.5);
+                    Ok::<_, Error>((Make::PlacedChecked(r, c), ()))
+                })
+                .expect("the request succeeds");
+            let (_, flats) = w.layer.commit_flat(&mut w.r).expect("commits");
+            assert_eq!(flats.uploaded, 1, "{what}: {level:e}");
+            w.issue();
+            w.settle("after a refusal");
+            assert_eq!(w.layer.flats_shared(), usize::from(on), "{what}");
+        }
+    }
+}
+
+/// One path by two entries in one frame, every pair of them, in one
+/// closure or in two, is one upload: the second request finds it pending
+/// and calls no closure. The upload is shared when the entry that made it
+/// gave a mark and the path has no curve, whatever the second is; by the
+/// next frame every entry finds it held.
+///
+/// Catches: a pending upload found only by the entry that made it; an
+/// upload marked, or unmarked, by a later request.
+#[test]
+fn two_entries_in_one_frame() {
+    for id in [7, CURVED] {
+        for first in ENTRIES.into_iter().chain([Via::MarkedAt(4.0)]) {
+            if id == CURVED && first == Via::MarkedAt(4.0) {
+                // Refused: it has no mark.
+                continue;
+            }
+            for (second, one_closure) in ENTRIES.into_iter().flat_map(|v| [(v, true), (v, false)]) {
+                let what = format!("{id} by {first:?}, {second:?}, one closure: {one_closure}");
+                let mut w = World::on(NO_CAP, 1);
+                let mut makes = 0;
+                if one_closure {
+                    w.layer.begin_frame(1.5);
+                    w.layer
+                        .request_with(1000, |_, flats| {
+                            let a = ask(flats, id, first, &mut makes)?;
+                            let b = ask(flats, id, second, &mut makes)?;
+                            assert_eq!(a, (FlatRef::Pending(0), fresh(id, 2.0)), "{what}");
+                            assert_eq!(b, a, "{what}");
+                            let c = placed_at(&b.1, 1.5);
+                            Ok::<_, Error>((Make::PlacedChecked(b.0, c), ()))
+                        })
+                        .expect("the request succeeds");
+                    let (_, flats) = w.layer.commit_flat(&mut w.r).expect("commits");
+                    assert_eq!(flats.uploaded, 1, "{what}");
+                    w.issue();
+                } else {
+                    let out = w.frame(1.5, &[(id, first), (id, second)]);
+                    assert_eq!(out.refs, [FlatRef::Pending(0); 2], "{what}");
+                    assert_eq!(out.flats.uploaded, 1, "{what}");
+                    makes = out.makes;
+                }
+                assert_eq!(makes, usize::from(first != Via::Path), "{what}");
+                w.settle(&what);
+                let shares = usize::from(first.marks() && id != CURVED);
+                assert_eq!(w.layer.flats_shared(), shares, "{what}");
+                let out = w.frame(1.6, &ENTRIES.map(|v| (id, v)));
+                assert_eq!(held(&out.refs), flat_ids(&[0; 4]), "{what}");
+                assert_eq!(out.makes, 0, "{what}");
+            }
+        }
+    }
+}
+
+/// Path 7 held through one entry and asked for by another. At the same
+/// level it is found, whichever map holds it. At the next level a shared
+/// one is found still; one held at the level left is uploaded by the
+/// second entry, as shared if that gives a mark, and the level's goes.
+///
+/// Catches: an unmarked request that searches the level's map alone, or a
+/// marked one the shared map alone; a flat moved between the maps by a
+/// request.
+#[test]
+fn held_by_one_entry_found_by_another() {
+    for first in ENTRIES {
+        for second in ENTRIES {
+            let what = format!("{first:?}, then {second:?}");
+            let mut w = World::on(NO_CAP, 1);
+            w.frame(1.5, &[(7, first)]);
+            assert_eq!(w.layer.flats_shared(), usize::from(first.marks()));
+            let out = w.frame(1.6, &[(7, second)]);
+            assert_eq!(held(&out.refs), [FlatId(0)], "{what}");
+            assert_eq!((out.makes, out.flats.uploaded), (0, 0), "{what}");
+            assert_eq!(w.settle(&what), []);
+            assert_eq!(w.layer.flats_shared(), usize::from(first.marks()));
+            let out = w.frame(3.0, &[(7, second)]);
+            let gone = w.settle(&what);
+            if first.marks() {
+                assert_eq!(held(&out.refs), [FlatId(0)], "{what}: over a level");
+                assert_eq!(gone, [], "{what}");
+                assert_eq!(w.layer.flats_shared(), 1, "{what}");
+            } else {
+                assert_eq!(out.refs, [FlatRef::Pending(0)], "{what}: over a level");
+                assert_eq!(gone, [FlatId(0)], "{what}");
+                let shares = usize::from(second.marks());
+                assert_eq!(w.layer.flats_shared(), shares, "{what}");
+            }
+        }
+    }
+}
+
+/// READING: as its siblings, `request_path` panics in a frame without
+/// `begin_frame`, for a path held as shared too (there is no level to give
+/// its figures with, and an upload would be held by nothing).
 #[test]
 fn panics_without_begin_frame() {
     let mut w = World::on(NO_CAP, 1);
     // Held, so that only the missing level can be the reason.
     w.frame(1.5, &shared(&[7]));
-    let mut asked = false;
-    let _ = w.layer.request_with(9, |_, flats| {
-        asked = true;
-        assert!(panics(|| {
-            let _ = ask(flats, 7, Via::Shared, &mut 0);
-        }));
-        Err::<(Make, ()), _>(Error::InvalidFlatPath)
-    });
-    assert!(asked);
-}
-
-/// G2's refusal is the caller's. At frame level 2 a held and a pending
-/// shared flat are given for any norm, `Flats::level` is still 2, and
-/// placing the figures given succeeds at a norm of 2 and just above:
-/// nothing but the caller's check stands between that norm and a raster
-/// R19b does not allow. The caller's check at `Flats::level` refuses
-/// exactly what a flat at the level refuses; the fill is then prepared,
-/// and the flat asked for is held all the same.
-///
-/// Catches: `Flats::level` giving S after a shared request; figures
-/// given with the frame's level in place of S (the caller could not tell
-/// what it holds, and `commit_flat`'s witness would be of another flat);
-/// the layer refusing.
-#[test]
-fn refusal_is_the_callers() {
-    let mut w = World::on(NO_CAP, 1);
-    w.frame(1.5, &shared(&[7]));
-    let level = w.layer.begin_frame(1.5);
-    assert_eq!(level, 2.0);
-    let mut key = 100;
-    for id in [7, 8] {
-        for (norm, fits) in [(2.0, true), (up(2.0), false), (3.0, false)] {
-            let m = Transform::new(norm, 0.0, 0.0, 0.0);
-            key += 1;
-            w.layer
-                .request_with(key, |_, flats| {
-                    let (r, fig) = ask(flats, id, Via::Shared, &mut 0)?;
-                    assert_eq!(flats.level(), 2.0, "the frame's level");
-                    assert_eq!(fig.level.to_bits(), SHARED_LEVEL.to_bits());
-                    assert!(place_figures(&fig, m, T).is_ok(), "norm {norm}");
-                    let own = checked(id, 2.0)?;
-                    let today = place_figures(own.figures(), m, T);
-                    let got = place_for_level(&fig, m, T, flats.level());
-                    assert_eq!(got, today, "norm {norm}");
-                    assert_eq!(got.is_ok(), fits, "norm {norm}");
-                    Ok::<_, Error>(match got {
-                        Ok(p) => (Make::Placed(r, p), ()),
-                        Err(_) => (Make::Prepared(prepared(id, m)), ()),
-                    })
-                })
-                .expect("the request succeeds");
+    let mut asked = 0;
+    for (key, entry) in ENTRIES.into_iter().enumerate() {
+        for id in [7, 8] {
+            let _ = w.layer.request_with(900 + key as u32, |_, flats| {
+                asked += 1;
+                let without = panics(|| {
+                    let _ = ask(flats, id, entry, &mut 0);
+                });
+                assert!(without, "{entry:?} of {id}: no panic");
+                Err::<(Make, ()), _>(Error::InvalidFlatPath)
+            });
         }
     }
-    let (rasters, flats) = w.layer.commit_flat(&mut w.r).expect("commits");
-    assert_eq!((rasters.prepared, flats.placed, flats.uploaded), (4, 2, 1));
-    w.issue();
-    w.settle("after refusals");
-    assert_eq!(w.layer.flats_shared(), 2);
+    assert_eq!(asked, 8);
 }
 
 /// Path `id` prepared by R19 under `m`.
@@ -1466,17 +1532,16 @@ fn first_of_two_shared_paths_is_placed() {
         // 3.0; and after a swap or a second change at 0.9.
         for norm in [1.5, 1.6, 3.0, 0.9] {
             for (first, second) in [(a, b), (b, a), (a, c), (c, a)] {
-                let level = w.layer.begin_frame(norm);
+                w.layer.begin_frame(norm);
                 key += 1;
-                let entry = |id: u64| if id == c { Via::Checked } else { Via::Shared };
                 let mut want_n = 0;
                 let want = w
                     .layer
                     .request_with(key, |_, flats| {
-                        let (r, fig) = ask(flats, first, entry(first), &mut 0)?;
-                        ask(flats, second, entry(second), &mut 0)?;
+                        let (r, fig) = by_path(flats, first)?;
+                        by_path(flats, second)?;
                         want_n = fig.segments as usize;
-                        let p = placed_at(&fig, norm, level);
+                        let p = placed_at(&fig, norm);
                         Ok::<_, Error>((Make::PlacedChecked(r, p), ()))
                     })
                     .expect("the request succeeds");
@@ -1496,24 +1561,20 @@ fn first_of_two_shared_paths_is_placed() {
 // ---------------------------------------------------------------------
 // What is held.
 
-/// Shared paths 1, 2 and curved C, C + 1 over the levels 2, 4, 16 and
-/// back to 4: at levels kept 1 each change retires the two curved flats
+/// Paths 1, 2 and curved C, C + 1, all by `request_path`, over the levels
+/// 2, 4, 16 and back to 4: at levels kept 1 each change retires the two curved flats
 /// alone; at 2 the third level retires level 2's two and the return is a
 /// swap that retires none. The shared flats stay, with their handles,
 /// their counts and their bytes, and are uploaded once.
 ///
-/// Catches: shared flats in a level's map or sum; a level change zeroing
+/// Catches: a curved path held as shared, or one without a curve at its
+/// level; shared flats in a level's map or sum; a level change zeroing
 /// the shared sum, or a swap moving it; `flats_held` or
 /// `flat_bytes_held` leaving them out, or counting them twice.
 #[test]
 fn level_change_leaves_shared_flats() {
     let c = CURVED;
-    let asks = [
-        (1, Via::Shared),
-        (c, Via::Checked),
-        (2, Via::Shared),
-        (c + 1, Via::Checked),
-    ];
+    let asks = via(Via::Path, &[1, c, 2, c + 1]);
     for (kept, want) in [
         (1, [(4, 0, 4), (2, 2, 4), (2, 2, 4), (2, 2, 4)]),
         (2, [(4, 0, 4), (2, 0, 6), (2, 2, 6), (0, 0, 6)]),
@@ -1583,8 +1644,8 @@ fn scene_of_lines_only() {
 fn take_all_flats_order() {
     let c = CURVED;
     let mut w = World::on(NO_CAP, 2);
-    w.frame(1.5, &[(c + 2, Via::Checked), (5, Via::Shared)]);
-    w.frame(3.0, &[(c + 1, Via::Checked), (3, Via::Shared)]);
+    w.frame(1.5, &[(c + 2, Via::Checked), (5, Via::Path)]);
+    w.frame(3.0, &[(c + 1, Via::Checked), (3, Via::Path)]);
     w.frame(12.0, &[(c, Via::Checked)]);
     assert_eq!((w.layer.flats_held(), w.layer.flats_shared()), (4, 2));
     let all = w.layer.take_all_flats();
@@ -1621,10 +1682,11 @@ fn forget_all_forgets_shared_flats() {
     assert!(w.layer.take_all_flats().is_empty());
     w.r = Stub {
         issued: w.r.issued,
+        sharing: true,
         ..Stub::default()
     };
     let out = w.frame(3.0, &shared(&[2, 1]));
-    assert_eq!((out.makes, out.flats.uploaded), (2, 2));
+    assert_eq!(out.flats.uploaded, 2);
     w.settle("after forget_all");
 }
 
@@ -1652,7 +1714,7 @@ fn failed_commits_change_nothing() {
             }
             w.frame(3.0, &shared(&[1, 2]));
             w.settle(&what);
-            w.layer.set_shared_levels(Some(0));
+            w.share(Some(0));
             let before = (
                 w.r.ids(),
                 w.layer.flats_held(),
@@ -1662,10 +1724,10 @@ fn failed_commits_change_nothing() {
             );
             let norm = if swap { 0.9 } else { 12.0 };
             let asks = [
-                (1, Via::Shared),
-                (3, Via::Shared),
+                (1, Via::Path),
+                (3, Via::Path),
                 (c, Via::Checked),
-                (1, Via::Shared),
+                (1, Via::Path),
             ];
             let releases = w.r.releases().len();
             w.build(norm, &asks);
@@ -1697,39 +1759,50 @@ fn failed_commits_change_nothing() {
     }
 }
 
-/// An abandoned frame's shared uploads are dropped, whether by `abandon`
-/// or by a closure's error; the next frame calls `make` again for upload
-/// 0, and may ask through the other entry.
+/// An abandoned frame's shared uploads are dropped, whether by `abandon`,
+/// by a closure's error or by `flatten`'s in `request_path`; the next
+/// frame flattens again for upload 0, and may ask through another entry.
 #[test]
 fn abandon_drops_pending_shared_uploads() {
     let mut w = World::on(NO_CAP, 1);
     w.build(1.5, &shared(&[1, 2]));
     w.layer.abandon();
     assert_eq!((w.layer.flats_held(), w.layer.flats_shared()), (0, 0));
-    w.build(1.5, &shared(&[1]));
-    let failed = w.layer.request_with(99, |_, flats| {
-        flats.request_flat_shared(2, || Err(Error::ExtentOutOfRange))?;
-        Ok::<_, Error>((Make::Prepared(prepared(2, Transform::IDENTITY)), ()))
-    });
-    assert_eq!(failed, Err(Error::ExtentOutOfRange), "make's own error");
-    let out = w.frame(1.5, &[(2, Via::Shared), (1, Via::Checked)]);
+    let nan = polygon(&[(0.0, 0.0), (f64::NAN, 1.0)]);
+    let own = Err(Error::ExtentOutOfRange);
+    let of_flatten = Err(Error::NonFinitePoint { command: 1 });
+    for (by_closure, want) in [(true, own), (false, of_flatten)] {
+        w.build(1.5, &shared(&[1]));
+        let failed = w.layer.request_with(99, |_, flats| {
+            let got: Result<(FlatRef, FlatFigures), Error> = if by_closure {
+                flats.request_flat_checked(2, |_| Err(Error::ExtentOutOfRange))
+            } else {
+                flats.request_path(2, &nan, FillRule::NonZero)
+            };
+            got?;
+            Ok::<_, Error>((Make::Prepared(prepared(2, Transform::IDENTITY)), ()))
+        });
+        assert_eq!(failed, want, "by a closure: {by_closure}");
+        assert_eq!((w.layer.flats_held(), w.layer.flats_shared()), (0, 0));
+    }
+    let out = w.frame(1.5, &[(2, Via::Path), (1, Via::Checked)]);
     assert_eq!(out.refs, [FlatRef::Pending(0), FlatRef::Pending(1)]);
-    assert_eq!((out.makes, out.flats.uploaded), (2, 2));
-    w.settle("after two abandoned frames");
+    assert_eq!(out.flats.uploaded, 2);
+    w.settle("after abandoned frames");
     assert_eq!(w.layer.flats_shared(), 1);
 }
 
 // ---------------------------------------------------------------------
 // The setting.
 
-/// Off by default; `Some(cap)` and `None` read back; the setting stays
+/// On by default with a cap of 16 MB; `Some(cap)` and `None` read back; the setting stays
 /// over `take_all_flats`, `forget_all`, `abandon` and `set_levels_kept`,
 /// and does not change levels kept. Changing the cap retires nothing by
 /// itself.
 #[test]
 fn setting_reads_back_and_survives() {
     let mut layer = L::new();
-    assert_eq!(layer.shared_levels(), None, "off by default");
+    assert_eq!(layer.shared_levels(), Some(16_000_000), "on by default");
     assert_eq!(layer.flats_shared(), 0);
     for cap in [Some(0), Some(16_000_000), None, Some(u64::MAX)] {
         layer.set_shared_levels(cap);
@@ -1746,7 +1819,7 @@ fn setting_reads_back_and_survives() {
 
     let mut w = World::on(NO_CAP, 1);
     w.frame(1.5, &shared(&[1, 2]));
-    w.layer.set_shared_levels(Some(0));
+    w.share(Some(0));
     assert_eq!(w.layer.flats_shared(), 2, "a lower cap waits for a commit");
     assert_eq!(w.settle("a lower cap"), []);
 }
@@ -1764,24 +1837,33 @@ fn set_shared_levels_panics_inside_a_frame() {
     }
 }
 
-/// Going on with paths 1 and 2 held at the level leaves them there: a
-/// shared request of 1 uploads it a second time, held twice until the
-/// level goes, which retires the level's two and leaves the shared one.
+/// Off, paths 1 and 2 asked for by marked witnesses are held at the
+/// level. Going on leaves them there: a request finds the level's flat
+/// and uploads nothing, and nothing is shared. The next level uploads
+/// path 1 as shared and retires the level's two.
 ///
-/// Catches: going on moving or retiring the level's flats.
+/// Catches: with the setting off, a marked witness held as shared; going
+/// on moving or retiring the level's flats; with it on, a request that
+/// searches the shared map alone.
 #[test]
 fn going_on_leaves_the_levels_flats() {
-    let mut w = World::new();
-    w.frame(1.5, &via(Via::Checked, &[1, 2]));
-    w.layer.set_shared_levels(Some(NO_CAP));
-    assert_eq!((w.layer.flats_held(), w.layer.flats_shared()), (2, 0));
-    let out = w.frame(1.5, &shared(&[1]));
-    assert_eq!((out.refs[0], out.makes), (FlatRef::Pending(0), 1));
-    assert_eq!(w.settle("held twice"), []);
-    assert_eq!((w.layer.flats_held(), w.layer.flats_shared()), (3, 1));
-    let out = w.frame(3.0, &shared(&[1]));
-    assert_eq!(held(&out.refs), [FlatId(2)]);
-    assert_eq!(w.settle("the level left"), flat_ids(&[0, 1]));
+    for entry in [Via::Path, Via::Marked] {
+        let mut w = World::off();
+        w.frame(1.5, &via(entry, &[1, 2]));
+        assert_eq!((w.layer.flats_held(), w.layer.flats_shared()), (2, 0));
+        w.share(Some(NO_CAP));
+        assert_eq!((w.layer.flats_held(), w.layer.flats_shared()), (2, 0));
+        let out = w.frame(1.5, &via(entry, &[1]));
+        assert_eq!(held(&out.refs), [FlatId(0)], "{entry:?}");
+        assert_eq!(w.settle("the same level"), []);
+        assert_eq!((w.layer.flats_held(), w.layer.flats_shared()), (2, 0));
+        let out = w.frame(3.0, &via(entry, &[1]));
+        assert_eq!(out.refs, [FlatRef::Pending(0)], "{entry:?}");
+        assert_eq!(w.settle("the level left"), flat_ids(&[0, 1]));
+        assert_eq!(w.layer.flats_shared(), 1);
+        let out = w.frame(12.0, &via(entry, &[1]));
+        assert_eq!(held(&out.refs), [FlatId(2)], "{entry:?}");
+    }
 }
 
 /// Going off with shared 1, 2 and a curved flat held, frame 2 still
@@ -1796,21 +1878,21 @@ fn going_on_leaves_the_levels_flats() {
 #[test]
 fn going_off_retires_every_shared_flat() {
     let mut w = World::on(NO_CAP, 1);
-    let asks = [(1, Via::Shared), (CURVED, Via::Checked), (2, Via::Shared)];
+    let asks = [(1, Via::Path), (CURVED, Via::Checked), (2, Via::Path)];
     w.frame(1.5, &asks);
     w.frame(1.5, &asks);
     w.r.completed = 1;
     let rasters = w.layer.len();
-    w.layer.set_shared_levels(None);
+    w.share(None);
     assert_eq!(w.layer.shared_levels(), None);
     assert_eq!((w.layer.flats_held(), w.layer.flats_shared()), (1, 0));
     assert_eq!(w.layer.flat_bytes_held(&w.r), Ok(w.r.bytes[&FlatId(1)]));
     assert_eq!((w.layer.level(), w.layer.len()), (Some(2.0), rasters));
     w.layer.release_due_flat(&mut w.r).expect("releases");
     assert_eq!(w.r.releases(), [], "frame 2 can still use both");
-    w.layer.set_shared_levels(None);
+    w.share(None);
     // On again before they are released: they do not come back.
-    w.layer.set_shared_levels(Some(NO_CAP));
+    w.share(Some(NO_CAP));
     let out = w.frame(1.5, &asks);
     assert_eq!(
         out.refs,
@@ -1823,9 +1905,9 @@ fn going_off_retires_every_shared_flat() {
     let mut gone = w.settle("on again");
     gone.sort();
     assert_eq!(gone, flat_ids(&[0, 2]));
-    w.layer.set_shared_levels(None);
+    w.share(None);
     assert_eq!(w.settle("off").len(), 2);
-    w.layer.set_shared_levels(None);
+    w.share(None);
     assert_eq!(w.settle("off twice"), []);
 }
 
@@ -1839,16 +1921,17 @@ const FRAMES: [(f64, [u64; 3]); 5] = [
     (12.0, [1, 1, 2]),
 ];
 
-/// The renderer's calls over [`FRAMES`] on a layer whose setting `set`
-/// makes, each frame's retirees released when it completes; and the
-/// layer's counts after each.
-fn calls_of(kept: u8, set: impl Fn(&mut L)) -> (Vec<Call>, Vec<(usize, u64)>) {
+/// The renderer's calls over [`FRAMES`], every path by `entry`, on a new
+/// layer whose setting `set` makes, each frame's retirees released when it
+/// completes; and the layer's counts after each.
+fn calls_of(kept: u8, entry: Via, set: impl Fn(&mut World)) -> (Vec<Call>, Vec<(usize, u64)>) {
     let mut w = World::new();
     w.layer.set_levels_kept(kept);
-    set(&mut w.layer);
+    set(&mut w);
     let mut counts = Vec::new();
     for (norm, ids) in FRAMES {
-        w.frame(norm, &via(Via::Checked, &ids));
+        w.frame(norm, &via(entry, &ids));
+        assert_eq!(w.layer.flats_shared(), 0, "{entry:?}");
         w.r.completed = w.r.issued;
         w.layer.release_due_flat(&mut w.r).expect("releases");
         let bytes = w.layer.flat_bytes_held(&w.r).expect("the sum");
@@ -1860,10 +1943,12 @@ fn calls_of(kept: u8, set: impl Fn(&mut L)) -> (Vec<Call>, Vec<(usize, u64)>) {
 /// Every call a layer that knows no setting makes over [`FRAMES`], by
 /// hand, at levels kept 1: the uploads, the two batches, one `flat_bytes`
 /// per upload, then the releases of the level left, in its map's order.
-/// It is what the layer must do with the setting off.
+/// It is what a layer as `Layer::new` makes it, sharing on, must do for a
+/// caller whose witnesses `CheckedFlat::new` made.
 ///
-/// Catches: any renderer call added to the off path; a level change
-/// that releases one by one in another order.
+/// Catches: any renderer call added where nothing is shared; an unmarked
+/// witness of a path without a curve held as shared; a level change that
+/// releases one by one in another order.
 #[test]
 fn default_layer_is_today() {
     let (u, all, f) = (Call::Upload, Call::RasterizeAll(0), Call::FlatBytes);
@@ -1894,43 +1979,40 @@ fn default_layer_is_today() {
         vec![gone(7), gone(4), gone(5), gone(6)],
     ]
     .concat();
-    let (log, counts) = calls_of(1, |_| {});
+    let (log, counts) = calls_of(1, Via::Checked, |_| {});
     assert_eq!(log, want);
     let held: Vec<usize> = counts.iter().map(|c| c.0).collect();
     assert_eq!(held, [3, 4, 3, 4, 2]);
 }
 
-/// The same calls and counts, at levels kept 1 and 2, on a layer set to
-/// `None`, on one set on and then off, and (its `flat_bytes` calls aside)
-/// on one that is on with a cap of 0 and is never asked for a shared
-/// path: nothing is counted, held or removed that is not today.
+/// The same calls and counts, at levels kept 1 and 2, by any entry on a
+/// layer set to `None` or set on and then off, and by the entries that
+/// give no mark on one that is on with a cap of 0: nothing is counted,
+/// held or removed that is not today.
 ///
 /// Not seen here: the time of the level change with the setting off,
 /// which must stay one `clear` of the counts (the review's P1); the
 /// builder shows it by the diff.
 ///
-/// Catches: the off path sharing, or thinning a level's flats; the cap
-/// compared with the sum of all flats.
+/// Catches: the off path sharing a marked witness, or thinning a level's
+/// flats; the cap compared with the sum of all flats.
 #[test]
 fn off_is_today() {
     for kept in [1, 2] {
-        let today = calls_of(kept, |_| {});
-        let none = calls_of(kept, |l| l.set_shared_levels(None));
-        assert_eq!(none, today, "kept {kept}: None");
-        let on_off = calls_of(kept, |l| {
-            l.set_shared_levels(Some(0));
-            l.set_shared_levels(None);
-        });
-        assert_eq!(on_off, today, "kept {kept}: on then off");
-        let quiet = |(log, counts): (Vec<Call>, Vec<(usize, u64)>)| {
-            let log: Vec<Call> = log
-                .into_iter()
-                .filter(|c| !matches!(c, Call::FlatBytes(_)))
-                .collect();
-            (log, counts)
-        };
-        let unused = calls_of(kept, |l| l.set_shared_levels(Some(0)));
-        assert_eq!(quiet(unused), quiet(today), "kept {kept}: on, unused");
+        let today = calls_of(kept, Via::Checked, |_| {});
+        for entry in [Via::Path, Via::Marked, Via::Checked, Via::Plain] {
+            let none = calls_of(kept, entry, |w| w.share(None));
+            assert_eq!(none, today, "kept {kept}, {entry:?}: None");
+            let on_off = calls_of(kept, entry, |w| {
+                w.share(Some(0));
+                w.share(None);
+            });
+            assert_eq!(on_off, today, "kept {kept}, {entry:?}: on then off");
+        }
+        for entry in [Via::Checked, Via::Plain] {
+            let unused = calls_of(kept, entry, |w| w.share(Some(0)));
+            assert_eq!(unused, today, "kept {kept}, {entry:?}: on, unused");
+        }
     }
 }
 
@@ -1999,11 +2081,11 @@ fn cap_acts_only_at_a_level_change() {
 #[test]
 fn cap_acts_at_a_swap() {
     let mut w = World::on(NO_CAP, 2);
-    let asks = [(0, Via::Shared), (1, Via::Shared), (CURVED, Via::Checked)];
+    let asks = [(0, Via::Path), (1, Via::Path), (CURVED, Via::Checked)];
     w.frame(1.5, &asks);
     w.frame(3.0, &asks);
     w.settle("two levels");
-    w.layer.set_shared_levels(Some(0));
+    w.share(Some(0));
     let out = w.frame(0.9, &asks[1..]);
     assert_eq!((out.level, out.flats.uploaded), (2.0, 0), "a swap");
     assert_eq!(w.settle("the swap"), [FlatId(0)]);
@@ -2025,8 +2107,8 @@ fn cap_keeps_what_placed_misses_name() {
     w.frame(1.5, &shared(&[0, 1, 2, 3]));
     let key_of_0 = 1;
     w.settle("level 2");
-    w.layer.set_shared_levels(Some(0));
-    let level = w.layer.begin_frame(3.0);
+    w.share(Some(0));
+    w.layer.begin_frame(3.0);
     w.layer
         .request_with(key_of_0, |_, _| -> Result<(Make, ()), Error> {
             panic!("a hit")
@@ -2034,23 +2116,23 @@ fn cap_keeps_what_placed_misses_name() {
         .expect("hits");
     w.layer
         .request_with(100, |_, flats| {
-            ask(flats, 1, Via::Shared, &mut 0)?;
+            by_path(flats, 1)?;
             Ok::<_, Error>((Make::Prepared(prepared(1, transform(3.0))), ()))
         })
         .expect("the request succeeds");
     w.layer
         .request_with(101, |_, flats| {
-            let (r, fig) = ask(flats, 3, Via::Shared, &mut 0)?;
-            ask(flats, 2, Via::Shared, &mut 0)?;
-            ask(flats, 5, Via::Shared, &mut 0)?;
-            let c = placed_at(&fig, 3.0, level);
+            let (r, fig) = by_path(flats, 3)?;
+            by_path(flats, 2)?;
+            by_path(flats, 5)?;
+            let c = placed_at(&fig, 3.0);
             Ok::<_, Error>((Make::PlacedChecked(r, c), ()))
         })
         .expect("the request succeeds");
     w.layer
         .request_with(102, |_, flats| {
-            let (r, fig) = ask(flats, 6, Via::Shared, &mut 0)?;
-            let c = placed_at(&fig, 3.0, level);
+            let (r, fig) = by_path(flats, 6)?;
+            let c = placed_at(&fig, 3.0);
             Ok::<_, Error>((Make::PlacedChecked(r, c), ()))
         })
         .expect("the request succeeds");
@@ -2120,7 +2202,7 @@ fn thinned_bytes_leave_the_sum() {
         w.frame(3.0, &shared(&[1, 2]));
         w.settle("thinned");
         let left = w.r.sum(&id_set(&[1, 2]));
-        w.layer.set_shared_levels(Some(left - short));
+        w.share(Some(left - short));
         w.frame(12.0, &via(Via::Checked, &[CURVED]));
         w.settle("a level that names neither");
         let want = if short == 0 { 2 } else { 0 };
@@ -2217,11 +2299,12 @@ fn client_that_mints_paths() {
 }
 
 // ---------------------------------------------------------------------
-// The model and the twin.
+// The models.
 
-/// The flats a layer should hold, from design/017, 018 and 027: maps from
-/// path to handle for the current level, the kept one and the shared
-/// flats, and the retirees with their tags.
+/// The flats a layer should hold, from design/017, 018, 027 and 032: maps
+/// from path to handle for the current level, the kept one and the shared
+/// flats, and the retirees with their tags. It has no bit table: a
+/// request searches the maps themselves.
 #[derive(Default)]
 struct Model {
     level: Option<f64>,
@@ -2235,6 +2318,25 @@ struct Model {
     issued: u64,
 }
 
+/// A frame's uploads as [`Model`] counts them: each path and whether it
+/// will be shared, and each path's index.
+#[derive(Default)]
+struct Pending {
+    list: Vec<(u64, bool)>,
+    index: HashMap<u64, u32>,
+}
+
+impl Pending {
+    /// Them with their handles, the first upload of the commit being
+    /// `first`.
+    fn uploaded(&self, first: u32) -> Vec<(u64, bool, FlatId)> {
+        (first..)
+            .zip(&self.list)
+            .map(|(id, &(path, shared))| (path, shared, FlatId(id)))
+            .collect()
+    }
+}
+
 /// How often the seeded runs met what they are for.
 #[derive(Debug, Default)]
 struct Seen {
@@ -2243,6 +2345,7 @@ struct Seen {
     swaps: usize,
     kept_over_a_change: usize,
     both_ways: usize,
+    other_level: usize,
     refused: usize,
     failed: usize,
     went_off: usize,
@@ -2255,23 +2358,26 @@ impl Model {
     }
 
     /// What a request of `path` gives in a frame at `level` whose uploads
-    /// so far are `pending`; a miss is pushed to them.
-    fn request(&self, level: f64, path: u64, via: Via, pending: &mut Vec<(u64, Via)>) -> FlatRef {
-        let map = match via {
-            Via::Shared => Some(&self.shared),
-            _ if self.level == Some(level) => Some(&self.current),
-            _ if self.kept_level == Some(level) => Some(&self.kept),
-            _ => None,
+    /// so far are `pending`, by whichever entry: the shared flat, else the
+    /// level's, else the pending upload; a miss is pushed to those, shared
+    /// when its witness is `marked` and the setting is on.
+    fn request(&self, level: f64, path: u64, marked: bool, pending: &mut Pending) -> FlatRef {
+        let of_level = if self.level == Some(level) {
+            Some(&self.current)
+        } else if self.kept_level == Some(level) {
+            Some(&self.kept)
+        } else {
+            None
         };
-        if let Some(&id) = map.and_then(|m| m.get(&path)) {
+        let of_level = of_level.and_then(|m| m.get(&path));
+        if let Some(&id) = self.shared.get(&path).or(of_level) {
             return FlatRef::Held(id);
         }
-        if let Some(i) = pending.iter().position(|&(p, _)| p == path) {
-            assert_eq!(pending[i].1, via, "one entry per path and frame");
-            return FlatRef::Pending(i as u32);
-        }
-        pending.push((path, via));
-        FlatRef::Pending(pending.len() as u32 - 1)
+        let i = *pending.index.entry(path).or_insert_with(|| {
+            pending.list.push((path, marked && self.cap.is_some()));
+            pending.list.len() as u32 - 1
+        });
+        FlatRef::Pending(i)
     }
 
     /// A successful commit of a frame at `level` (`None` without
@@ -2279,7 +2385,7 @@ impl Model {
     fn commit(
         &mut self,
         level: Option<f64>,
-        uploaded: &[(u64, Via, FlatId)],
+        uploaded: &[(u64, bool, FlatId)],
         named: &BTreeSet<FlatId>,
         bytes: &BTreeMap<FlatId, u64>,
         seen: &mut Seen,
@@ -2302,10 +2408,10 @@ impl Model {
             self.level = Some(level);
             seen.kept_over_a_change += self.shared.len();
         }
-        for &(path, via, id) in uploaded {
-            let map = match via {
-                Via::Shared => &mut self.shared,
-                _ => &mut self.current,
+        for &(path, shared, id) in uploaded {
+            let map = match shared {
+                true => &mut self.shared,
+                false => &mut self.current,
             };
             assert_eq!(map.insert(path, id), None, "uploaded while held");
         }
@@ -2356,12 +2462,14 @@ const PATHS: [u64; 10] = [0, 1, 2, 3, 4, 5, 6, CURVED, CURVED + 1, CURVED + 2];
 const NORMS: [f64; 6] = [0.4, 1.0, 1.9, 4.0, 11.0, 60.0];
 const KEYS: u64 = 60;
 
-/// One request of a seeded frame: its key, and a second path its closure
-/// asks for and does not place.
+/// One request of a seeded frame: its key and its path's entry, and a
+/// second path its closure asks for, by an entry of its own, and does not
+/// place.
 #[derive(Clone, Copy, Debug)]
 struct Ask {
     key: u32,
-    other: Option<u64>,
+    entry: Via,
+    other: Option<(u64, Via)>,
 }
 
 /// What one layer did with a seeded frame's requests.
@@ -2373,31 +2481,40 @@ struct Built {
     given: Vec<(u64, Via, FlatRef)>,
     /// The refs of the placed misses.
     named: Vec<FlatRef>,
-    makes: usize,
     refused: usize,
 }
 
 /// Requests `asks` in a frame at `norm`, each path by the entry `entry`
-/// gives it; a placement refused at the frame's level is prepared by R19,
-/// as the demo's frame builder does.
-fn build_seeded(w: &mut World, norm: f64, asks: &[Ask], entry: impl Fn(u64) -> Via) -> Built {
+/// makes of its own; a placement refused at the figures' level is prepared
+/// by R19, as the demo's frame builder does.
+fn build_seeded(w: &mut World, norm: f64, asks: &[Ask], entry: impl Fn(Via) -> Via) -> Built {
     let mut b = Built {
         level: w.layer.begin_frame(norm),
         ..Built::default()
     };
-    for &Ask { key, other } in asks {
+    let level = b.level;
+    for &Ask {
+        key,
+        entry: own,
+        other,
+    } in asks
+    {
         let path = PATHS[key as usize % PATHS.len()];
         let m = transform(NORMS[key as usize / PATHS.len()]);
         let want = w
             .layer
             .request_with(key, |_, flats| {
-                let (r, fig) = ask(flats, path, entry(path), &mut b.makes)?;
-                b.given.push((path, entry(path), r));
-                if let Some(o) = other {
-                    let (r, _) = ask(flats, o, entry(o), &mut b.makes)?;
-                    b.given.push((o, entry(o), r));
+                let mut request = |path: u64, via: Via| -> Result<(FlatRef, FlatFigures), Error> {
+                    let (r, fig) = ask(flats, path, via, &mut 0)?;
+                    assert_eq!(fig, fresh(path, level), "path {path} by {via:?}");
+                    b.given.push((path, via, r));
+                    Ok((r, fig))
+                };
+                let (r, fig) = request(path, entry(own))?;
+                if let Some((o, via)) = other {
+                    request(o, entry(via))?;
                 }
-                Ok::<_, Error>(match place_for_level(&fig, m, T, flats.level()) {
+                Ok::<_, Error>(match place_figures(&fig, m, T) {
                     Ok(p) => {
                         b.named.push(r);
                         let c = CheckedPlaced::new(&fig, p)?;
@@ -2422,12 +2539,13 @@ fn build_seeded(w: &mut World, norm: f64, asks: &[Ask], entry: impl Fn(u64) -> V
 /// failing at an upload, at `rasterize_all` or at the placed batch; plain
 /// commits; the setting on under any cap, off, and changed; levels kept 1
 /// and 2; completions that lag; `release_due_flat`; `take_all_flats`;
-/// `forget_all`. Two of the paths without curves are asked for both ways,
-/// one way in any one frame.
+/// `forget_all`. Each request takes any of the entries, a path without a
+/// curve also a marked witness made at another level.
 ///
 /// After every operation the layer is as [`Model`] says, down to each ref
-/// given and the flats the renderer holds, and each frame's level,
-/// counts and rasters equal the twin's: what a frame shows does not
+/// given and the flats the renderer holds, each request's figures are a
+/// fresh flattening's at the frame's level, and each frame's level, counts
+/// and rasters equal the twin's: what a frame shows does not
 /// depend on the setting. [`Stub`] panics on a flat released twice or too
 /// early.
 ///
@@ -2445,6 +2563,7 @@ fn model_and_twin() {
         swaps,
         kept_over_a_change,
         both_ways,
+        other_level,
         refused,
         failed,
         went_off,
@@ -2455,6 +2574,7 @@ fn model_and_twin() {
         swaps,
         kept_over_a_change,
         both_ways,
+        other_level,
         refused,
         failed,
         went_off,
@@ -2467,9 +2587,10 @@ fn model_and_twin() {
 fn run_seed(seed: u64, seen: &mut Seen) {
     let mut rng = Rng(seed);
     let mut w = World::new();
-    let mut twin = World::new();
+    let mut twin = World::off();
     let mut model = Model {
         levels_kept: 1,
+        cap: Some(16_000_000),
         ..Model::default()
     };
     // Frames cluster around a zoom that jumps now and then.
@@ -2486,7 +2607,7 @@ fn run_seed(seed: u64, seen: &mut Seen) {
                     model.retire(gone.into_values());
                 }
                 model.cap = cap;
-                w.layer.set_shared_levels(cap);
+                w.share(cap);
             }
             2 => {
                 let n = 1 + rng.below(2) as u8;
@@ -2528,6 +2649,7 @@ fn run_seed(seed: u64, seen: &mut Seen) {
                     x.r = Stub {
                         issued: x.r.issued,
                         completed: x.r.completed,
+                        sharing: x.r.sharing,
                         ..Stub::default()
                     };
                 }
@@ -2578,6 +2700,19 @@ fn run_seed(seed: u64, seen: &mut Seen) {
     }
 }
 
+/// An entry for a request of `path`, sharing `on` or off: any of the
+/// four; for a path without a curve, with sharing on, at times a marked
+/// witness made at another level, below or above the frame's.
+fn entry_of(rng: &mut Rng, path: u64, on: bool) -> Via {
+    match rng.below(8) {
+        0 => Via::Checked,
+        1 => Via::Plain,
+        2 | 3 => Via::Marked,
+        4 if on && path < CURVED => Via::MarkedAt([0.25, 3.0, 1024.0][rng.below(3) as usize]),
+        _ => Via::Path,
+    }
+}
+
 /// One seeded frame on both layers and the model.
 fn frame_of_both(
     w: &mut World,
@@ -2596,31 +2731,39 @@ fn frame_of_both(
         let norm = (zoom + above).min(NORMS.len() as u64 - 1);
         let key = norm * PATHS.len() as u64 + rng.below(PATHS.len() as u64);
         assert!(key < KEYS);
+        let path = PATHS[key as usize % PATHS.len()];
+        let other = (rng.below(4) == 0).then(|| PATHS[rng.below(10) as usize]);
         asks.push(Ask {
             key: key as u32,
-            other: (rng.below(4) == 0).then(|| PATHS[rng.below(10) as usize]),
+            entry: entry_of(rng, path, model.cap.is_some()),
+            other: other.map(|o| (o, entry_of(rng, o, model.cap.is_some()))),
         });
     }
-    let on = model.cap.is_some();
-    // Paths 5 and 6 take either entry, one per frame.
-    let flips = [rng.below(2) == 0, rng.below(2) == 0];
-    let entry = |path: u64| match path {
-        _ if !on || path >= CURVED => Via::Checked,
-        5 | 6 if flips[path as usize - 5] => Via::Checked,
-        _ => Via::Shared,
-    };
     let norm = NORMS[zoom as usize];
-    let a = build_seeded(w, norm, &asks, entry);
+    let a = build_seeded(w, norm, &asks, |via| via);
     let b = build_seeded(twin, norm, &asks, |_| Via::Checked);
     assert_eq!(a.level, b.level, "{what}: the level");
     assert_eq!(a.refused, b.refused, "{what}: refusals");
-    let mut pending = Vec::new();
+    let mut pending = Pending::default();
     for &(path, via, r) in &a.given {
-        let want = model.request(a.level, path, via, &mut pending);
+        let marked = via.marks() && path < CURVED;
+        let want = model.request(a.level, path, marked, &mut pending);
         assert_eq!(r, want, "{what}: path {path} by {via:?}");
-        seen.both_ways += usize::from(via == Via::Checked && model.shared.contains_key(&path));
+        seen.both_ways += usize::from(!marked && model.shared.contains_key(&path));
+        seen.other_level += usize::from(
+            matches!(via, Via::MarkedAt(l) if l != a.level) && matches!(r, FlatRef::Pending(_)),
+        );
     }
-    assert_eq!(a.makes, pending.len(), "{what}: one `make` per miss");
+    // The twin's uploads: its paths not held at the level.
+    let twins = b
+        .given
+        .iter()
+        .map(|g| match g.2 {
+            FlatRef::Pending(i) => i as usize + 1,
+            FlatRef::Held(_) => 0,
+        })
+        .max()
+        .unwrap_or(0);
 
     match rng.below(12) {
         0 => {
@@ -2628,9 +2771,9 @@ fn frame_of_both(
             twin.layer.abandon();
             return;
         }
-        1 if a.makes > 0 && b.makes > 0 => {
-            w.r.fail_upload_in = Some(rng.below(a.makes as u64) as usize);
-            twin.r.fail_upload_in = Some(rng.below(b.makes as u64) as usize);
+        1 if !pending.list.is_empty() && twins > 0 => {
+            w.r.fail_upload_in = Some(rng.below(pending.list.len() as u64) as usize);
+            twin.r.fail_upload_in = Some(rng.below(twins as u64) as usize);
         }
         2 => {
             w.r.fail_rasterize_all = true;
@@ -2657,7 +2800,7 @@ fn frame_of_both(
         (x, y) => panic!("{what}: ok {} and {}", x.is_ok(), y.is_ok()),
     };
     seen.refused += a.refused;
-    assert_eq!(flats.uploaded, pending.len(), "{what}: uploads");
+    assert_eq!(flats.uploaded, pending.list.len(), "{what}: uploads");
     assert_eq!(
         (flats.placed, flats.placed_segments),
         (twin_flats.placed, twin_flats.placed_segments),
@@ -2679,13 +2822,168 @@ fn frame_of_both(
         FlatRef::Pending(i) => FlatId(first + i),
     };
     let named: BTreeSet<FlatId> = a.named.iter().map(id_of).collect();
-    let uploaded: Vec<(u64, Via, FlatId)> = pending
-        .iter()
-        .enumerate()
-        .map(|(i, &(path, via))| (path, via, FlatId(first + i as u32)))
-        .collect();
+    let uploaded = pending.uploaded(first);
     model.commit(Some(a.level), &uploaded, &named, &w.r.bytes, seen);
     w.issue();
     twin.issue();
     model.issued += 1;
+}
+
+// ---------------------------------------------------------------------
+// The bit table.
+
+/// The path the bit-table runs give their `i`-th id, and whether it is
+/// marked: one in five has a curve.
+fn small_path(i: usize) -> (Path, bool) {
+    let s = 2.0 + (i % 11) as f64;
+    let mut p = Path::new();
+    p.move_to(0.0, 0.0).line_to(s, 0.5);
+    if i % 5 == 4 {
+        p.quad_to(Point::new(s, s), Point::new(0.0, s));
+    } else {
+        p.line_to(0.0, s);
+    }
+    (p, i % 5 != 4)
+}
+
+/// A frame at `norm` that asks for the `which`-th of `ids` by
+/// `request_path` and places each: every ref is [`Model`]'s, every
+/// figure's level the frame's; then it is committed, its retirees are
+/// released, and the layer holds what the model does.
+fn play(w: &mut World, model: &mut Model, ids: &[u64], which: &[usize], norm: f64, what: &str) {
+    let level = w.layer.begin_frame(norm);
+    let mut pending = Pending::default();
+    let mut refs = Vec::new();
+    for &i in which {
+        let (path, marked) = small_path(i);
+        w.key += 1;
+        w.layer
+            .request_with(w.key, |_, flats| {
+                let got: Result<(FlatRef, FlatFigures), Error> =
+                    flats.request_path(ids[i], &path, FillRule::NonZero);
+                let (r, fig) = got?;
+                let want = model.request(level, ids[i], marked, &mut pending);
+                assert_eq!(r, want, "{what}: the {i}th id, {:#x}", ids[i]);
+                assert_eq!(fig.level, level, "{what}: the {i}th id");
+                refs.push(r);
+                let c = placed_at(&fig, norm);
+                Ok::<_, Error>((Make::PlacedChecked(r, c), ()))
+            })
+            .expect("the request succeeds");
+    }
+    let first = w.r.next_flat;
+    let (_, flats) = w.layer.commit_flat(&mut w.r).expect("commits");
+    assert_eq!(flats.uploaded, pending.list.len(), "{what}: uploads");
+    let named = refs
+        .iter()
+        .map(|r| match *r {
+            FlatRef::Held(id) => id,
+            FlatRef::Pending(i) => FlatId(first + i),
+        })
+        .collect();
+    let mut seen = Seen::default();
+    let uploaded = pending.uploaded(first);
+    model.commit(Some(level), &uploaded, &named, &w.r.bytes, &mut seen);
+    w.issue();
+    model.issued += 1;
+    w.settle(what);
+    model.retired.clear();
+    model.check(w, what);
+}
+
+/// Up to 2,000 paths (8,000 in a release build), one in five curved, by
+/// `request_path`, against [`Model`], which has no bit table: the table
+/// may order the searches and nothing else. The ids are dense from 0,
+/// dense down from `u64::MAX`, multiples of 2^20 and of 2^44 (whose low
+/// bits are all alike), and scattered. For each: the shared flats grow by
+/// steps, each step's frame drawn twice, so that every path held is asked
+/// for again after the table grew; a level is crossed; the cap thins them
+/// to a third, and to none; the setting goes off and on; everything is
+/// taken by `take_all_flats`, and forgotten by `forget_all`; after each,
+/// every path is asked for again.
+///
+/// Catches: "the bit not set" for a new shared flat (it is uploaded a
+/// second time); a table made anew when it grows, or after the cap, without
+/// the flats that stay; one sized for the commit's uploads alone; an index
+/// past its end for an id near `u64::MAX`; a set bit taken for a hit, or
+/// for a reason not to search the level's map and the uploads, which some
+/// curved path among so many meets by collision.
+#[test]
+fn the_bit_table_only_orders_searches() {
+    let most = if cfg!(debug_assertions) { 2_000 } else { 8_000 };
+    type IdOf = fn(u64) -> u64;
+    let families: [(&str, IdOf); 5] = [
+        ("dense", |i| i),
+        ("dense from the top", |i| u64::MAX - i),
+        ("multiples of 2^20", |i| i << 20),
+        ("multiples of 2^44", |i| i << 44),
+        ("scattered", |i| Rng(i << 7).next()),
+    ];
+    let all: Vec<usize> = (0..most).collect();
+    let third: Vec<usize> = (0..most).step_by(3).collect();
+    let curved: Vec<usize> = (0..most).filter(|&i| !small_path(i).1).collect();
+    for (name, id_of) in families {
+        let ids: Vec<u64> = (0..most as u64).map(id_of).collect();
+        let distinct: BTreeSet<u64> = ids.iter().copied().collect();
+        assert_eq!(distinct.len(), most, "{name}");
+        let mut w = World::on(NO_CAP, 1);
+        let mut model = Model {
+            levels_kept: 1,
+            cap: Some(NO_CAP),
+            ..Model::default()
+        };
+        let go = |w: &mut World, model: &mut Model, which: &[usize], norm: f64, step: &str| {
+            for again in ["", ", again"] {
+                let what = format!("{name}, {step}{again}, {} paths", which.len());
+                play(w, model, &ids, which, norm, &what);
+            }
+        };
+        for n in [1, 2, 7, 60, 500, most] {
+            go(&mut w, &mut model, &all[..n], 1.5, "growth");
+        }
+        go(&mut w, &mut model, &all, 3.0, "a level crossed");
+
+        w.share(Some(0));
+        model.cap = Some(0);
+        go(&mut w, &mut model, &third, 12.0, "thinned to a third");
+        assert!(w.layer.flats_shared() < most / 3, "{name}: not thinned");
+        go(&mut w, &mut model, &all, 12.0, "after the thinning");
+        go(&mut w, &mut model, &curved, 1.5, "thinned to none");
+        assert_eq!(w.layer.flats_shared(), 0, "{name}");
+        go(&mut w, &mut model, &all, 1.5, "from none");
+
+        w.share(None);
+        let gone = std::mem::take(&mut model.shared);
+        model.retire(gone.into_values());
+        model.cap = None;
+        go(&mut w, &mut model, &third, 1.5, "off");
+        w.share(Some(NO_CAP));
+        model.cap = Some(NO_CAP);
+        go(&mut w, &mut model, &all, 1.5, "on again");
+        go(&mut w, &mut model, &all, 3.0, "on again, a level crossed");
+
+        for id in w.layer.take_all_flats() {
+            w.r.release_flat(id).expect("held by the stub");
+        }
+        let empty = |model: &Model| Model {
+            levels_kept: 1,
+            cap: Some(NO_CAP),
+            issued: model.issued,
+            ..Model::default()
+        };
+        model = empty(&model);
+        go(&mut w, &mut model, &all[..60], 3.0, "after a clear");
+        go(&mut w, &mut model, &all, 3.0, "after a clear");
+
+        w.layer.forget_all();
+        w.r = Stub {
+            issued: w.r.issued,
+            completed: w.r.completed,
+            sharing: true,
+            ..Stub::default()
+        };
+        model = empty(&model);
+        go(&mut w, &mut model, &all[..7], 1.5, "after forget_all");
+        go(&mut w, &mut model, &all, 1.5, "after forget_all");
+    }
 }

@@ -12,8 +12,8 @@ use std::ops::Index;
 use spinext_core::flat::{CheckedFlat, CheckedPlaced, FlatFigures};
 use spinext_core::flat_renderer::{FlatId, FlatRenderer};
 use spinext_core::{
-    Error, FlatPath, Intermediates, Placed, PreparedFill, Preparer, RasterBytes, RasterId,
-    Renderer, TimelineValue, validate_prepared_fill,
+    Error, FillRule, FlatPath, Intermediates, Path, Placed, PreparedFill, Preparer, RasterBytes,
+    RasterId, Renderer, TimelineValue, validate_prepared_fill,
 };
 
 use crate::WordBuild;
@@ -47,20 +47,71 @@ pub enum Make {
 /// The flat paths a layer holds, keyed by (path, the level's bits).
 type FlatMap = BTreeMap<(u64, u64), (FlatId, FlatFigures)>;
 
-/// design/027: the shared level S, the level a path without curves is
-/// flattened at when it is requested by [`Flats::request_flat_shared`].
-/// Finite, so R19b's F1 accepts it, and never a frame's level, which is
-/// a power of two.
-pub const SHARED_LEVEL: f64 = f64::MAX;
-
 /// design/027: the shared flats a layer holds, keyed by the path alone.
+/// The figures keep the level of the path's first flattening.
 type SharedMap = BTreeMap<u64, (FlatId, FlatFigures)>;
 
-/// Whether `figures` are of a flat at [`SHARED_LEVEL`]. No frame's level
-/// is, so with the setting on this tells a pending upload of
-/// [`Flats::request_flat_shared`] from one made at the frame's level.
-fn at_shared_level(figures: &FlatFigures) -> bool {
-    figures.level.to_bits() == SHARED_LEVEL.to_bits()
+/// design/032 section 5: the default cap in bytes on the shared flats.
+const SHARED_CAP: u64 = 16_000_000;
+
+/// design/032 section 3: one bit per path, by a hash, set for every path
+/// of a [`SharedMap`], so that a request of a path whose bit is clear does
+/// not search that map. It only orders the searches: a bit set for a path
+/// not shared costs one that fails.
+#[derive(Default)]
+struct SharedBits {
+    /// A power of two of words; none while nothing is shared.
+    words: Vec<u64>,
+    /// 64 less the log2 of the number of bits.
+    shift: u32,
+}
+
+impl SharedBits {
+    /// The table of `shared`'s paths, at least 16 bits a path.
+    fn of(shared: &SharedMap) -> Self {
+        if shared.is_empty() {
+            return Self::default();
+        }
+        let bits = (16 * shared.len()).next_power_of_two().max(64);
+        let mut table = Self {
+            words: vec![0; bits / 64],
+            shift: 64 - bits.trailing_zeros(),
+        };
+        for &path in shared.keys() {
+            table.set(path);
+        }
+        table
+    }
+
+    /// Whether the table has 16 bits for each of `paths` paths.
+    fn fits(&self, paths: usize) -> bool {
+        paths <= 4 * self.words.len()
+    }
+
+    /// The word and the mask of `path`'s bit: the high bits of the product,
+    /// since its low bits keep the pattern of ids that share a factor. The
+    /// multiplier is 2^64 over the golden ratio, made odd.
+    fn bit(&self, path: u64) -> (usize, u64) {
+        let i = path.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> self.shift;
+        ((i / 64) as usize, 1 << (i % 64))
+    }
+
+    /// Sets `path`'s bit, in a table that has any.
+    fn set(&mut self, path: u64) {
+        if !self.words.is_empty() {
+            let (word, mask) = self.bit(path);
+            self.words[word] |= mask;
+        }
+    }
+
+    /// False only for a path that is certainly not shared.
+    fn may_hold(&self, path: u64) -> bool {
+        if self.words.is_empty() {
+            return false;
+        }
+        let (word, mask) = self.bit(path);
+        self.words[word] & mask != 0
+    }
 }
 
 /// design/017: the layer's flat map and the frame's pending uploads,
@@ -79,9 +130,11 @@ pub struct Flats<'a> {
     /// The last [`FlatRef`] `request_flat` gave and its n, so that
     /// [`Layer::request_with`] finds a placed miss's n without a search.
     given: Option<(FlatRef, u32)>,
-    /// design/027: the shared flats the layer holds; `None` when the
-    /// setting is off.
-    shared: Option<&'a SharedMap>,
+    /// Whether the setting is on ([`Layer::set_shared_levels`]).
+    sharing: bool,
+    /// design/027: the shared flats the layer holds, and their bits.
+    shared: &'a SharedMap,
+    shared_bits: &'a SharedBits,
 }
 
 impl Flats<'_> {
@@ -92,6 +145,26 @@ impl Flats<'_> {
             .expect("a flat path requested in a frame without begin_frame")
     }
 
+    /// design/032 section 2: the flat of `source`, whose id is `path`, at
+    /// the frame's level: [`Flats::request_flat_checked`] of
+    /// [`CheckedFlat::flatten`], called on a miss. With
+    /// [`Layer::set_shared_levels`] on, a path without curves is held once
+    /// for every level.
+    ///
+    /// The contract on ids: an id names one content until
+    /// [`Layer::take_all_flats`] or [`Layer::forget_all`]. A changed path
+    /// under an old id draws the old outline, with no error: it needs a new
+    /// id, or every flat taken. Turning the setting off and on frees the
+    /// shared flats only. Panics in a frame without [`Layer::begin_frame`].
+    pub fn request_path(
+        &mut self,
+        path: u64,
+        source: &Path,
+        rule: FillRule,
+    ) -> Result<(FlatRef, FlatFigures), Error> {
+        self.request_flat_checked(path, |level| CheckedFlat::flatten(source, rule, level))
+    }
+
     /// The flat path `path` at the frame's level: a hit returns
     /// [`FlatRef::Held`] and its figures; a miss calls `make(level)`,
     /// runs `validate_flat` (by [`CheckedFlat::new`], its `Error` becoming
@@ -99,6 +172,9 @@ impl Flats<'_> {
     /// [`FlatRef::Pending`]. A path requested twice in a frame is one
     /// upload, and its second request calls no closure. Panics in a frame
     /// without [`Layer::begin_frame`].
+    ///
+    /// The path is held for the frame's level alone, even one without
+    /// curves; [`Flats::request_path`] holds those once for every level.
     pub fn request_flat<E: From<Error>>(
         &mut self,
         path: u64,
@@ -116,6 +192,12 @@ impl Flats<'_> {
     /// witness whose `figures().level` is not the frame's level, bit for
     /// bit, is refused with [`Error::InvalidFlatPath`] and nothing is
     /// held. Panics in a frame without [`Layer::begin_frame`].
+    ///
+    /// design/032 section 2: with [`Layer::set_shared_levels`] on, a marked
+    /// witness ([`CheckedFlat::every_level`]) is accepted at any level and
+    /// held once for every level, under [`Flats::request_path`]'s contract
+    /// on ids. [`CheckedFlat::flatten`] marks one; [`CheckedFlat::new`]
+    /// never does. The figures returned carry the frame's level always.
     pub fn request_flat_checked<E: From<Error>>(
         &mut self,
         path: u64,
@@ -126,75 +208,27 @@ impl Flats<'_> {
         }
         let level = self.level();
         let checked = make(level)?;
-        if checked.figures().level.to_bits() != level.to_bits() {
+        let any_level = self.sharing && checked.every_level();
+        if !any_level && checked.figures().level.to_bits() != level.to_bits() {
             return Err(Error::InvalidFlatPath.into());
         }
         Ok(self.push(path, checked))
     }
 
-    /// design/027: the flat of a path without curves at [`SHARED_LEVEL`],
-    /// which serves every level: a hit in the layer's shared map, else in
-    /// the frame's pending uploads, else `make()`, kept as the frame's
-    /// next pending upload. A witness whose `figures().level` is not
-    /// [`SHARED_LEVEL`], bit for bit, is refused with
-    /// [`Error::InvalidFlatPath`] and nothing is held.
-    ///
-    /// The figures' level is [`SHARED_LEVEL`], so `place_figures` on them
-    /// does not refuse a norm above the frame's level (R19b G2): once it
-    /// succeeds, the caller refuses a fill that is not `empty` and whose
-    /// norm exceeds [`Flats::level`]. A fill that fails G2 and a later
-    /// check is refused either way, but under that later check's name,
-    /// where a flat at the frame's level gives G2's.
-    ///
-    /// A pending upload is a hit only for the entry that made it: a path
-    /// pending from [`Flats::request_flat`] or
-    /// [`Flats::request_flat_checked`] panics here, and one pending from
-    /// here panics there. Panics with the setting off
-    /// ([`Layer::set_shared_levels`]) and in a frame without
-    /// [`Layer::begin_frame`].
-    pub fn request_flat_shared<E: From<Error>>(
-        &mut self,
-        path: u64,
-        make: impl FnOnce() -> Result<CheckedFlat, E>,
-    ) -> Result<(FlatRef, FlatFigures), E> {
-        let shared = self
-            .shared
-            .expect("request_flat_shared with the setting off; see set_shared_levels");
-        assert!(
-            self.level.is_some(),
-            "a flat path requested in a frame without begin_frame"
-        );
-        if let Some(&(id, figures)) = shared.get(&path) {
-            return Ok(self.give(FlatRef::Held(id), figures));
-        }
-        if let Some(&i) = self.upload_index.get(&path) {
-            let figures = *self.uploads[i as usize].1.figures();
-            assert!(
-                at_shared_level(&figures),
-                "path {path} is pending at the frame's level and requested as shared"
-            );
-            return Ok(self.give(FlatRef::Pending(i), figures));
-        }
-        let checked = make()?;
-        if !at_shared_level(checked.figures()) {
-            return Err(Error::InvalidFlatPath.into());
-        }
-        Ok(self.push(path, checked))
-    }
-
-    /// A hit on `path` at the frame's level, held or pending, given.
+    /// A hit on `path`, shared, held at the frame's level or pending, given.
     /// Panics in a frame without [`Layer::begin_frame`].
     fn find(&mut self, path: u64) -> Option<(FlatRef, FlatFigures)> {
         let level = self.level();
+        if self.shared_bits.may_hold(path)
+            && let Some(&(id, figures)) = self.shared.get(&path)
+        {
+            return Some(self.give(FlatRef::Held(id), figures));
+        }
         if let Some(&(id, figures)) = self.held.get(&(path, level.to_bits())) {
             return Some(self.give(FlatRef::Held(id), figures));
         }
         if let Some(&i) = self.upload_index.get(&path) {
             let figures = *self.uploads[i as usize].1.figures();
-            assert!(
-                self.shared.is_none() || !at_shared_level(&figures),
-                "path {path} is pending as shared and requested at the frame's level"
-            );
             return Some(self.give(FlatRef::Pending(i), figures));
         }
         None
@@ -210,8 +244,11 @@ impl Flats<'_> {
         self.give(FlatRef::Pending(i), figures)
     }
 
-    /// Records `flat` and its n as the last given, and returns them.
-    fn give(&mut self, flat: FlatRef, figures: FlatFigures) -> (FlatRef, FlatFigures) {
+    /// Records `flat` and its n as the last given, and returns them with
+    /// the frame's level, which a flat for every level was not always made
+    /// at.
+    fn give(&mut self, flat: FlatRef, mut figures: FlatFigures) -> (FlatRef, FlatFigures) {
+        figures.level = self.level();
         self.given = Some((flat, figures.segments));
         (flat, figures)
     }
@@ -304,9 +341,10 @@ enum Source<V> {
 /// and retires nothing; a commit to a third level retires the kept
 /// level's flats and keeps the one it leaves.
 ///
-/// design/027 section 2: with the setting on ([`Layer::set_shared_levels`])
-/// the layer also holds shared flats, of paths without curves, in a map
-/// keyed by the path alone. No level owns them: a level change retires
+/// design/027 section 2: with the setting on ([`Layer::set_shared_levels`],
+/// the default) the layer also holds shared flats, those uploaded with a
+/// marked witness ([`CheckedFlat::every_level`]), in a map keyed by the
+/// path alone. No level owns them: a level change retires
 /// one only when they are over the setting's cap and the commit's placed
 /// misses do not name it.
 pub struct Layer<K, V = (), S = WordBuild> {
@@ -364,6 +402,8 @@ pub struct Layer<K, V = (), S = WordBuild> {
     shared_cap: Option<u64>,
     /// The shared flats held, owned by no level.
     shared_flats: SharedMap,
+    /// The bits of `shared_flats`' paths; between frames each is set.
+    shared_bits: SharedBits,
     /// Each shared flat's n and its `flat_bytes`, the renderer's value
     /// when it became held, by handle.
     shared_segments: BTreeMap<FlatId, (u32, u64)>,
@@ -403,8 +443,9 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
             level: None,
             issued: TimelineValue::default(),
             preparer: Preparer::new(),
-            shared_cap: None,
+            shared_cap: Some(SHARED_CAP),
             shared_flats: BTreeMap::new(),
+            shared_bits: SharedBits::default(),
             shared_segments: BTreeMap::new(),
             shared_bytes: Ok(0),
         }
@@ -549,11 +590,14 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
             }
             self.level = Some(level);
         }
+        if !self.shared_bits.fits(self.shared_flats.len()) {
+            self.shared_bits = SharedBits::of(&self.shared_flats);
+        }
         if let Some(level) = self.pending_level {
             let sharing = self.shared_cap.is_some();
             for ((path, checked), &id) in self.uploads.iter().zip(uploaded) {
                 let (path, figures) = (*path, *checked.figures());
-                if sharing && at_shared_level(&figures) {
+                if sharing && checked.every_level() {
                     // Held by `hold_shared`.
                     continue;
                 }
@@ -577,17 +621,18 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
         self.kept_level = None;
     }
 
-    /// design/027: holds the frame's shared uploads (`uploaded`, the
-    /// handles of all its uploads), each with its n and the renderer's
+    /// design/027: holds the frame's marked uploads as shared (`uploaded`,
+    /// the handles of all its uploads), each with its n and the renderer's
     /// `flat_bytes`. Called once every call of the commit has succeeded.
     fn hold_shared<R: FlatRenderer + ?Sized>(&mut self, r: &R, uploaded: &[FlatId]) {
         for ((path, checked), &id) in self.uploads.iter().zip(uploaded) {
-            let figures = *checked.figures();
-            if !at_shared_level(&figures) {
+            if !checked.every_level() {
                 continue;
             }
+            let figures = *checked.figures();
             let bytes = r.flat_bytes(id);
             self.shared_flats.insert(*path, (id, figures));
+            self.shared_bits.set(*path);
             self.shared_segments
                 .insert(id, (figures.segments, bytes.unwrap_or(0)));
             self.shared_bytes = self.shared_bytes.and_then(|sum| bytes.map(|b| sum + b));
@@ -607,7 +652,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
     /// design/027: retires the shared flats that none of the frame's
     /// placed misses names (in the shared map's order), tagged with the
     /// last issued value. `uploaded` are the handles of the frame's
-    /// uploads.
+    /// uploads. It empties the bit table, which `finish` then makes anew.
     fn thin_shared(&mut self, uploaded: &[FlatId]) {
         let mut named: Vec<FlatId> = self
             .placed
@@ -632,6 +677,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
             }
             keep
         });
+        self.shared_bits = SharedBits::default();
         self.shared_bytes = self.shared_bytes.map(|sum| sum - gone);
     }
 
@@ -661,9 +707,10 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
     }
 
     /// design/027 section 2: sets, between frames, whether paths without
-    /// curves may be held once for every level
-    /// ([`Flats::request_flat_shared`]): `Some(cap)` is on, with a cap in
-    /// bytes on the shared flats; `None`, the default, is off.
+    /// curves are held once for every level ([`Flats::request_path`]):
+    /// `Some(cap)` is on, with a cap in bytes on the shared flats, and the
+    /// default, with 16 MB; `None` is off, for a caller whose path ids do
+    /// not name one content until [`Layer::take_all_flats`].
     ///
     /// Going off retires every shared flat, tagged with the last issued
     /// value, for [`Layer::release_due_flat`]. Going on, or changing the
@@ -687,6 +734,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
                     .into_values()
                     .map(|(id, _)| (id, tag)),
             );
+            self.shared_bits = SharedBits::default();
             self.shared_segments.clear();
             self.shared_bytes = Ok(0);
         }
@@ -768,7 +816,9 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
                             upload_index: &mut self.upload_index,
                             level: self.pending_level,
                             given: None,
-                            shared: self.shared_cap.map(|_| &self.shared_flats),
+                            sharing: self.shared_cap.is_some(),
+                            shared: &self.shared_flats,
+                            shared_bits: &self.shared_bits,
                         };
                         let made = make(&mut self.preparer, &mut flats);
                         let given = flats.given;
@@ -835,8 +885,8 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
     /// A release failing during that unwinding panics, naming both
     /// errors.
     ///
-    /// design/027: the uploads made by [`Flats::request_flat_shared`] are
-    /// held as shared flats, at no level; then, if the commit changes the
+    /// design/027: with the setting on, the uploads whose witness is marked
+    /// are held as shared flats, at no level; then, if the commit changes the
     /// level, the cap of [`Layer::set_shared_levels`] acts.
     pub fn commit_flat<R: FlatRenderer + ?Sized>(
         &mut self,
@@ -928,7 +978,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
         let added = uploaded
             .iter()
             .zip(&self.uploads)
-            .filter(|(_, (_, checked))| !(sharing && at_shared_level(checked.figures())))
+            .filter(|(_, (_, checked))| !(sharing && checked.every_level()))
             .map(|(id, _)| id)
             .try_fold(0u64, |sum, &id| Ok(sum + r.flat_bytes(id)?));
         let rasters = self.finish(&ids, &placed_ids, &uploaded);
@@ -1006,6 +1056,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
         self.flat_segments.clear();
         self.flat_bytes = Ok(0);
         self.kept_bytes = Ok(0);
+        self.shared_bits = SharedBits::default();
         self.shared_segments.clear();
         self.shared_bytes = Ok(0);
         self.kept_level = None;
@@ -1123,6 +1174,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
         self.flat_bytes = Ok(0);
         self.kept_bytes = Ok(0);
         self.shared_flats.clear();
+        self.shared_bits = SharedBits::default();
         self.shared_segments.clear();
         self.shared_bytes = Ok(0);
         self.kept_level = None;
@@ -1277,6 +1329,37 @@ mod tests {
         assert_eq!(c[b2], (RasterId(101), 20));
         assert_eq!(c[d], (RasterId(102), 30));
         assert_eq!(c.prepared, 1);
+    }
+}
+
+#[cfg(test)]
+mod shared_bits_tests {
+    //! Mutation (D-19): a table made with every bit set, which always says
+    //! "maybe", is caught by `few_bits_are_set`.
+
+    use spinext_core::flat::CheckedFlat;
+    use spinext_core::flat_renderer::FlatId;
+    use spinext_core::{FillRule, Path};
+
+    use super::{SharedBits, SharedMap};
+
+    /// As many paths as Paris shares (design/032 section 3), with dense
+    /// ids and with multiples of 3: 2^20 bits, each path's set, and under
+    /// 6% of them set, so that few unshared paths search the shared map.
+    #[test]
+    fn few_bits_are_set() {
+        let empty = CheckedFlat::flatten(&Path::new(), FillRule::NonZero, 1.0).unwrap();
+        for step in [1, 3] {
+            let shared: SharedMap = (0..35_876)
+                .map(|i| (step * i, (FlatId(0), *empty.figures())))
+                .collect();
+            let table = SharedBits::of(&shared);
+            assert_eq!(table.words.len(), (1 << 20) / 64);
+            assert!(shared.keys().all(|&path| table.may_hold(path)));
+            let set: u32 = table.words.iter().map(|w| w.count_ones()).sum();
+            let share = f64::from(set) / f64::from(1 << 20);
+            assert!(share < 0.06, "ids times {step}: {share} set");
+        }
     }
 }
 
