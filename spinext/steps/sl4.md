@@ -21,3 +21,13 @@ tests, the GPU cases under the lock.
 **Settled here:** the demo's cache stays off by default (section 5), and
 nothing in the demo turns sharing on yet: whether it should is OQ-78, after
 the merge. The merge needs no window code.
+
+## From the review (2026-12-23), for phase 2
+
+- `Flats::request_path`'s doc: turning sharing off and on frees shared flats
+  only. A changed path under an old id needs a new id or `take_all_flats`.
+- Add a unit test of `SharedBits::of` beside it: for 35,876 dense ids, and ids
+  that are multiples of 3, the share of bits set stays under 6% (the reviewer
+  reckoned 3.4%), so a table that always says "maybe" is caught.
+- Every `git diff` is `git --no-pager diff --no-ext-diff`: the plain form opens
+  a window here.
