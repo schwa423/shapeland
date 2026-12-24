@@ -1620,7 +1620,7 @@ pub fn summarize(samples: &[SampleRecord], slow: &SlowThresholds) -> Vec<Summary
             });
             let total: u64 = rows.iter().filter_map(|s| s.process_cpu_ns).sum();
             let p: u64 = rows.iter().filter_map(|s| s.process_p_cpu_ns).sum();
-            (e, (total > 0).then(|| p as f64 / total as f64))
+            (e, (total > 0).then_some(p as f64 / total as f64))
         } else {
             (None, None)
         };
