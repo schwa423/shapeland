@@ -440,3 +440,7 @@ item when he has gone over it. He may undo any of them.
       viewport, and that the design's "misses by 0.03 of an area" is 0.07 (its
       table of panels is right). The step also adapts the two crates that use
       these types, or the tree would not build between c1 and c2.
+- [ ] **One more test line for design/035's step c1** (2026-12-24, branch
+      `spinext-cost`): `spinext-effects/tests/edge_cases/mod.rs` reads an
+      effect's bytes as `charge.bytes()`, or it does not compile. Not in the
+      list D-159 names; what it checks is unchanged.
