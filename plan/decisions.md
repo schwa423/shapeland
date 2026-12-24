@@ -2013,3 +2013,131 @@ He is told both results before the merge.
 He also confirmed the way of working of D-119 and D-137: picks that keep
 the work moving are made without asking, inside the same limits, and every
 one is entered in `plan/walkthrough.md` and gone over with him.
+
+## D-139 — Per-tile: the coverage rule is judged by GPU work at an equal clock (2026-12-24)
+
+One test (Paris, 50,620 shapes, 2048 x 2048, a zoom) ran 3.8% slower with
+the new coverage rule than per-tile with the old one, over the 2% agreed
+beforehand as the end of the new rule. Josh was told that this moves a line
+after it was crossed, that a slower GPU clock is the likely but unproven
+cause, and that the figure at an equal clock (0.79) is rough. He chose to
+compare the GPU's work at an equal clock rather than keep the line or time
+again with the GPU kept busy. The new rule stays a candidate; whether
+per-tile replaces the present path is still open, with the points on memory
+and on the slow frame in pans
+(`research/spinext-per-tile-open-points.md`, sections 2 and 3).
+
+## D-140 — Per-tile: full buffers grow by a quarter (2026-12-24)
+
+Josh chose to let per-tile's two pool buffers grow by a quarter instead of
+doubling, knowing that by calculation Paris at 1280 x 800 falls to 1.02 of
+the present pool's memory and Tiger crossing a detail level at 2048 x 2048
+to 1.71, over the 1.25 agreed, as an exception, and that the first frames
+copy up to three times as much, which is not timed. Before the exception is
+final, the bound on a shape's tiles is counted against what is used.
+
+Tightening that bound as well (about ten lines, 1.31 at best on that row) is
+kept as a later option (OQ-83). Whether coverage can be stored in fewer
+bytes, and how other renderers' memory compares, is studied without hurry
+(`research/spinext-coverage-storage.md`).
+
+## D-141 — Paints placed anywhere: images, linear and radial now, sweep later (2026-12-24)
+
+design/029, question 1, option (a): six integers a paint say where in an
+image each pixel reads; linear and radial gradients are built on that,
+sweep gradients later. Josh knows that stops closer than a pixel can be
+visibly off on one or two pixels, and that a probe comes first and returns
+to him if a gradient pixel costs over 1.5 flat ones. The design's other
+questions are open, so the design as a whole is not approved yet.
+
+## D-142 — Per-tile: large shapes as a grid of pieces, counted first (2026-12-24)
+
+Josh proposed that a large shape is not cut to the guard rectangle but
+divided into coarse squares whose coverage is made when a frame first needs
+it. It is counted before anything is built (`spinext/steps/pt0q.md`);
+cutting only shapes larger than the rectangle
+(`research/spinext-per-tile-open-points.md`, section 3, a) stays as the
+fallback.
+
+## D-143 — Paints: smaller copies of an image come from above; no dither yet (2026-12-24)
+
+design/029, questions 2 and 3, the picks. An image drawn much smaller than
+it is needs a copy within a factor of two of its drawn size, supplied by the
+layer above the renderer. Josh's reason: the higher level is where the
+flexibility belongs (a caller may do something simple, or keep a chain of
+smaller copies made when needed); it may move into the renderer some day.
+
+No dither against bands in long soft gradients now. Before dither is added,
+the state of the art in dither and noise is studied, blue noise and the
+rendering talk on the game "Inside" as starting points; what is found may
+serve the effects as well (OQ-85, `research/spinext-dither.md`).
+
+## D-144 — Paints: the renderer knows screen positions only (2026-12-24)
+
+design/029, questions 4 and 5, option (a) and its point of process. A paint
+is given in screen coordinates; the layer above ties it to a shape by giving
+its place anew each frame, so that moving with the shape and staying with
+the screen both work, under rotation and scale too. The new text of the
+pixel rules is written in step p1, checked by the prototype, and shown to
+Josh before anything merges. With D-141 and D-143 every question of
+design/029 is answered; approval of the design as a whole is asked for
+separately.
+
+## D-145 — Images from outside: both forms designed, the bookkeeping built now (2026-12-24)
+
+design/028, question 4, option (a): images another renderer draws are
+designed in both forms, copied into our image memory and read in place, and
+only the bookkeeping (fences, who uses which image) is built now, with no
+GPU code. Josh added that copying is not feasible for pictures used once,
+such as video: those are read in place, whatever the copy's measured time,
+so a video producer is by itself a reason to build that form. A higher-level
+API may decide by an image's lifetime which form it gets.
+
+The exception to the constant number of GPU steps (one step for every eight
+changed images copied) is asked for again when copying is to be built. The
+design's other questions are open.
+
+## D-146 — design/029 (paints) is approved (2026-12-24)
+
+Josh approved building design/029, gradients and images at any scale and
+rotation, with the picks of D-141, D-143 and D-144, and the changes to the
+protected files its section "What approval covers" names and no others
+(shown to Josh as a table before the answer). The speed probe comes first
+and returns to Josh if a gradient pixel costs over 1.5 flat ones; the new
+text of the pixel rules is shown before anything merges.
+
+## D-147 — Images from outside: the caller waits on the CPU; order is kept (2026-12-24)
+
+design/028, questions 1 and 2, option (a) of each, both open to a later
+change:
+
+- **Who waits:** the caller, on the CPU, before a frame's content is fixed,
+  with that moment pushed as late as possible. Josh expects the likely
+  destination to be (c): the CPU now, the GPU later for trusted producers
+  (OQ-72).
+- **Late content:** order is kept. The long-term shape Josh has in mind is
+  a queue for each layer, of pairs of image and fence, from which the
+  newest ready image is taken, as Fuchsia's display coordinator does
+  (`display/drivers/coordinator/layer.cc`,
+  `Layer::ActivateLatestReadyImage`). Not built now (OQ-86).
+
+## D-148 — Designs 028, 030 and 033 approved; shared levels merge if the timing passes (2026-12-24)
+
+Josh approved four things in one answer, each with the pick put to him, and
+wants to **revisit 1, 3 and 4 later** (`plan/walkthrough.md`):
+
+1. **design/028, images from outside.** Question 3, option (a): the renderer
+   tells the producer from the CPU, once all earlier GPU work has finished,
+   that it may draw into the image again. Built now: the bookkeeping (steps
+   o1 and o2). Copying, with its exception to the constant number of GPU
+   steps, is asked for again before it is built (D-145).
+2. **design/030, when the GPU fails.** Reset in place: the last picture
+   stays, the failing call returns an error, all that the GPU held is
+   dropped, the application draws again.
+3. **design/033, less CPU work.** Its picks: both steps, each kept only by its
+   rule (the first: at least 2 ms on Paris zooming back in to a held level);
+   the one frozen builder used by tests that the second step changes.
+4. **design/027 with design/032 on top** is merged without asking again if the
+   automatic form, as mended, is judged no slower in its next timing. He was
+   told that one main row was never officially judged, though three runs
+   agree on about 40% less.

@@ -193,55 +193,96 @@ impl Grown {
 ///
 /// If the buffer is too short.
 pub(crate) fn write_at<T: Plain>(buffer: &Buffer, offset: usize, values: &[T]) {
-    let bytes = bytes_of(values);
-    assert!(
-        offset + bytes.len() <= buffer.length(),
-        "bytes {offset}..{} of a buffer of {}",
-        offset + bytes.len(),
-        buffer.length()
-    );
-    // SAFETY: shared storage holding `offset + bytes.len()` bytes
-    // (checked above, and every buffer the CPU writes is shared), used by
-    // no pending GPU work (the callers wait for any that used it) and
-    // covered by no Rust reference; `bytes` is a distinct allocation.
-    unsafe {
-        core::ptr::copy_nonoverlapping(
-            bytes.as_ptr(),
-            buffer.contents().as_ptr().cast::<u8>().add(offset),
-            bytes.len(),
-        );
-    }
+    MappedMut::of(buffer).write(offset, values);
 }
 
-/// Writes `n` values at byte `offset` of `buffer`, the `k`th being
-/// `value(k)`, straight into its mapped storage.
+/// A shared buffer's mapped storage for writing, with its length and base
+/// address taken once: for the callers that write a table a row at a
+/// time. Every write is checked against the length.
 ///
-/// # Panics
-///
-/// If the buffer is too short.
-pub(crate) fn write_each<T: Plain>(
-    buffer: &Buffer,
-    offset: usize,
-    n: usize,
-    mut value: impl FnMut(usize) -> T,
-) {
-    let end = n
-        .checked_mul(size_of::<T>())
-        .and_then(|bytes| bytes.checked_add(offset))
-        .expect("a range within usize");
-    assert!(
-        end <= buffer.length(),
-        "bytes {offset}..{end} of a buffer of {}",
-        buffer.length()
-    );
-    let at = buffer.contents().as_ptr().cast::<u8>();
-    for k in 0..n {
-        // SAFETY: shared storage holding `end` bytes (checked above, and
-        // every buffer the CPU writes is shared), used by no pending GPU
-        // work (the callers wait for any that used it) and covered by no
-        // Rust reference; the store is unaligned, so any offset will do.
+/// It stands for an exclusive borrow of the bytes. Over a buffer the
+/// compiler does not enforce that, since Metal's buffers are shared
+/// objects and [`MappedMut::of`] can only borrow one shared; two over one
+/// buffer are sound, as each holds a pointer and makes no reference.
+pub(crate) struct MappedMut<'a> {
+    at: *mut u8,
+    len: usize,
+    storage: core::marker::PhantomData<&'a mut [u8]>,
+}
+
+impl<'a> MappedMut<'a> {
+    /// The storage of `buffer`: shared, and at each write used by no
+    /// pending GPU work (the callers wait for any that used it).
+    pub(crate) fn of(buffer: &'a Buffer) -> Self {
+        Self {
+            at: buffer.contents().as_ptr().cast::<u8>(),
+            len: buffer.length(),
+            storage: core::marker::PhantomData,
+        }
+    }
+
+    /// The bytes of `bytes` as storage, for the tests.
+    #[cfg(test)]
+    fn of_bytes(bytes: &'a mut [u8]) -> Self {
+        Self {
+            at: bytes.as_mut_ptr(),
+            len: bytes.len(),
+            storage: core::marker::PhantomData,
+        }
+    }
+
+    /// Panics unless `bytes` bytes at byte `offset` lie in the storage.
+    fn check(&self, offset: usize, bytes: usize) {
+        let end = offset.checked_add(bytes).expect("a range within usize");
+        assert!(
+            end <= self.len,
+            "bytes {offset}..{end} of a buffer of {}",
+            self.len
+        );
+    }
+
+    /// Writes `values` at byte `offset`.
+    ///
+    /// # Panics
+    ///
+    /// If the storage is too short.
+    pub(crate) fn write<T: Plain>(&mut self, offset: usize, values: &[T]) {
+        let bytes = bytes_of(values);
+        self.check(offset, bytes.len());
+        // SAFETY: `at` is the base of `len` bytes of storage that lives
+        // for `'a`, holding `offset + bytes.len()` of them (checked
+        // above): a shared buffer's (every buffer the CPU writes is
+        // shared), used by no pending GPU work (the callers wait for any
+        // that used it) and covered by no Rust reference, or a slice
+        // borrowed mutably; `bytes` is a distinct allocation.
         unsafe {
-            core::ptr::write_unaligned(at.add(offset + k * size_of::<T>()).cast::<T>(), value(k));
+            core::ptr::copy_nonoverlapping(bytes.as_ptr(), self.at.add(offset), bytes.len());
+        }
+    }
+
+    /// Writes `n` values at byte `offset`, the `k`th being `value(k)`.
+    ///
+    /// # Panics
+    ///
+    /// If the storage is too short.
+    pub(crate) fn write_each<T: Plain>(
+        &mut self,
+        offset: usize,
+        n: usize,
+        mut value: impl FnMut(usize) -> T,
+    ) {
+        let bytes = n.checked_mul(size_of::<T>()).expect("a range within usize");
+        self.check(offset, bytes);
+        for k in 0..n {
+            // SAFETY: as in `write`, the value's bytes lying within the
+            // range checked above; the store is unaligned, so any offset
+            // will do.
+            unsafe {
+                core::ptr::write_unaligned(
+                    self.at.add(offset + k * size_of::<T>()).cast::<T>(),
+                    value(k),
+                );
+            }
         }
     }
 }
@@ -252,7 +293,7 @@ pub(crate) fn write_each<T: Plain>(
 ///
 /// If the buffer is too short.
 pub(crate) fn fill_at<T: Plain>(buffer: &Buffer, offset: usize, n: usize, value: T) {
-    write_each(buffer, offset, n, |_| value);
+    MappedMut::of(buffer).write_each(offset, n, |_| value);
 }
 
 /// Writes `bytes` bytes of 0 at byte `offset` of `buffer`.
@@ -1851,5 +1892,77 @@ mod tests {
             u32::from_ne_bytes(bytes[12..].try_into().expect("four bytes"))
         );
         let _: u32 = m.read(13);
+    }
+
+    /// `MappedMut` writes the bytes of each value at its offset, aligned
+    /// or not, and no other byte: rows and runs of rows at seeded offsets
+    /// against a copy written through slices, the last row that fits
+    /// among them, and an empty write at the end.
+    #[test]
+    fn mapped_mut_writes_as_a_slice_copy() {
+        const ROW: usize = size_of::<BatchItem>();
+        let mut got = seeded_bytes(4099);
+        let mut want = got.clone();
+        let len = got.len();
+        let mut rng = 0x2545_f491_4f6c_dd1d_u64;
+        let mut table = MappedMut::of_bytes(&mut got);
+        for step in 0..300u32 {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            let n = (rng >> 40) as usize % 5;
+            let rows: Vec<BatchItem> = (0..n as u32)
+                .map(|k| BatchItem {
+                    segment: step ^ rng as u32,
+                    first: step + k,
+                })
+                .collect();
+            let at = match step {
+                0 => len - n * ROW,
+                _ => rng as usize % (len - n * ROW + 1),
+            };
+            if step % 2 == 0 {
+                table.write(at, &rows);
+            } else {
+                table.write_each(at, n, |k| rows[k]);
+            }
+            want[at..at + n * ROW].copy_from_slice(bytes_of(&rows));
+        }
+        table.write(len - ROW, &[BatchItem::default()]);
+        want[len - ROW..].fill(0);
+        table.write::<u32>(len, &[]);
+        assert!(got == want, "the storage after the writes");
+    }
+
+    /// A row written past the storage panics as `write_at`'s does, one
+    /// byte past the last row that fits.
+    #[test]
+    #[should_panic(expected = "bytes 13..17 of a buffer of 16")]
+    fn mapped_mut_refuses_a_write_past_the_storage() {
+        let mut bytes = seeded_bytes(16);
+        let mut m = MappedMut::of_bytes(&mut bytes);
+        m.write(12, &[1u32]);
+        m.write(13, &[1u32]);
+    }
+
+    /// So does a run whose last value alone is past it, before any value
+    /// is made.
+    #[test]
+    #[should_panic(expected = "bytes 4..20 of a buffer of 16")]
+    fn mapped_mut_refuses_a_run_past_the_storage() {
+        let mut bytes = seeded_bytes(16);
+        let mut m = MappedMut::of_bytes(&mut bytes);
+        m.write_each(4, 3, |k| k as u32);
+        m.write_each(4, 4, |_| -> u32 {
+            panic!("a value made for a refused run")
+        });
+    }
+
+    /// And an offset whose end wraps.
+    #[test]
+    #[should_panic(expected = "a range within usize")]
+    fn mapped_mut_refuses_an_end_past_usize() {
+        let mut bytes = seeded_bytes(16);
+        MappedMut::of_bytes(&mut bytes).write(usize::MAX - 1, &[1u32]);
     }
 }

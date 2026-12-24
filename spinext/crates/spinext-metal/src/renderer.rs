@@ -121,8 +121,8 @@ use spinext_core::{
 };
 
 use crate::batch::{
-    Arg, ChainInput, ChainScratch, GpuPool, Grown, POOL_START, TABLE_ALIGN, encode_emit,
-    encode_emit_after, encode_sort_reduce, fill_at, read_one, write_at, write_each,
+    Arg, ChainInput, ChainScratch, GpuPool, Grown, MappedMut, POOL_START, TABLE_ALIGN, encode_emit,
+    encode_emit_after, encode_sort_reduce, read_one, write_at,
 };
 use crate::flat::{
     FlatChainPlan, FlatFill, FlatLayout, ItemBuffers, QueuedFlat, UnreadWords, cut_flat_chains,
@@ -2168,23 +2168,22 @@ impl MetalRenderer {
         let mut uploaded = 0u64;
         for chain in &plan.chains {
             let at = chain.at;
+            let mut segments_table = MappedMut::of(&tables.segments);
+            let mut fill_of_table = MappedMut::of(&tables.fill_of);
+            let mut cell_runs_table = MappedMut::of(&tables.cell_runs);
+            let mut fills_table = MappedMut::of(&tables.fills);
             // The chain's segments, cell runs and row words before the fill.
             let (mut s, mut runs, mut row_base) = (0usize, 0usize, 0u32);
             for (local, &n) in plan.chained[chain.fills.clone()].iter().enumerate() {
                 let q = &self.queue[n];
                 let segments = &self.queue_segments[q.first..q.first + q.len];
-                write_at(
-                    &tables.segments,
-                    at.segments + size_of::<Segment>() * s,
-                    segments,
-                );
-                fill_at(&tables.fill_of, at.fill_of + 4 * s, q.len, local as u32);
+                segments_table.write(at.segments + size_of::<Segment>() * s, segments);
+                fill_of_table.write_each(at.fill_of + 4 * s, q.len, |_| local as u32);
                 // The fill's cell runs, renumbered to the chain's segments.
                 let base = s as u32;
                 let fill_runs =
                     &self.queue_cell_runs[q.cell_runs_first..q.cell_runs_first + q.cell_runs_len];
-                write_each(
-                    &tables.cell_runs,
+                cell_runs_table.write_each(
                     at.cell_runs + size_of::<BatchItem>() * runs,
                     fill_runs.len(),
                     |k| BatchItem {
@@ -2204,11 +2203,7 @@ impl MetalRenderer {
                     rule: q.rule,
                     reserved0: 0,
                 };
-                write_at(
-                    &tables.fills,
-                    at.fills + size_of::<BatchFill>() * local,
-                    &[fill],
-                );
+                fills_table.write(at.fills + size_of::<BatchFill>() * local, &[fill]);
                 s += q.len;
                 runs += q.cell_runs_len;
                 row_base += q.rows + 1;
@@ -2257,17 +2252,19 @@ impl MetalRenderer {
             size_of::<FlatRow>() * rows.max(1),
             created,
         );
+        let mut rows_out = MappedMut::of(&rows_table);
         let layout = flat_rows(&self.flat.queue, &lens, self.flat.reserve, |r, row| {
             assert!(
                 u64::from(row.ends_base) + u64::from(row.subpaths) <= arena_words
                     && row.ends_base == row.arena_base + 2 * row.segments,
                 "internal error: a flat row's path past the arena's {arena_words} words"
             );
-            write_at(&rows_table, size_of::<FlatRow>() * r as usize, &[row]);
+            rows_out.write(size_of::<FlatRow>() * r as usize, &[row]);
         });
         let mut bytes = (size_of::<FlatRow>() * layout.rows as usize) as u64;
         let mut offsets = Vec::with_capacity(plan.flat.len());
         for ((chain, at), laid) in plan.flat.iter().zip(&layout.chains) {
+            let mut fills_table = MappedMut::of(&tables.fills);
             let mut row_base = 0u32;
             for (local, n) in chain.fills.clone().enumerate() {
                 let b = self.flat.queue[n].bounds;
@@ -2281,11 +2278,7 @@ impl MetalRenderer {
                     rule: self.flat.queue[n].rule,
                     reserved0: 0,
                 };
-                write_at(
-                    &tables.fills,
-                    at.fills + size_of::<BatchFill>() * local,
-                    &[fill],
-                );
+                fills_table.write(at.fills + size_of::<BatchFill>() * local, &[fill]);
                 row_base += b.rows + 1;
             }
             debug_assert_eq!(row_base, chain.row_words);

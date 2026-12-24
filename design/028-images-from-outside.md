@@ -1,5 +1,5 @@
 # 028 — Images from outside: texels somebody else writes
-Status: In review
+Status: Approved (2026-12-24)
 Answers: OQ-64; OQ-65 parts (2) and (3). Supplies what OQ-69 and
 design/029 ask of images (a content version that says where). Bears on
 OQ-32, OQ-1, OQ-71. Basis: D-130, D-131; design/024 (sections 2, 3, 5;

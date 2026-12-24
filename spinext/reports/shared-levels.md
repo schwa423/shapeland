@@ -115,3 +115,26 @@ timed frame (`_T`); the timed frames themselves have no count.
   flattening, checking, uploading and inserting. Whether the arena compacted:
   design/027 asks for `arena_log`, and no file has it. `early_cpu`, which
   would include a compaction, is 0.80 and 0.83 ms, so none is seen to be saved.
+
+## The automatic form (design/032), first judged run
+
+2026-12-24, 05:22 to 06:32 PST; `1f747ae` (the form as built, sharing asked
+for by the caller) against `0f95c5f` (the layer finds straight shapes itself);
+16 runs a side, `reports/data/sl4-a3`. `frame_wall`, Paris 1280 x 800:
+
+| Row | As built, ms | Automatic, ms | Ratio [interval] | Verdict |
+|---|---|---|---|---|
+| `out-cold` | 59.52 | 60.71 | 1.020 [1.013, 1.024] | established slower |
+| `out-seen` | 42.80 | 43.14 | 1.008 [1.005, 1.010] | not established |
+| `in-cold` | 31.14 | 30.96 | 0.994 [0.953, 1.000] | not established |
+| `zoom` | 25.35 | 25.72 | 1.015 [0.990, 1.043] | not established |
+
+- **One row is slower, by 1.2 ms, all of it CPU work before the render**
+  (`prepare_wall` 53.33 to 54.50). design/032 accepts no slower row, and D-66
+  asks for a second run before a row counts: **not accepted yet, to be
+  repeated**.
+- The other rows of `shared-levels` and every judged row of `bench-second` are
+  not slower. Four `bench-second` rows read drift and are timed again with the
+  repeat: Paris 1280 `rotate` and `crossing-back-out`, Paris 2048 `fracpan` and
+  `crossing-in`.
+- `out-cold` flattens the most shapes at once of the four (35,860 paths).

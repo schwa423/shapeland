@@ -171,18 +171,18 @@ item when he has gone over it. He may undo any of them.
 
 ## Waiting for him
 
-- [ ] **design/028, images from outside** (`design/028-images-from-outside.md`,
+- [ ] **design/028, images from outside: questions 1, 2, 4 answered (D-145, D-147), 3 is open** (`design/028-images-from-outside.md`,
       reviewed twice): a producer hands over an image with a ready point
       and gets it back when Spinext is done; the queue never waits. Four
       questions, each with a pick. It asks for one exception to
       design/024's prediction that an image copy takes one dispatch.
 
-- [ ] **design/029, paints** (`design/029-paints.md`, reviewed twice):
+- [x] **design/029, paints: approved 2026-12-24 (D-146)** (`design/029-paints.md`, reviewed twice):
       linear and radial gradients, and images at any position, scale and
       rotation. Five questions, each with a pick, at its end. Nothing is
       built before he approves; speed is not measured.
 
-- [ ] **Per-tile's three open points** (`research/spinext-per-tile-open-points.md`).
+- [ ] **Per-tile's three open points** (`research/spinext-per-tile-open-points.md`). **Points 1 and 2 decided 2026-12-24 (D-139, D-140); 3 is open.**
       The new rule's 4% on Paris 2048 looks like the GPU lowering its own
       clock because the rule gives it less to do. **Confirmed on 2026-12-23
       in a second set of recordings, by a rule fixed beforehand** (the
@@ -294,12 +294,17 @@ item when he has gone over it. He may undo any of them.
   the panels may take.
 - [ ] **design/031, the next zoom level prepared ahead** (in review): eight
   questions with picks. A frame's spare time flattens the level the zoom is
-  heading for, so crossing it costs less. Comes with its first measurement
-  (`ahead0-2`), which can end it.
+  heading for, so crossing it costs less. Its first measurement passed both
+  rules (`spinext/reports/level-ahead-probe.md`): 74.1 ms today, 50.0 with the
+  shapes flattened ahead, 24.0 with them uploaded too. On top of shared levels
+  it would save 12 to 14 ms on one frame a level in a smooth zoom out, about
+  10 inward, nothing on a jump. Pick: wait until shared levels are merged.
 - [ ] **Frosted glass, small readings** (`steps/e8.md`): content past the
   screen's edge is drawn for the blur, so a panel at the edge does not darken,
   at some cost; the background counts as beneath; a panel inside a blur or
-  inside another panel is refused for now.
+  inside another panel is refused for now. Blurs and shadows
+  beneath a panel are cut at the edge, so a panel close to it is slightly off
+  where one of them crosses it.
 - [ ] **When our own change moves the GPU's clock** (`research/spinext-drift-guard.md`).
   A timing is thrown out when the calibration job beside it changes speed. In
   108 of 1,796 blocks only the GPU's job moved, which never happened when a
@@ -325,3 +330,24 @@ item when he has gone over it. He may undo any of them.
   takes 43 to 44, in three runs out of three (ratios 0.593, 0.578, 0.591), but
   the GPU's clock probe moved each time, so our rule never judged it. The other
   gains are each judged in at least one run (`spinext/reports/shared-levels.md`).
+- [ ] **A test helper's key** (2026-12-24, branch `spinext-sl`, design/032): in
+  the new test `two_entries_in_one_frame` one hand-made request used the same
+  key as the helper's next one, so it now uses 1000. No check changed.
+- [ ] **A test's count of uploads follows design/032** (2026-12-24, branch
+  `spinext-sl`): `counts_follow_the_model` still expected seven shapes to be
+  sent to the GPU again when sharing is switched back on in mid-level. The
+  design keeps them where they are, so the test now expects none. The check is
+  as exact as before.
+- [ ] **Two test edits for frosted glass** (2026-12-24, branch `spinext-e8`):
+  the older tests of the effects allowance counted on four frosted areas a
+  display, and the default is now one (your card 11 decides the final rule), so
+  they set four themselves. A new test read a counter one step too late.
+- [ ] **The third CPU saving kept though two part-of-frame rows read slower
+  twice** (`spinext/reports/cpu-savings-1.md`): whole frames are level or 3%
+  faster; my reading is that only whole frames decide.
+- [ ] **Rounding allowed in the picture check of the cards' timing blocks**
+  (`spinext/steps/fr0.md`): one level of 255 for each shadow lying over
+  another, two more under a blurred panel; at most five.
+- [ ] **To revisit with Josh (D-148):** design/028's give-back from the CPU;
+  design/033, less waiting for the GPU, with its test helper; design/027 and
+  032 merged on timing alone, one main row never officially judged.

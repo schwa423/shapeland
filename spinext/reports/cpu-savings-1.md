@@ -55,9 +55,21 @@ slower, inside the band that counts as no change.
   The same row reads 0.387 in B, so it is unsteady.
 - B: `gpu_gap` of two Paris `crossing-in` rows, by 1 and 3 µs.
 
-None of the three changes touches GPU work. These rows are timed a second
-time before the verdict on C is final.
+None of the three changes touches GPU work.
 
-**Verdict: all three kept.** The gains were measured one at a time and are
-not added up here. The tip with all three is timed against `fe03a13` in the
-next quiet run.
+**C's rows a second time** (`data/cpu1-C-2`, 2026-12-24, 06:32 to 07:17 PST):
+
+- The gain repeats: Paris zooming out to a new level 72.5 to 70.5 ms (0.973)
+  at 1280 x 800 and 77.4 to 74.9 (0.968) at 2048 x 2048.
+- `gpu_frame` of `crossing` at 1280 x 800 is not slower again.
+- **Two rows are slower again**, both at 2048 x 2048 and both parts of a frame:
+  `early_window` of `crossing` (7.3 to 7.5 ms, 1.025) and `gpu_gap` of
+  `crossing-out` (0.05 to 1.5 ms, unsteady: 1.07 to 33 times). The frames they
+  belong to are not: `frame_wall` 0.988 (not established) and 0.968
+  (established faster). `gpu_gap` is time the GPU waits for the CPU.
+- No row of a whole frame is slower in either run.
+
+**Verdict: all three kept**, C because every whole frame is level or faster;
+that two rows for parts of a frame repeat as slower is for the owner to see.
+The gains were measured one at a time and are not added up here. The tip with
+all three is timed against `fe03a13` in the next quiet run.
