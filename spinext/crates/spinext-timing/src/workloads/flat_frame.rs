@@ -71,11 +71,26 @@ enum Engine {
     SimdDefault,
 }
 
+/// A renderer a block times, as [`Frames::make_trace_buffers`] needs it.
+trait Timed: Renderer {
+    /// Makes its worker threads' trace buffers; nothing without workers.
+    fn make_trace_buffers(&self) {}
+}
+
+impl Timed for CpuRenderer {}
+
+impl Timed for SimdRenderer {
+    fn make_trace_buffers(&self) {
+        // The renderer's own method, not this one.
+        SimdRenderer::make_trace_buffers(self);
+    }
+}
+
 impl Engine {
     const ALL: [Engine; 3] = [Engine::Cpu, Engine::Simd1, Engine::SimdDefault];
 
     /// A new renderer of this kind and its worker threads.
-    fn renderer(self) -> (Box<dyn Renderer>, usize) {
+    fn renderer(self) -> (Box<dyn Timed>, usize) {
         match self {
             Engine::Cpu => (Box::new(CpuRenderer::new()), 1),
             Engine::Simd1 => (Box::new(SimdRenderer::with_threads(1)), 1),
@@ -146,7 +161,7 @@ fn pixels_differing(a: &[u8], b: &[u8]) -> usize {
 
 /// A `frame-flat` or `frame-prepare` block's state between frames.
 struct WholeFrames {
-    r: Box<dyn Renderer>,
+    r: Box<dyn Timed>,
     /// The scene's fills at each scale.
     fills: [Vec<Fill>; 2],
     /// The flattened paths (`frame-flat`), or none (`frame-prepare`).
@@ -169,6 +184,10 @@ struct WholeFrames {
 }
 
 impl Frames for WholeFrames {
+    fn make_trace_buffers(&self) {
+        self.r.make_trace_buffers();
+    }
+
     fn setup(&mut self) -> Result<(), String> {
         self.last = None;
         Ok(())

@@ -101,6 +101,15 @@ slice is a diff of this file; a test holds the sites to it both ways
 | `metal` | `measure` | `frame/encode` | `passes` |
 | `metal` | `measure` | `frame/encode/pass` | - |
 | `metal` | `measure` | `frame/submit` | `value` |
+| `simd` | `measure` | `frame/simd_rasterize_all` | `items`, `shared` |
+| `simd` | `measure` | `frame/simd_rasterize_placed_all` | `items` |
+| `simd` | `measure` | `frame/simd_render` | - |
+| `simd` | `measure` | `frame/simd_render/validate` | - |
+| `simd` | `measure` | `frame/simd_render/tables` | `items` |
+| `simd` | `measure` | `frame/simd_render/bin` | `items` |
+| `simd` | `measure` | `frame/simd_render/composite` | `items` |
+| `simd` | `measure` | `frame/simd_render/composite/range` | `first`, `items` |
+| `simd` | `simd worker` | `range` | `first`, `items` |
 | `timing` | `counter` | `rasters_held` | - |
 | `timing` | `counter` | `flats_held` | - |
 | `timing` | `counter` | `flat_bytes_held` | - |
@@ -142,6 +151,27 @@ slice is a diff of this file; a test holds the sites to it both ways
   every band), `encode` with a `pass` a pass (`passes`), and `submit`,
   `value` the render's. Without a damaged tile only `validate`, the
   `flush` and the `submit` of its command buffer.
+- `simd`'s batch calls count their fills in `items`; `shared` is those
+  large enough to be rasterized on the renderer's worker threads, 0
+  without workers. They have no slices of their own, on any track.
+- `simd_render`: `validate` the frame; `tables`, the damaged tile rows and
+  the frame's tables; `bin`, the instances listed by tile row (`items` of
+  both is the frame's instances); `composite`, the damaged tile rows
+  (`items`) composited. Without a damaged tile it ends with `tables`.
+- `range` is a run of consecutive damaged tile rows that one thread took:
+  `first` is the first one's place among the damaged ones, `items` their
+  number. The ranges of a render lie within the time of its `composite`
+  and hold each of its rows once. With worker threads they are on the
+  workers' tracks, all named `simd worker`, as many as the thread pool
+  chose: a few a thread, more as idle threads take work from others, often
+  nearly one a row, never more. With one thread there is one, under
+  `composite`.
+- The harness has the workers' buffers made before the warm-up of a block
+  that times `simd` (`SimdRenderer::make_trace_buffers`), so no traced
+  frame holds that time. Renderers it does not time, such as those of the
+  pixel checks, get none. A worker nobody asked makes its buffer before its
+  first `range` of the session, without a slice of its own: that
+  `composite` is longer by it.
 - `frame`'s self time holds what no slice covers: the host's reads and, in
   the blocks without `render_call` and `wait`, the waits and the calls'
   parts outside the renderer's slices.

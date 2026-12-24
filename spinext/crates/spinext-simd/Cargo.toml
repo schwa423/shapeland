@@ -12,6 +12,8 @@ authors.workspace = true
 
 [dependencies]
 spinext-core.workspace = true
+# The trace recorder its sites write to (design/021).
+spinext-trace.workspace = true
 rayon.workspace = true
 
 [dev-dependencies]

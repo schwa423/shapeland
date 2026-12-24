@@ -774,6 +774,12 @@ impl TextFrames {
 /// `setup`: work before a frame that is no part of it. `frame`: frame f
 /// as the module says, timed, f one more each time.
 impl Frames for TextFrames {
+    fn make_trace_buffers(&self) {
+        if let Engine::Simd(r, _) = &self.engine {
+            r.make_trace_buffers();
+        }
+    }
+
     fn setup(&mut self) -> Result<(), String> {
         self.last = None;
         let scrolls = matches!(

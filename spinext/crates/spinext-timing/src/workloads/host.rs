@@ -68,6 +68,11 @@ pub(super) trait Frames {
     }
     /// One frame or sample.
     fn frame(&mut self) -> Result<FrameOut, String>;
+    /// Makes the trace buffers of the worker threads of the renderer the
+    /// block times, so that no traced frame does (design/021, section 3).
+    /// Called once in a traced run, before the warm-up. Nothing (the
+    /// default) for a renderer without such threads.
+    fn make_trace_buffers(&self) {}
     /// What the last frame left to present: the target buffer it
     /// rendered into, complete, and `cpu`'s pixels for the same frame.
     /// `None` (the default) for frames that present nothing.
@@ -472,9 +477,11 @@ impl Host<'_> {
         Ok(items.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
     }
 
-    /// Runs one block: the profile for its period, the probe before, the
-    /// warm-up and `samples` timed frames at `pace`, the probe after, the
-    /// profile read back, the standard policy again. `items` are the
+    /// Runs one block: in a traced run its workers' buffers
+    /// ([`Frames::make_trace_buffers`]), the profile for its period, the
+    /// probe before, the warm-up and `samples` timed frames at `pace`, the
+    /// probe after, the profile read back, the standard policy again.
+    /// `items` are the
     /// block's items so far (its pixel check); the host's are appended
     /// ([`BlockResult::items`] names them all).
     ///
@@ -502,6 +509,9 @@ impl Host<'_> {
         self.ensure_probe(device)?;
         if let Some(t) = self.tracer.as_mut().filter(|t| t.blocks.is_empty()) {
             t.clocks(read_clocks(device));
+        }
+        if self.tracer.is_some() {
+            frames.make_trace_buffers();
         }
         let period_ns = match pace {
             Pace::B2b | Pace::Display { .. } => self.display_period_ns,
