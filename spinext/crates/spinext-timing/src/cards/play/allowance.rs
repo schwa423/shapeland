@@ -1,0 +1,99 @@
+// Copyright 2026 the Shapeland Authors
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! The panel's blur and the cards' shadows hold no more than the display's
+//! allowance together, scratch included.
+
+use spinext_cpu::CpuRenderer;
+use spinext_effects::CpuPasses;
+
+use super::*;
+use crate::cards::Motion;
+use crate::cards::shadow::RoundRect;
+
+/// Makes every card a square of `side` pixels that stands still, whose
+/// shadow, of sigma 1, has an image of `side` + 6 texels a side.
+fn resize(player: &mut Player, side: f64) {
+    for card in &mut player.cards.still {
+        card.motion = Motion::Rest;
+        card.position = [40.0, 40.0];
+        card.outline = RoundRect {
+            size: [side; 2],
+            radius: 0.0,
+        };
+        card.shadow.caster = card.outline;
+        card.shadow.offset = [0.0; 2];
+        card.shadow.sigma = 1.0;
+        card.shadow_opacity = 255;
+    }
+}
+
+/// Builds a frame with `panel` in it, and gives the bytes that the shadows'
+/// images, the levels of the panel's blur and the scratch then have.
+fn show(player: &mut Player, on: &mut dyn Passes, panel: &Panel) -> [u64; 3] {
+    player.build_with(on, 0, panel).unwrap();
+    player.release(on.renderer()).unwrap();
+    let levels = player.blurs().unwrap().bytes();
+    [player.shadows.bytes(), levels, on.log().scratch_bytes]
+}
+
+/// While the panel is hidden the shadows grow, until there is no room for
+/// the scratch, for one level and for the other. In the frame that shows
+/// the panel again they are hidden, and then sigma falls while they are
+/// drawn. What is drawn has its bytes, and what is hidden keeps only what
+/// that leaves.
+///
+/// Catches: scratch not counted, or kept while a level goes; the levels
+/// measured against the shadows as they were before the frame; an image's
+/// rounding not counted; scratch of a larger sigma kept beside a drawn
+/// panel.
+#[test]
+fn the_hidden_make_room_for_the_drawn() {
+    let size = SurfaceSize::new(256, 256);
+    let mut r = CpuRenderer::new();
+    let mut passes = CpuPasses::new();
+    let on = &mut passes.on(&mut r);
+    let mut player = Player::with_panel(on, size).unwrap();
+    player.limits.display_areas = 1;
+    let allowance = 4 * 256 * 256;
+    let shown = player.cards.panel(0);
+    let mut hidden = shown.clone();
+    hidden.opacity = 0;
+
+    // Sigma 2.4 over 80 by 71 pixels, m = 0, reach 8. Level one is 98 by 89
+    // texels in an image of 112 by 96, level two 114 by 105 in one of 144
+    // by 128, and the first direction 98 by 105.
+    let [one, two, scratch] = [4 * 112 * 96, 4 * 144 * 128, 8 * 98 * 105];
+    let few = 15 * 10 * 10;
+    resize(&mut player, 4.0);
+    assert_eq!(show(&mut player, on, &shown), [few, one + two, scratch]);
+    // Nothing else changes: all that was held fits, and stays.
+    assert_eq!(show(&mut player, on, &hidden), [few, one + two, scratch]);
+
+    // At 104 there is room for both regions, but not for their images.
+    for (side, levels) in [(94u32, one + two), (104, one), (130, 0)] {
+        resize(&mut player, f64::from(side - 6));
+        let images = 15 * u64::from(side * side);
+        assert!(images + levels <= allowance);
+        let held = show(&mut player, on, &hidden);
+        assert_eq!(held, [images, levels, 0], "{side}");
+        assert_eq!(player.counts().shadows, 15);
+    }
+
+    for card in &mut player.cards.still {
+        card.shadow_opacity = 0;
+    }
+    // Three images of 130 by 130 fit beside the panel.
+    let held = show(&mut player, on, &shown);
+    assert_eq!(held, [3 * 130 * 130, one + two, scratch]);
+
+    // Sigma 1 needs 59,840 bytes of scratch, which would fit.
+    let mut sharper = shown.clone();
+    sharper.sigma = 1.0;
+    resize(&mut player, 78.0);
+    let [images, levels, scratch] = show(&mut player, on, &sharper);
+    assert_eq!([images, scratch], [15 * 84 * 84, 0]);
+    assert!(levels > 0, "the panel is drawn");
+    assert!(images + levels <= allowance, "{images} and {levels}");
+    player.close_on(on).unwrap();
+}

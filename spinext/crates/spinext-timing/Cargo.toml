@@ -31,6 +31,9 @@ spinext-retain = { path = "../spinext-retain" }
 # The rules of the scene `cards`' shadows (design/022, step e5): pure logic
 # of this workspace.
 shapeland-effects = { path = "../../../crates/effects" }
+# The passes of the scene `cards`' blurred panel and of its shadows on the
+# GPU (design/022, step e6).
+spinext-effects = { path = "../spinext-effects" }
 libc = "0.2"
 objc2 = { version = "0.6", default-features = false, features = ["std"] }
 objc2-foundation = { version = "0.3", default-features = false, features = [

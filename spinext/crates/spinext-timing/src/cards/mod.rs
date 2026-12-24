@@ -9,12 +9,12 @@
 //! - This module: what is where in a frame, from the frame's number alone.
 //! - [`shadow`]: which shadows are drawn, what of them is kept, and the
 //!   items they are drawn as.
-//! - `coverage`: the closed form their images are computed by.
+//! - [`panel`]: the blurred panel in front of them (step e6).
 //! - [`play`]: the scene on a renderer.
 //!
 //! [`RATE`] frames are a second, whatever the display shows of them.
 
-mod coverage;
+pub mod panel;
 pub mod play;
 pub mod shadow;
 

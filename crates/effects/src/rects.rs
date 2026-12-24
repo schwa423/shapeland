@@ -65,21 +65,23 @@ pub(crate) fn rounded_out([x0, y0, x1, y1]: [f64; 4]) -> PixelRect {
 /// A set of cells (pixels or texels), as rects of which no two overlap and
 /// none is empty.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Region(Vec<PixelRect>);
+pub struct Region(Vec<PixelRect>);
 
 impl Region {
     /// The cells of one rect.
-    pub(crate) fn of(rect: PixelRect) -> Self {
+    pub fn of(rect: PixelRect) -> Self {
         let mut region = Self::default();
         region.add(rect);
         region
     }
 
-    pub(crate) fn rects(&self) -> &[PixelRect] {
+    /// Its rects.
+    pub fn rects(&self) -> &[PixelRect] {
         &self.0
     }
 
-    pub(crate) fn into_rects(self) -> Vec<PixelRect> {
+    /// Its rects.
+    pub fn into_rects(self) -> Vec<PixelRect> {
         self.0
     }
 
@@ -88,7 +90,8 @@ impl Region {
         self.0.iter().map(|r| r.area()).sum()
     }
 
-    pub(crate) fn add(&mut self, rect: PixelRect) {
+    /// Adds the cells of `rect`.
+    pub fn add(&mut self, rect: PixelRect) {
         if self.0.iter().any(|r| r.contains(rect)) || rect.is_empty() {
             return;
         }
@@ -96,7 +99,8 @@ impl Region {
         self.0.push(rect);
     }
 
-    pub(crate) fn remove(&mut self, rect: PixelRect) {
+    /// Removes the cells of `rect`.
+    pub fn remove(&mut self, rect: PixelRect) {
         self.0 = self.0.iter().flat_map(|r| without(*r, rect)).collect();
     }
 

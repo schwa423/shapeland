@@ -31,7 +31,8 @@
 //! renderer, from rasters of its own rather than the stage's. Space
 //! stops and starts its time; it has no view to move. The scene `cards`
 //! ([`crate::cards`]) plays in the same way; on a target that holds its last
-//! frame it draws only what differs.
+//! frame it draws only what differs. Its shadows' images and its blurred
+//! panel are made by the passes of `spinext-effects`: on `metal` the GPU's.
 //!
 //! The demo reads no other process's state and writes no file (D-41).
 
@@ -46,8 +47,8 @@ use objc2_core_foundation::CGSize;
 use objc2_metal::{MTLBuffer, MTLCreateSystemDefaultDevice, MTLDevice, MTLResourceOptions};
 use objc2_quartz_core::CAMetalLayer;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use spinext_core::flat_renderer::FlatRenderer;
 use spinext_core::{Frame, SurfaceSize, Target, TileSize};
+use spinext_effects::{CpuPasses, MetalPasses, Passes};
 use spinext_metal::metal::{Buffer, Device};
 use spinext_metal::renderer::testing::Hooks;
 use winit::application::ApplicationHandler;
@@ -371,54 +372,92 @@ const _: () = assert!(RATE == cards::RATE);
 /// every call must be given.
 enum Player {
     Meadow(Box<meadow::play::Player>),
-    Cards(Box<cards::play::Player>),
+    Cards(Box<cards::play::Player>, CardPasses),
+}
+
+/// The passes of the cards' effects, for the kind of renderer they are on.
+enum CardPasses {
+    /// `cpu` and `simd`.
+    Cpu(CpuPasses),
+    Metal(Box<MetalPasses>),
+}
+
+impl CardPasses {
+    fn new(r: &mut DemoRenderer) -> Result<CardPasses, String> {
+        let DemoRenderer::Metal(r) = r else {
+            return Ok(CardPasses::Cpu(CpuPasses::new()));
+        };
+        let mut passes = MetalPasses::new(r)?;
+        passes.set_timed(true);
+        Ok(CardPasses::Metal(Box::new(passes)))
+    }
+
+    /// Calls `f` with the passes on `r`, the renderer they were made for.
+    fn on<T>(
+        &mut self,
+        r: &mut DemoRenderer,
+        f: impl FnOnce(&mut dyn Passes) -> Result<T, String>,
+    ) -> Result<T, String> {
+        match (self, r) {
+            (CardPasses::Metal(passes), DemoRenderer::Metal(r)) => f(&mut passes.on(r)),
+            (CardPasses::Metal(_), _) => Err("the passes of another renderer".into()),
+            (CardPasses::Cpu(passes), r) => f(&mut passes.on(r.renderer())),
+        }
+    }
 }
 
 impl Player {
     /// The scene of `source`, the cards or else the meadow, on `r`.
-    fn new(source: Source, r: &mut dyn FlatRenderer, size: SurfaceSize) -> Result<Player, String> {
+    fn new(source: Source, r: &mut DemoRenderer, size: SurfaceSize) -> Result<Player, String> {
         Ok(match source {
-            Source::Cards => Player::Cards(Box::new(cards::play::Player::new(r, size)?)),
-            _ => Player::Meadow(Box::new(meadow::play::Player::new(r, size)?)),
+            Source::Cards => {
+                let mut passes = CardPasses::new(r)?;
+                let cards = passes.on(r, |on| cards::play::Player::with_panel(on, size))?;
+                Player::Cards(Box::new(cards), passes)
+            }
+            _ => Player::Meadow(Box::new(meadow::play::Player::new(r.flat(), size)?)),
         })
     }
 
     /// Frame `f`, whose damage is relative to the last frame built unless
     /// [`Self::redraw`] came between.
-    fn build(&mut self, r: &mut dyn FlatRenderer, f: u64) -> Result<&Frame, String> {
+    fn build(&mut self, r: &mut DemoRenderer, f: u64) -> Result<&Frame, String> {
         match self {
-            Player::Meadow(p) => p.build(r, f),
-            Player::Cards(p) => p.build(r, f),
+            Player::Meadow(p) => p.build(r.flat(), f),
+            Player::Cards(p, passes) => {
+                passes.on(r, |on| p.build_on(on, f).map(|_| ()))?;
+                Ok(p.frame())
+            }
         }
     }
 
     /// Makes the next frame's damage all of the surface, as the meadow's
     /// always is.
     fn redraw(&mut self) {
-        if let Player::Cards(p) = self {
+        if let Player::Cards(p, _) = self {
             p.redraw();
         }
     }
 
     /// Releases what a frame no longer needs: after its render.
-    fn release(&mut self, r: &mut dyn FlatRenderer) -> Result<(), String> {
+    fn release(&mut self, r: &mut DemoRenderer) -> Result<(), String> {
         match self {
-            Player::Meadow(p) => p.release(r),
-            Player::Cards(p) => p.release(r),
+            Player::Meadow(p) => p.release(r.flat()),
+            Player::Cards(p, _) => p.release(r.renderer()),
         }
     }
 
     /// Frame `f` drawn into `target`, which holds the last one.
     fn draw(
         &mut self,
-        r: &mut dyn FlatRenderer,
+        r: &mut DemoRenderer,
         f: u64,
         tile: TileSize,
         target: &mut Target,
     ) -> Result<(), String> {
         match self {
-            Player::Meadow(p) => p.draw(r, f, tile, target),
-            Player::Cards(p) => p.draw(r, f, tile, target),
+            Player::Meadow(p) => p.draw(r.flat(), f, tile, target),
+            Player::Cards(p, passes) => passes.on(r, |on| p.draw_on(on, f, tile, target)),
         }
     }
 
@@ -426,15 +465,37 @@ impl Player {
     fn made(&self) -> usize {
         match self {
             Player::Meadow(p) => p.made(),
-            Player::Cards(p) => p.counts().rasters_made as usize,
+            Player::Cards(p, _) => p.counts().rasters_made as usize,
+        }
+    }
+
+    /// The GPU's time for the passes since the last call, which waits for
+    /// those still running; an error if one failed.
+    fn pass_seconds(&mut self) -> Result<f64, String> {
+        match self {
+            Player::Cards(_, CardPasses::Metal(passes)) => {
+                Ok(passes.take_times()?.iter().map(|t| t.gpu_seconds).sum())
+            }
+            _ => Ok(0.0),
+        }
+    }
+
+    /// After a frame that failed, wherever it did: the next one is drawn
+    /// whole and trusts no effect made so far. The error to tell of is the
+    /// frame's.
+    fn start_over(&mut self, r: &mut DemoRenderer) {
+        self.redraw();
+        let _ = self.pass_seconds();
+        if let Player::Cards(p, passes) = self {
+            let _ = passes.on(r, |on| p.drop_kept_on(on));
         }
     }
 
     /// Releases everything it holds on `r`.
-    fn close(self, r: &mut dyn FlatRenderer) -> Result<(), String> {
+    fn close(self, r: &mut DemoRenderer) -> Result<(), String> {
         match self {
-            Player::Meadow(p) => p.close(r),
-            Player::Cards(p) => p.close(r),
+            Player::Meadow(p) => p.close(r.flat()),
+            Player::Cards(p, mut passes) => passes.on(r, |on| p.close_on(on)),
         }
     }
 }
@@ -444,6 +505,9 @@ struct Playing {
     /// The scene with what it holds on the stage's renderer; `None` before
     /// the first frame on it.
     player: Option<Player>,
+    /// Whether the scene could not be made on that renderer: it is not
+    /// tried again there.
+    is_lost: bool,
     /// The last frame's number.
     frame: u64,
     /// The time frame 0 would have been shown at, host seconds; `None`
@@ -457,6 +521,7 @@ impl Playing {
     fn new() -> Playing {
         Playing {
             player: None,
+            is_lost: false,
             frame: 0,
             origin: None,
             paused: false,
@@ -627,6 +692,7 @@ impl Render {
         // Its rasters went with the renderer.
         if let Content::Playing(p) = &mut self.shown_scene.content {
             p.player = None;
+            p.is_lost = false;
         }
         if let DemoRenderer::Metal(r) = self.stage.renderer()
             && !self.presenter.is_on(r.device())
@@ -687,7 +753,7 @@ impl Render {
         }
         if let Content::Playing(p) = &mut self.shown_scene.content
             && let Some(player) = p.player.take()
-            && let Err(e) = player.close(self.stage.renderer().flat())
+            && let Err(e) = player.close(self.stage.renderer())
         {
             self.error(e);
         }
@@ -735,7 +801,7 @@ impl Render {
     fn moving(&self) -> bool {
         match &self.shown_scene.content {
             Content::Scene(_) => self.controller.spinning(),
-            Content::Playing(p) => !p.paused,
+            Content::Playing(p) => !p.paused && !p.is_lost,
         }
     }
 
@@ -745,6 +811,12 @@ impl Render {
         let Content::Playing(playing) = &mut self.shown_scene.content else {
             return;
         };
+        if playing.is_lost {
+            // Its error is shown.
+            self.shown = Some(self.controller.view);
+            self.retile = false;
+            return;
+        }
         let t0 = Instant::now();
         let first = self.shown.replace(self.controller.view).is_none();
         self.readout.kind = Some(match (first, playing.paused) {
@@ -762,43 +834,44 @@ impl Render {
             let stage = self.stage.renderer();
             let player = match &mut playing.player {
                 Some(p) => p,
-                none => none.insert(Player::new(source, stage.flat(), size)?),
+                none => none.insert(Player::new(source, stage, size)?),
             };
             if retiled {
                 player.redraw();
             }
-            let DemoRenderer::Metal(r) = stage else {
-                player.draw(stage.flat(), f, tile, &mut self.target)?;
-                self.readout.cpu_ms = t0.elapsed().as_secs_f64() * 1e3;
-                self.readout.prepared = player.made();
-                self.shared.write(self.target.as_bytes())?;
-                let buffer = &self.shared.buffer;
-                return self
-                    .presenter
-                    .present(&update.drawable, buffer, false)
-                    .map(|_| ());
-            };
-            let r = r.as_mut();
-            let frame = player.build(r, f)?;
-            let token = r.render_in_place(frame, tile, &frame.damage);
-            let shown = token
-                .map_err(|e| format!("render: {e:?}"))
-                .and_then(|token| {
-                    token.wait();
+            let shown = (|| {
+                if !matches!(stage, DemoRenderer::Metal(_)) {
+                    player.draw(stage, f, tile, &mut self.target)?;
                     self.readout.cpu_ms = t0.elapsed().as_secs_f64() * 1e3;
-                    let times = r.take_render_times();
-                    gpu_ms = (!times.is_empty())
-                        .then(|| times.iter().map(|t| t.gpu_seconds).sum::<f64>() * 1e3);
-                    self.presenter
-                        .present(&update.drawable, r.in_place_buffer(&token), false)
-                        .map(|_| ())
-                });
+                    self.shared.write(self.target.as_bytes())?;
+                    let buffer = &self.shared.buffer;
+                    self.presenter.present(&update.drawable, buffer, false)?;
+                    return Ok(());
+                }
+                let frame = player.build(stage, f)?;
+                let DemoRenderer::Metal(r) = &mut *stage else {
+                    unreachable!("the stage is not metal's");
+                };
+                let token = r
+                    .render_in_place(frame, tile, &frame.damage)
+                    .map_err(|e| format!("render: {e:?}"))?;
+                token.wait();
+                self.readout.cpu_ms = t0.elapsed().as_secs_f64() * 1e3;
+                let times = r.take_render_times();
+                let renders: f64 = times.iter().map(|t| t.gpu_seconds).sum();
+                let passes = player.pass_seconds()?;
+                gpu_ms = (!times.is_empty()).then_some((renders + passes) * 1e3);
+                let buffer = r.in_place_buffer(&token);
+                self.presenter.present(&update.drawable, buffer, false)?;
+                Ok(())
+            })();
             if shown.is_err() {
-                player.redraw();
+                player.start_over(stage);
             }
             self.readout.prepared = player.made();
-            shown.and(player.release(r))
+            shown.and(player.release(stage))
         })();
+        playing.is_lost = playing.player.is_none();
         (self.readout.clipped, self.readout.shortened) = (0, 0);
         self.readout.gpu_ms = gpu_ms;
         self.readout.error = presented.err().or_else(|| self.notice.clone());

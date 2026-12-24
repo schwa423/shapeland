@@ -34,8 +34,8 @@
 //!   on every host, its frame builder and window on macOS.
 //! - `meadow` (macOS): a side scroller drawn by code, a scene of the demo
 //!   and of the `game` blocks.
-//! - `cards` (macOS): cards with soft shadows, a scene of the demo
-//!   (design/022, step e5).
+//! - `cards` (macOS): cards with soft shadows and a blurred panel, a scene
+//!   of the demo (design/022, steps e5 and e6).
 //!
 //! [`state`] and [`profile`] read the machine on macOS; on other hosts
 //! every item they read is [`Unavailable`], so the crate builds and its
