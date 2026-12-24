@@ -16,13 +16,15 @@
 //! The renderer's image pool is the atlas: a shadow has an image of its
 //! own, and the renderer copies all that a frame wrote by one dispatch
 //! (design/024, section 2). So the passes of a frame do not grow with its
-//! shadows. The texels are evaluated on the CPU.
+//! shadows. The texels are evaluated on the CPU and written
+//! ([`Shadows::frame`]) or by an effect crate's passes
+//! ([`Shadows::frame_on`]).
 
 use std::array::from_fn;
 use std::collections::{BTreeMap, BTreeSet};
 
 use shapeland_effects::{
-    Conditions, Entry, Limits, NodeId, SessionId, ShadowEntry, Verdict, decide, reach,
+    Conditions, Decisions, Entry, Limits, NodeId, SessionId, ShadowEntry, Verdict, decide, reach,
     shadow_bounds, working_level,
 };
 use spinext_core::limits::{MAX_PAINT_ENLARGEMENT, MAX_PAINT_ORIGIN};
@@ -31,7 +33,8 @@ use spinext_core::{
     SurfaceSize, TexelRect,
 };
 
-use super::coverage::{Outline, blurred};
+use spinext_effects::coverage::{Outline, blurred};
+use spinext_effects::{Passes, ShadowJob};
 
 /// The parts of a pixel a position is rounded to.
 const PARTS: f64 = 256.0;
@@ -127,6 +130,31 @@ impl Key {
         })
     }
 
+    /// The pass that makes `image` this key's: its texels are
+    /// [`Self::coverage`]'s where the passes are the CPU's.
+    pub fn job(&self, image: ImageId) -> ShadowJob {
+        ShadowJob {
+            image,
+            corner: self.corner(),
+            size: self.size,
+            radius: self.radius,
+            sigma: self.evaluated_sigma(),
+            level: self.level(),
+        }
+    }
+
+    /// The sigma that enlarging by 2^m makes this one (D-114's correction).
+    fn evaluated_sigma(&self) -> f64 {
+        // The variance that linear enlarging by 2^m adds is 1/6 + 1/(12·4^m)
+        // square texels, a texel having 4^m square pixels.
+        let enlarging = if self.level() == 0 {
+            0.0
+        } else {
+            self.texel() * self.texel() / 6.0 + 1.0 / 12.0
+        };
+        (self.sigma * self.sigma - enlarging).sqrt()
+    }
+
     /// The image. It need not be one that a renderer can hold.
     fn desc(&self) -> ImageDesc {
         let [width, height] = self.image_size();
@@ -138,29 +166,15 @@ impl Key {
     }
 
     /// The image's texels, one byte each, row by row from the top: the
-    /// blurred coverage at the texel's centre, by closed form, of the sigma
-    /// that enlarging by 2^m makes this one (D-114's correction).
+    /// blurred coverage at the texel's centre, by closed form.
     pub fn coverage(&self) -> Vec<u8> {
-        let texel = self.texel();
-        // The variance that linear enlarging by 2^m adds is 1/6 + 1/(12·4^m)
-        // square texels, a texel having 4^m square pixels.
-        let enlarging = if self.level() == 0 {
-            0.0
-        } else {
-            texel * texel / 6.0 + 1.0 / 12.0
-        };
         let outline = Outline {
             at: self.corner(),
             size: self.size,
             radius: self.radius,
         };
-        let sigma = (self.sigma * self.sigma - enlarging).sqrt();
-        blurred(
-            &outline,
-            sigma,
-            texel,
-            self.image_size().map(|n| n as usize),
-        )
+        let texels = self.image_size().map(|n| n as usize);
+        blurred(&outline, self.evaluated_sigma(), self.texel(), texels)
     }
 }
 
@@ -428,12 +442,22 @@ impl Shadows {
     ) -> Result<ShadowFrame, String> {
         self.frames += 1;
         let mut decided = self.decide(nodes);
-        let mut made = self.make(r, nodes, &decided);
+        let mut made = self.make(&mut Written(r), nodes, &decided);
         if made == Err(Error::NoImages) {
             self.holds_images = false;
             decided = self.decide(nodes);
             made = Ok(Vec::new());
         }
+        self.shown(nodes, &decided, made)
+    }
+
+    /// The frame of what was decided, whose images are `made` or were not.
+    fn shown(
+        &mut self,
+        nodes: &[ShadowNode],
+        decided: &Decided,
+        made: Result<Vec<NodeId>, Error>,
+    ) -> Result<ShadowFrame, String> {
         let ids = nodes.iter().map(|n| n.node);
         let shown: BTreeMap<NodeId, Seen> = ids
             .zip(&decided.seen)
@@ -465,41 +489,101 @@ impl Shadows {
         })
     }
 
+    /// `node` as `shapeland_effects::decide` takes it, from the scene
+    /// alone; `None` for one that shows nothing or that no image can hold.
+    pub fn entry(&self, node: &ShadowNode) -> Option<Entry> {
+        let seen = Seen::of(node, self.surface)?;
+        Some(Entry::Shadow(ShadowEntry {
+            node: node.node,
+            bytes: seen.plan.bytes(),
+        }))
+    }
+
+    /// The bytes the images have after a frame of `nodes` by `decisions` if
+    /// it lets go of none that is hidden.
+    pub(super) fn wanted(&self, nodes: &[ShadowNode], decisions: &Decisions) -> u64 {
+        let seen = self.decided(nodes, decisions, 0).seen;
+        let bytes = |(node, seen): (&ShadowNode, &Option<Seen>)| match seen {
+            Some(seen) => seen.plan.bytes(),
+            None => self.held.get(&node.node).map_or(0, |held| held.bytes),
+        };
+        nodes.iter().zip(&seen).map(bytes).sum()
+    }
+
+    /// As [`Self::frame`], but the images it lacks are made by `on`, all in
+    /// one pass, and which shadows are drawn is said by `decisions`, which
+    /// holds a verdict for every [`Self::entry`]: for shadows that share
+    /// the display's allowance with other effects. The images held have
+    /// `allowance` bytes together.
+    ///
+    /// One [`Shadows`] is given to either this or [`Self::frame`]. Its
+    /// images are then released by `on` ([`Self::drop_images_on`]).
+    pub fn frame_on(
+        &mut self,
+        on: &mut dyn Passes,
+        nodes: &[ShadowNode],
+        decisions: &Decisions,
+        allowance: u64,
+    ) -> Result<ShadowFrame, String> {
+        self.frames += 1;
+        let decided = self.decided(nodes, decisions, allowance);
+        let mut images = Computed {
+            on,
+            jobs: Vec::new(),
+        };
+        let mut made = self.make(&mut images, nodes, &decided);
+        let Computed { on, jobs } = images;
+        if made.is_ok()
+            && let Err(e) = on.shadows(&jobs)
+        {
+            made = Err(e);
+        }
+        if made.is_err() {
+            for job in jobs {
+                self.held.retain(|_, held| held.kept.image != job.image);
+                // The error to tell of is the first.
+                let _ = on.release_image(job.image);
+            }
+        }
+        self.shown(nodes, &decided, made)
+    }
+
+    /// As [`Self::drop_images`], for images made by `on`.
+    pub fn drop_images_on(&mut self, on: &mut dyn Passes) -> Result<(), String> {
+        let jobs = Vec::new();
+        self.drop_from(&mut Computed { on, jobs })
+    }
+
     /// Which shadows are drawn, from the scene alone.
     fn decide(&self, nodes: &[ShadowNode]) -> Decided {
-        let seen = nodes.iter().map(|n| Seen::of(n, self.surface));
-        let mut seen: Vec<Option<Seen>> = seen.collect();
-        let entries: Vec<Entry> = nodes
-            .iter()
-            .zip(&seen)
-            .filter_map(|(n, seen)| {
-                Some(Entry::Shadow(ShadowEntry {
-                    node: n.node,
-                    bytes: (*seen)?.plan.bytes(),
-                }))
-            })
-            .collect();
+        let entries: Vec<Entry> = nodes.iter().filter_map(|n| self.entry(n)).collect();
         let display = [self.surface.width, self.surface.height];
         let conditions = Conditions {
             image_item: self.holds_images,
             omits_effects: false,
         };
         let decisions = decide(SessionId(0), &entries, display, conditions, &self.limits);
+        // There is one session, and it holds the whole of it.
+        let allowance = decisions.sessions.iter().map(|s| s.held.bytes).sum();
+        self.decided(nodes, &decisions, allowance)
+    }
+
+    /// What is drawn of `nodes` by `decisions`, which have a verdict for
+    /// every entry of theirs.
+    fn decided(&self, nodes: &[ShadowNode], decisions: &Decisions, allowance: u64) -> Decided {
         let drawn: BTreeSet<NodeId> = decisions
             .nodes
             .iter()
             .filter(|(_, verdict)| *verdict == Verdict::Drawn)
             .map(|(node, _)| *node)
             .collect();
-        for (n, seen) in nodes.iter().zip(&mut seen) {
-            if !drawn.contains(&n.node) {
-                *seen = None;
-            }
-        }
+        let seen = |n: &ShadowNode| {
+            let seen = Seen::of(n, self.surface);
+            seen.filter(|_| drawn.contains(&n.node))
+        };
         Decided {
-            seen,
-            // There is one session, and it holds the whole of it.
-            allowance: decisions.sessions.iter().map(|s| s.held.bytes).sum(),
+            seen: nodes.iter().map(seen).collect(),
+            allowance,
         }
     }
 
@@ -507,7 +591,7 @@ impl Shadows {
     /// that the shadows drawn lack; which these are.
     fn make(
         &mut self,
-        r: &mut dyn Renderer,
+        images: &mut dyn Images,
         nodes: &[ShadowNode],
         decided: &Decided,
     ) -> Result<Vec<NodeId>, Error> {
@@ -515,7 +599,7 @@ impl Shadows {
         let held: Vec<NodeId> = self.held.keys().copied().collect();
         for node in held {
             if !given.contains(&node) {
-                self.let_go(r, node)?;
+                self.let_go(images, node)?;
             }
         }
 
@@ -533,7 +617,7 @@ impl Shadows {
             if bytes <= decided.allowance {
                 break;
             }
-            self.let_go(r, node)?;
+            self.let_go(images, node)?;
             bytes -= held.bytes;
         }
 
@@ -546,9 +630,9 @@ impl Shadows {
                 held.drawn = drawn;
                 continue;
             }
-            self.let_go(r, node)?;
+            self.let_go(images, node)?;
             let kept = Kept {
-                image: image_of(r, &plan.key)?,
+                image: images.make(&plan.key)?,
                 key: plan.key,
             };
             let bytes = plan.bytes();
@@ -559,9 +643,9 @@ impl Shadows {
     }
 
     /// Releases what is held for `node`, if anything is.
-    fn let_go(&mut self, r: &mut dyn Renderer, node: NodeId) -> Result<(), Error> {
+    fn let_go(&mut self, images: &mut dyn Images, node: NodeId) -> Result<(), Error> {
         match self.held.remove(&node) {
-            Some(held) => r.release_image(held.kept.image),
+            Some(held) => images.release(held.kept.image),
             None => Ok(()),
         }
     }
@@ -591,9 +675,13 @@ impl Shadows {
     /// Releases every image. What the last frame showed is still known, so
     /// this alone damages nothing.
     pub fn drop_images(&mut self, r: &mut dyn Renderer) -> Result<(), String> {
+        self.drop_from(&mut Written(r))
+    }
+
+    fn drop_from(&mut self, images: &mut dyn Images) -> Result<(), String> {
         while let Some((node, _)) = self.held.first_key_value() {
             let node = *node;
-            self.let_go(r, node)
+            self.let_go(images, node)
                 .map_err(|e| format!("release a shadow's image: {e:?}"))?;
         }
         Ok(())
@@ -601,7 +689,7 @@ impl Shadows {
 }
 
 /// The least rect that holds both, neither being empty.
-fn join(r: Rect, s: Rect) -> Rect {
+pub(super) fn join(r: Rect, s: Rect) -> Rect {
     Rect::new(
         r.x0.min(s.x0),
         r.y0.min(s.y0),
@@ -610,23 +698,57 @@ fn join(r: Rect, s: Rect) -> Rect {
     )
 }
 
-/// The image of `key`, made on `r`.
-fn image_of(r: &mut dyn Renderer, key: &Key) -> Result<ImageId, Error> {
-    let desc = key.desc();
-    let image = r.create_image(desc)?;
-    let written = r.write_image(image, TexelRect::of_image(desc), &key.coverage());
-    if let Err(e) = written {
-        // The write's error is the one to tell of.
-        let _ = r.release_image(image);
-        return Err(e);
+/// The way images are made and released.
+trait Images {
+    /// The image of `key`.
+    fn make(&mut self, key: &Key) -> Result<ImageId, Error>;
+
+    fn release(&mut self, image: ImageId) -> Result<(), Error>;
+}
+
+/// Images computed here and written to a renderer.
+struct Written<'a>(&'a mut dyn Renderer);
+
+impl Images for Written<'_> {
+    fn make(&mut self, key: &Key) -> Result<ImageId, Error> {
+        let desc = key.desc();
+        let image = self.0.create_image(desc)?;
+        let (whole, bytes) = (TexelRect::of_image(desc), key.coverage());
+        if let Err(e) = self.0.write_image(image, whole, &bytes) {
+            // The write's error is the one to tell of.
+            let _ = self.0.release_image(image);
+            return Err(e);
+        }
+        Ok(image)
     }
-    Ok(image)
+
+    fn release(&mut self, image: ImageId) -> Result<(), Error> {
+        self.0.release_image(image)
+    }
+}
+
+/// Images that the passes make, all together after the last is asked for.
+struct Computed<'a> {
+    on: &'a mut dyn Passes,
+    jobs: Vec<ShadowJob>,
+}
+
+impl Images for Computed<'_> {
+    fn make(&mut self, key: &Key) -> Result<ImageId, Error> {
+        let image = self.on.renderer().create_image(key.desc())?;
+        self.jobs.push(key.job(image));
+        Ok(image)
+    }
+
+    fn release(&mut self, image: ImageId) -> Result<(), Error> {
+        self.on.release_image(image)
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::coverage::erf;
     use super::*;
+    use spinext_effects::coverage::erf;
 
     /// An edge read through the enlargement is as wide as sigma says, where
     /// sigma is the fewest texels. How far it is off is fitted: the edge

@@ -3,14 +3,21 @@
 
 //! The cards on a renderer. A card's raster is kept as its shadow's image
 //! is: until its outline in pixels or the fraction of its position changes.
+//!
+//! A [`Player::new`] draws the cards, their shadows' images made on the CPU
+//! ([`Player::build`]). A [`Player::with_panel`] draws the panel in front of
+//! them as well, and the images of both are made by an effect crate's passes
+//! ([`Player::build_on`]): on `metal` those of the GPU.
 
-use shapeland_effects::Limits;
+use shapeland_effects::{Conditions, Entry, Limits, SessionId, decide};
 use spinext_core::{
-    Error, Fill, FillRule, Frame, Instance, RasterId, Rect, Renderer, SurfaceSize, Target,
+    Color, Error, Fill, FillRule, Frame, Instance, RasterId, Rect, Renderer, SurfaceSize, Target,
     TileSize, Transform, prepare,
 };
+use spinext_effects::{BlurFrame, BlurNode, Blurs, Content, Passes};
 
-use super::shadow::{ShadowNode, Shadows, meet, on_grid};
+use super::panel::Panel;
+use super::shadow::{ShadowFrame, ShadowNode, Shadows, join, meet, on_grid};
 use super::{Card, Cards};
 use crate::meadow::shapes::Outline;
 
@@ -29,7 +36,7 @@ pub struct Counts {
     pub rasters_made: u64,
 }
 
-/// All that a card's raster is made from, in pixels.
+/// All that a raster is made from, in pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Shape {
     size: [f64; 2],
@@ -39,22 +46,92 @@ struct Shape {
     fraction: [u8; 2],
 }
 
-/// A card on the surface.
-#[derive(Clone, Copy, Debug)]
-struct Placed {
+/// A shape somewhere, in its colour.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Spot {
     shape: Shape,
     /// The whole pixel its first corner is in.
     at: [i32; 2],
+    color: Color,
+}
+
+impl Spot {
+    /// The pixels it may touch.
+    fn area(&self) -> Rect {
+        let [x, y] = self.at;
+        let [x1, y1] = self.shape.ends().map(|v| v.ceil() as i32);
+        Rect::new(x, y, x + x1, y + y1)
+    }
+}
+
+/// A spot with its raster.
+#[derive(Clone, Copy, Debug)]
+struct Placed {
+    spot: Spot,
     raster: RasterId,
 }
 
 impl Placed {
-    /// The surface pixels it may touch.
-    fn area(&self, surface: SurfaceSize) -> Rect {
-        let [x, y] = self.at;
-        let [x1, y1] = self.shape.ends().map(|v| v.ceil() as i32);
-        meet(Rect::new(x, y, x + x1, y + y1), Rect::of_surface(surface))
+    /// It as an instance cut to `clip`.
+    fn instance(&self, clip: Rect) -> Instance {
+        let [dx, dy] = self.spot.at;
+        Instance {
+            raster: self.raster,
+            dx,
+            dy,
+            color: self.spot.color,
+            opacity: 255,
+            clip,
+            group: 0,
+        }
     }
+}
+
+/// What [`place`] did.
+struct Changed {
+    /// How many rasters it made.
+    made: u64,
+    /// Where the spots differ from those before.
+    damage: Vec<Rect>,
+}
+
+/// Makes `placed` hold `spots`, whose first ones give no damage. A raster is kept while its shape is the same; one that no spot uses any
+/// more is `stale`. After an error nothing has changed.
+fn place(
+    r: &mut dyn Renderer,
+    placed: &mut Vec<Placed>,
+    spots: Vec<Spot>,
+    stale: &mut Vec<RasterId>,
+) -> Result<Changed, String> {
+    let is_new = |i: &usize| placed.get(*i).map(|p| p.spot.shape) != Some(spots[*i].shape);
+    let new: Vec<usize> = (0..spots.len()).filter(is_new).collect();
+    let fills: Vec<Fill> = new.iter().map(|i| spots[*i].shape.fill()).collect();
+    let made = rasterize(r, &fills)?;
+    let mut damage = Vec::new();
+    let mut fresh = new.iter().zip(&made).peekable();
+    let before = std::mem::take(placed);
+    for (i, spot) in spots.into_iter().enumerate() {
+        let raster = fresh.next_if(|(j, _)| **j == i).map(|(_, id)| *id);
+        let was = before.get(i);
+        if !before.is_empty() && was.map(|p| p.spot) != Some(spot) {
+            damage.extend(was.map(|p| p.spot.area()));
+            damage.push(spot.area());
+        }
+        if raster.is_some() {
+            stale.extend(was.map(|p| p.raster));
+        }
+        let raster = raster.or(was.map(|p| p.raster));
+        let raster = raster.expect("a spot without a raster is new");
+        placed.push(Placed { spot, raster });
+    }
+    for gone in before.iter().skip(placed.len()) {
+        stale.push(gone.raster);
+        damage.push(gone.spot.area());
+    }
+    Ok(Changed {
+        made: made.len() as u64,
+        damage,
+    })
 }
 
 impl Shape {
@@ -84,8 +161,8 @@ fn fill(outline: Outline) -> Fill {
     }
 }
 
-/// What a card is on the pixel grid: its shape and the pixel it is in.
-fn on_surface(card: &Card) -> (Shape, [i32; 2]) {
+/// What a card is on the pixel grid.
+fn on_surface(card: &Card) -> Spot {
     let size = card.outline.size.map(|s| s * card.scale);
     let radius = card.outline.radius * card.scale;
     let [(x, fx), (y, fy)] = card.position.map(on_grid);
@@ -94,7 +171,58 @@ fn on_surface(card: &Card) -> (Shape, [i32; 2]) {
         radius: radius.min(0.5 * size[0].min(size[1])),
         fraction: [fx, fy],
     };
-    (shape, [x as i32, y as i32])
+    Spot {
+        shape,
+        at: [x as i32, y as i32],
+        color: card.color,
+    }
+}
+
+/// The panel's blur and the rasters of its shapes, whose places are from the
+/// panel's origin.
+#[derive(Debug)]
+struct Blurred {
+    blurs: Blurs,
+    placed: Vec<Placed>,
+}
+
+impl Blurred {
+    /// `panel`, whose first corner is `fraction` 256ths beyond its origin,
+    /// as the effect takes it, its rasters made.
+    fn node(
+        &mut self,
+        r: &mut dyn Renderer,
+        panel: &Panel,
+        fraction: [u8; 2],
+        stale: &mut Vec<RasterId>,
+    ) -> Result<BlurNode, String> {
+        let spot = |s: &super::panel::Shape| Spot {
+            shape: Shape {
+                size: s.outline.size,
+                radius: s.outline.radius,
+                fraction,
+            },
+            at: s.at,
+            color: s.color,
+        };
+        let spots: Vec<Spot> = panel.shapes.iter().map(spot).collect();
+        let bounds = spots.iter().map(Spot::area).reduce(join);
+        let changed = place(r, &mut self.placed, spots, stale)?;
+        let content = self.placed.iter().map(|p| p.instance(p.spot.area()));
+        Ok(BlurNode {
+            node: panel.node,
+            sigma: [panel.sigma; 2],
+            scale: 1.0,
+            origin: panel.origin,
+            fraction: fraction.map(|f| f64::from(f) / 256.0),
+            opacity: panel.opacity,
+            clip: panel.clip,
+            visible: true,
+            bounds: bounds.unwrap_or(Rect::new(0, 0, 0, 0)),
+            content: content.map(Content::Instance).collect(),
+            damage: changed.damage,
+        })
+    }
 }
 
 /// The scene with its rasters and images on one renderer, which every call
@@ -102,11 +230,13 @@ fn on_surface(card: &Card) -> (Shape, [i32; 2]) {
 #[derive(Debug)]
 pub struct Player {
     cards: Cards,
+    /// What the display's allowance is given by, for a player with a panel.
+    limits: Limits,
     shadows: Shadows,
     /// The raster that shadows are drawn through: all of the surface.
     cover: RasterId,
-    /// The cards of the last frame, and each on the surface. The second is
-    /// empty before the first frame.
+    /// The cards of the last frame, and each on the surface. Both are empty
+    /// before the first frame.
     now: Vec<Card>,
     placed: Vec<Placed>,
     /// Rasters the last frame does not use.
@@ -115,6 +245,8 @@ pub struct Player {
     /// Whether the next frame's damage is all of the surface.
     whole: bool,
     counts: Counts,
+    /// The panel; `None` for a player without one.
+    panel: Option<Blurred>,
 }
 
 impl Player {
@@ -126,6 +258,7 @@ impl Player {
             return Err("a raster for one fill".into());
         };
         Ok(Self {
+            limits: Limits::DEFAULT,
             shadows: Shadows::new(size, Limits::DEFAULT),
             cover,
             now: Vec::new(),
@@ -134,8 +267,96 @@ impl Player {
             frame: Frame::new(size, cards.background()),
             whole: true,
             counts: Counts::default(),
+            panel: None,
             cards,
         })
+    }
+
+    /// The scene with its panel. Every later call is given the same passes,
+    /// and [`Self::build_on`], [`Self::drop_kept_on`] and
+    /// [`Self::close_on`] take the place of [`Self::build`],
+    /// [`Self::drop_images`] and [`Self::close`].
+    pub fn with_panel(on: &mut dyn Passes, size: SurfaceSize) -> Result<Self, String> {
+        let mut player = Self::new(on.renderer(), size)?;
+        player.panel = Some(Blurred {
+            blurs: Blurs::new(size, Limits::DEFAULT),
+            placed: Vec::new(),
+        });
+        Ok(player)
+    }
+
+    /// The panel's blur, of a player that has one.
+    pub fn blurs(&self) -> Option<&Blurs> {
+        self.panel.as_ref().map(|panel| &panel.blurs)
+    }
+
+    /// As [`Self::build`], with the panel, by the passes of `on`. The
+    /// cards' shadows and the panel share one session's allowance, by one
+    /// `decide`.
+    pub fn build_on(&mut self, on: &mut dyn Passes, f: u64) -> Result<&Frame, String> {
+        let panel = self.cards.panel(f);
+        self.build_with(on, f, &panel, [0, 0])
+    }
+
+    /// As [`Self::build_on`], the panel being `shown` and not that of frame
+    /// `f`, its first corner `fraction` 256ths of a pixel beyond its origin.
+    pub(super) fn build_with(
+        &mut self,
+        on: &mut dyn Passes,
+        f: u64,
+        shown: &Panel,
+        fraction: [u8; 2],
+    ) -> Result<&Frame, String> {
+        let whole = self.start(f);
+        let shadows = self.shadow_nodes();
+        let Some(panel) = &mut self.panel else {
+            return Err("a player without its panel".into());
+        };
+        let blur = panel.node(on.renderer(), shown, fraction, &mut self.stale)?;
+
+        // Back to front: the panel is in front of every card.
+        let entries = shadows.iter().filter_map(|n| self.shadows.entry(n));
+        let entries: Vec<Entry> = entries.chain(panel.blurs.entries(&blur)).collect();
+        let SurfaceSize { width, height } = self.frame.size;
+        let conditions = Conditions {
+            image_item: true,
+            omits_effects: false,
+        };
+        let display = [width, height];
+        let decisions = decide(SessionId(0), &entries, display, conditions, &self.limits);
+
+        // There is one session, and it holds the whole of it.
+        let allowance: u64 = decisions.sessions.iter().map(|s| s.held.bytes).sum();
+
+        // What is hidden makes room for what is drawn: scratch first, then
+        // the panel's levels, then the shadows' images.
+        let room = allowance.saturating_sub(self.shadows.wanted(&shadows, &decisions));
+        // Right after the panel's rasters: their damage is told only once.
+        let blurred = panel.blurs.frame(on, &[blur], &decisions, room)?;
+        let held = panel.blurs.bytes() + on.log().scratch_bytes;
+        let room = allowance.saturating_sub(held);
+        let shadows = self.shadows.frame_on(on, &shadows, &decisions, room)?;
+        self.compose(on.renderer(), whole, &shadows, Some(&blurred))
+    }
+
+    /// Lets go of every shadow's image and of both levels of the panel's
+    /// blur. The damage is as without this.
+    pub fn drop_kept_on(&mut self, on: &mut dyn Passes) -> Result<(), String> {
+        self.shadows.drop_images_on(on)?;
+        match &mut self.panel {
+            Some(panel) => panel.blurs.drop_kept(on),
+            None => Ok(()),
+        }
+    }
+
+    /// Releases everything it holds.
+    pub fn close_on(mut self, on: &mut dyn Passes) -> Result<(), String> {
+        self.shadows.drop_images_on(on)?;
+        if let Some(panel) = self.panel.take() {
+            self.stale.extend(panel.placed.iter().map(|p| p.raster));
+            panel.blurs.close(on)?;
+        }
+        self.release_all(on.renderer())
     }
 
     /// The scene.
@@ -154,69 +375,60 @@ impl Player {
     /// first after [`Self::redraw`] or an error. The rasters no longer used
     /// are held until [`Self::release`], which comes before the next build.
     pub fn build(&mut self, r: &mut dyn Renderer, f: u64) -> Result<&Frame, String> {
-        debug_assert!(self.stale.is_empty(), "the last frame's rasters");
-        // Until this frame is whole, the next one is owed all of it.
-        let whole = std::mem::replace(&mut self.whole, true);
-        let size = self.frame.size;
-        let surface = Rect::of_surface(size);
-        let before = std::mem::take(&mut self.now);
-        self.cards.at(f, &mut self.now);
+        let whole = self.start(f);
+        let nodes = self.shadow_nodes();
+        let shadows = self.shadows.frame(r, &nodes)?;
+        self.compose(r, whole, &shadows, None)
+    }
 
+    /// Starts frame `f`: takes its cards, and gives whether its damage is
+    /// all of the surface. Until this frame is whole, the next one is owed
+    /// all of it.
+    fn start(&mut self, f: u64) -> bool {
+        self.cards.at(f, &mut self.now);
+        std::mem::replace(&mut self.whole, true)
+    }
+
+    /// The shadows of the frame's cards.
+    fn shadow_nodes(&self) -> Vec<ShadowNode> {
         let shadow = |c: &Card| ShadowNode {
             node: c.node,
             shadow: c.shadow,
             position: c.position,
             scale: c.scale,
             opacity: c.shadow_opacity,
-            clip: surface,
+            clip: Rect::of_surface(self.frame.size),
         };
-        let nodes: Vec<ShadowNode> = self.now.iter().map(shadow).collect();
-        let shadows = self.shadows.frame(r, &nodes)?;
+        self.now.iter().map(shadow).collect()
+    }
 
-        let shapes: Vec<(Shape, [i32; 2])> = self.now.iter().map(on_surface).collect();
-        let is_new = |i: &usize| self.placed.get(*i).map(|p| p.shape) != Some(shapes[*i].0);
-        let new: Vec<usize> = (0..shapes.len()).filter(is_new).collect();
-        let fills: Vec<Fill> = new.iter().map(|i| shapes[*i].0.fill()).collect();
-        let made = rasterize(r, &fills)?;
-
-        let mut damage = shadows.damage;
-        let mut fresh = new.iter().zip(&made).peekable();
-        for (i, (shape, at)) in shapes.into_iter().enumerate() {
-            let raster = fresh.next_if(|(j, _)| **j == i).map(|(_, id)| *id);
-            let was = self.placed.get(i).copied();
-            let Some(raster) = raster.or(was.map(|p| p.raster)) else {
-                return Err("a card without a raster".into());
-            };
-            let now = Placed { shape, at, raster };
-            let Some(was) = was else {
-                self.placed.push(now);
-                continue;
-            };
-            let recolored = before.get(i).map(|c| c.color) != Some(self.now[i].color);
-            if was.raster != raster || was.at != at || recolored {
-                damage.extend([was.area(size), now.area(size)]);
-            }
-            if was.raster != raster {
-                self.stale.push(was.raster);
-            }
-            self.placed[i] = now;
-        }
+    /// The frame of the cards taken, each over its shadow, and of the panel
+    /// in front of them.
+    fn compose(
+        &mut self,
+        r: &mut dyn Renderer,
+        whole: bool,
+        shadows: &ShadowFrame,
+        panel: Option<&BlurFrame>,
+    ) -> Result<&Frame, String> {
+        let surface = Rect::of_surface(self.frame.size);
+        let spots = self.now.iter().map(on_surface).collect();
+        let cards = place(r, &mut self.placed, spots, &mut self.stale)?;
+        let mut damage = shadows.damage.clone();
+        damage.extend(cards.damage.iter().map(|area| meet(*area, surface)));
 
         self.frame.instances.clear();
+        self.frame.groups.clear();
         self.frame.paints.clear();
-        for ((card, placed), shadow) in self.now.iter().zip(&self.placed).zip(&shadows.items) {
+        for (placed, shadow) in self.placed.iter().zip(&shadows.items) {
             if let Some(shadow) = shadow {
                 shadow.push(&mut self.frame, self.cover);
             }
-            self.frame.instances.push(Instance {
-                raster: placed.raster,
-                dx: placed.at[0],
-                dy: placed.at[1],
-                color: card.color,
-                opacity: 255,
-                clip: surface,
-                group: 0,
-            });
+            self.frame.instances.push(placed.instance(surface));
+        }
+        if let Some(panel) = panel {
+            panel.push(0, &mut self.frame);
+            damage.extend(&panel.damage);
         }
         self.frame.damage = if whole { vec![surface] } else { damage };
         self.whole = false;
@@ -225,7 +437,7 @@ impl Player {
             shadows: shadows.items.iter().flatten().count() as u64,
             images_made: shadows.made.len() as u64,
             image_bytes: self.shadows.bytes(),
-            rasters_made: made.len() as u64,
+            rasters_made: cards.made,
         };
         Ok(&self.frame)
     }
@@ -266,6 +478,28 @@ impl Player {
         target: &mut Target,
     ) -> Result<(), String> {
         self.build(r, f)?;
+        self.render(r, tile, target)
+    }
+
+    /// As [`Self::draw`], with the panel, by the passes of `on`.
+    pub fn draw_on(
+        &mut self,
+        on: &mut dyn Passes,
+        f: u64,
+        tile: TileSize,
+        target: &mut Target,
+    ) -> Result<(), String> {
+        self.build_on(on, f)?;
+        self.render(on.renderer(), tile, target)
+    }
+
+    /// The frame built drawn into `target`; then [`Self::release`].
+    fn render(
+        &mut self,
+        r: &mut dyn Renderer,
+        tile: TileSize,
+        target: &mut Target,
+    ) -> Result<(), String> {
         let drawn = r.render(&self.frame, tile, target);
         if drawn.is_err() {
             self.redraw();
@@ -281,10 +515,15 @@ impl Player {
 
     /// Releases everything it holds on `r`: the rasters and the images.
     pub fn close(mut self, r: &mut dyn Renderer) -> Result<(), String> {
+        self.drop_images(r)?;
+        self.release_all(r)
+    }
+
+    /// Releases every raster.
+    fn release_all(&mut self, r: &mut dyn Renderer) -> Result<(), String> {
         let placed = self.placed.iter().map(|p| p.raster);
         self.stale.extend(placed.chain([self.cover]));
-        self.release(r)?;
-        self.drop_images(r)
+        self.release(r)
     }
 }
 
@@ -298,6 +537,9 @@ fn rasterize(r: &mut dyn Renderer, fills: &[Fill]) -> Result<Vec<RasterId>, Stri
         .and_then(|fills| r.rasterize_all(&fills))
         .map_err(|e| format!("rasterize: {e:?}"))
 }
+
+#[cfg(test)]
+mod allowance;
 
 #[cfg(test)]
 mod tests {

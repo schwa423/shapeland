@@ -12,7 +12,8 @@
 //! spinext-timing run --out DIR [--profile v1|v2] [--blocks LIST]
 //!     [--size WxH] [--tile 4|8|16] [--period-ms MS] [--samples N]
 //!     [--paced-frames N] [--warmup N] [--probe-factor 1|2|4]
-//!     [--busy-loop F] [--bench-only KIND]
+//!     [--busy-loop F] [--bench-only KIND [--bench-markers]]
+//!     [--image-form] [--cover fill|image|fill-image-form]
 //!     [--trace | --trace-discard] [--trace-events N]
 //! ```
 //!
@@ -69,7 +70,10 @@
 //!   Tiger at 2048 × 2048 with the flush joined to the render and apart
 //!   from it: `flush-apart:tiger-2048x2048`), `bench-paced` (design/019
 //!   section 8: `bench`'s and `bench-second`'s zoom frame of Paris at
-//!   1280 × 800 paced at 100 ms: `bench-paced:paris-1280x800`)
+//!   1280 × 800 paced at 100 ms: `bench-paced:paris-1280x800`),
+//!   `image-cover` (design/024 prediction 9: `bench`'s move frame of Paris
+//!   under one last instance that covers the surface, `--cover`, with
+//!   markers: `image-cover:paris-1280x800`, `image-cover:paris-2048x2048`)
 //!   or unit names
 //!   (`flush`, `render:glyph`,
 //!   `render:glyph-rounded`, `stage-paced`, `paced:glyph`, `paced:line`,
@@ -90,8 +94,8 @@
 //!   `stages,paced,b2b,prepare` (`damage`, `typing`, `bench`, `churn`,
 //!   `xform`, `flat`, `flat-frame`, `flat-bench`, `bench-tiles`,
 //!   `flat-frame-metal`, `flat-frame-chains`, `flat-frame-gpu`,
-//!   `bench-second`, `baselines`, `flush-apart` and `bench-paced` only
-//!   when named). The units
+//!   `bench-second`, `baselines`, `flush-apart`, `bench-paced` and
+//!   `image-cover` only when named). The units
 //!   run in that order rotated left by the number of runs already in
 //!   `runs.tsv`.
 //! - `--size` (default `1280x800`) and `--tile` (default 16): every
@@ -115,7 +119,20 @@
 //!   `KIND` (`move`, `zoom`, `rotate`, `fracpan`, `deep-move`,
 //!   `deep-zoom`) without markers, so that with `--samples N` one block
 //!   runs for as long as a sampler needs. The `params` item gains
-//!   `bench_only KIND`.
+//!   `bench_only KIND`. With `--bench-markers`, refused without
+//!   `--bench-only`, that kind's block with markers runs too, before the
+//!   other, and the `params` item gains `bench_markers on`.
+//! - `--image-form` (design/024 prediction 4): every frame of the stage
+//!   set's units (`stages`) and of `bench`'s, the frames of the pixel checks
+//!   included, is drawn with the image form of `metal`'s composite, which
+//!   otherwise draws only frames with an image. Any other unit refuses it.
+//!   The `params` item gains `image_form on`, and each block that draws
+//!   frames the item `composite_form`.
+//! - `--cover C`: what covers the surface in the `image-cover` blocks: one
+//!   opaque colour (`fill`, the default), an image of the surface's size
+//!   under an opaque paint (`image`), or `fill` drawn with the image form
+//!   (`fill-image-form`). Refused without an `image-cover` unit. The
+//!   `params` item gains `cover C`.
 //! - `--trace` (design/021): the timed frames' slices, recorded and
 //!   written to `DIR/run-N.trace.json`, `N` the run's number
 //!   ([`crate::trace`]); `--trace-discard`: recorded and drained the same
@@ -148,15 +165,18 @@ use crate::workloads::{
     self, B2B_FULL_PREFIX, B2B_FULL_UNITS, BASELINES_UNITS, BENCH_PACED_UNITS, BENCH_SECOND_UNITS,
     BlockResult, CHURN_UNITS, DAMAGE_UNITS, FIRST_HEAVY_UNITS, FLAT_BENCH_UNITS,
     FLAT_FRAME_CHAINS_UNITS, FLAT_FRAME_GPU_UNITS, FLAT_FRAME_METAL_UNITS, FLAT_FRAME_UNITS,
-    FLAT_UNITS, FLUSH_APART_UNITS, GAME_UNITS, PACED_FULL_PREFIX, PACED_UNITS, PREPARE_UNITS,
-    Params, Profile, STAGE_UNITS, TEXT_BASELINES_UNITS, TEXT_UNITS, TILE_COPY_UNITS, TYPING_UNITS,
-    Unit, XFORM_UNITS,
-    bench::{BENCH_TILES_UNITS, BENCH_UNITS, BenchKind},
+    FLAT_UNITS, FLUSH_APART_UNITS, GAME_UNITS, IMAGE_COVER_UNITS, PACED_FULL_PREFIX, PACED_UNITS,
+    PREPARE_UNITS, Params, Profile, STAGE_UNITS, TEXT_BASELINES_UNITS, TEXT_UNITS, TILE_COPY_UNITS,
+    TYPING_UNITS, Unit, XFORM_UNITS,
+    bench::{BENCH_TILES_UNITS, BENCH_UNITS, BenchKind, Cover},
 };
 
 /// The most samples or frames a block may be given: every block's
 /// number of frames is fixed and bounded.
 pub const MAX_SAMPLES: usize = 10_000;
+
+/// The options without a value that `compare` gives to both builds' runs.
+pub const SWITCHES: [&str; 2] = ["--image-form", "--bench-markers"];
 
 /// The arguments of one run.
 #[derive(Clone, Debug, PartialEq)]
@@ -198,6 +218,7 @@ fn unit_by_name(name: &str) -> Option<Unit> {
         .chain(&GAME_UNITS)
         .chain(&FLUSH_APART_UNITS)
         .chain(&BENCH_PACED_UNITS)
+        .chain(&IMAGE_COVER_UNITS)
         .copied()
         .find(|u| u.name() == name)
 }
@@ -262,6 +283,28 @@ fn game_units() -> Result<[Unit; 5], String> {
         Ok(GAME_UNITS)
     } else {
         Err(workloads::GAME_NEEDS_FEATURE.to_string())
+    }
+}
+
+/// Refuses `--bench-markers`, `--cover` and `--image-form` where they would
+/// be recorded in the run's `params` and change nothing.
+fn check_image_options(p: &Params, units: &[Unit]) -> Result<(), String> {
+    if p.bench_markers && p.bench_only.is_none() {
+        return Err(
+            "--bench-markers needs --bench-only KIND: without it both blocks run anyway".into(),
+        );
+    }
+    if p.cover.is_some() && !units.iter().any(|u| matches!(u, Unit::ImageCover(_))) {
+        return Err("--cover needs an image-cover unit in --blocks".into());
+    }
+    match units.iter().find(|u| !u.takes_image_form()) {
+        Some(u) if p.image_form => Err(format!(
+            "--image-form: {} does not take it (the units of stages and bench do; image-cover \
+             has --cover {})",
+            u.name(),
+            Cover::FillImageForm.name()
+        )),
+        _ => Ok(()),
     }
 }
 
@@ -346,6 +389,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
                         "bench-second" => units.extend(BENCH_SECOND_UNITS),
                         "flush-apart" => units.extend(FLUSH_APART_UNITS),
                         "bench-paced" => units.extend(BENCH_PACED_UNITS),
+                        "image-cover" => units.extend(IMAGE_COVER_UNITS),
                         "baselines" => units.extend(baselines_units()?),
                         // The group's name is its one unit's name too.
                         "tile-copy" => units.extend(tile_copy_units()?),
@@ -437,6 +481,17 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
                     )
                 })?);
             }
+            "--bench-markers" => p.bench_markers = true,
+            "--image-form" => p.image_form = true,
+            "--cover" => {
+                let v = value()?;
+                p.cover = Some(Cover::parse(v).ok_or_else(|| {
+                    format!(
+                        "--cover: {v:?} (one of {})",
+                        Cover::ALL.map(Cover::name).join(", ")
+                    )
+                })?);
+            }
             "--trace" | "--trace-discard" => {
                 if p.trace != TraceMode::Off {
                     return Err("--trace and --trace-discard: at most one, once".into());
@@ -461,6 +516,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
             f => return Err(format!("unknown argument {f:?}")),
         }
     }
+    check_image_options(&p, &units)?;
     Ok(RunArgs {
         out: out.ok_or("--out DIR is required")?,
         profile,
@@ -817,9 +873,10 @@ pub fn gap_lines(summary: &SummaryFile) -> Vec<String> {
 }
 
 /// The run's `params` item in `runs.tsv`: the surface, tile, period,
-/// sample counts and probe settings, then `busy_loop F` and
-/// `bench_only KIND` when set. [`Params::rotation`] is not in it
-/// (design/020 section 1), so no existing table's header changes.
+/// sample counts and probe settings, then `busy_loop F`,
+/// `bench_only KIND`, `bench_markers on`, `image_form on` and `cover C`
+/// when set. [`Params::rotation`] is not in it (design/020 section 1), so
+/// no existing table's header changes.
 pub fn params_item(p: &Params) -> String {
     let mut params = format!(
         "size {}x{} tile {} period_ns {} samples {} paced_frames {} warmup {} probe_every {} \
@@ -839,6 +896,15 @@ pub fn params_item(p: &Params) -> String {
     }
     if let Some(k) = p.bench_only {
         params.push_str(&format!(" bench_only {}", k.name()));
+    }
+    if p.bench_markers {
+        params.push_str(" bench_markers on");
+    }
+    if p.image_form {
+        params.push_str(" image_form on");
+    }
+    if let Some(c) = p.cover {
+        params.push_str(&format!(" cover {}", c.name()));
     }
     params
 }

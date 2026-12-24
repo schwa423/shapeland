@@ -1,0 +1,47 @@
+# Copyright 2026 the Shapeland Authors
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "spinext-effects"
+description = "Effects around a Spinext renderer (design/022, step e6): the passes that halve, blur and evaluate shadows, on the GPU and as a CPU reference, and the two kept levels of a Blur"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+spinext-core.workspace = true
+# What is drawn, kept and damaged: pure logic of this workspace.
+shapeland-effects = { path = "../../../crates/effects" }
+# The rects of `shapeland-effects`' interface.
+shapeland-damage.workspace = true
+
+# The GPU passes, macOS only: the same crates, versions and features as
+# spinext-metal's.
+[target.'cfg(target_os = "macos")'.dependencies]
+spinext-metal = { path = "../spinext-metal" }
+objc2 = { version = "0.6", default-features = false, features = ["std"] }
+objc2-metal = { version = "0.3", default-features = false, features = [
+    "std",
+    "MTLAllocation",
+    "MTLBuffer",
+    "MTLCommandBuffer",
+    "MTLCommandEncoder",
+    "MTLComputeCommandEncoder",
+    "MTLComputePipeline",
+    "MTLDevice",
+    "MTLLibrary",
+    "MTLResource",
+    "MTLTypes",
+    "objc2-core-foundation",
+] }
+
+[dev-dependencies]
+spinext-cpu.workspace = true
+spinext-simd.workspace = true
+spinext-testkit.workspace = true
+
+[lints]
+workspace = true

@@ -30,7 +30,8 @@
 //!   shared ones (repeat for several; for instance `--b-arg --busy-loop
 //!   --b-arg 0.05`).
 //! - every other argument is one of `run`'s workload and profile options
-//!   (`crate::run`), given to both builds' runs; `--out` is not.
+//!   (`crate::run`), given to both builds' runs; `--out` is not. Of the
+//!   options without a value, those of [`crate::run::SWITCHES`] only.
 //!
 //! The runs go in the order of [`order`] (A B B A repeated), each a child
 //! process `BIN run --out DIR/a` (or `DIR/b`) with the options, 2 s apart;
@@ -334,10 +335,10 @@ pub fn parse_compare_args(args: &[String]) -> Result<CompareCmd, String> {
             "--summarize" | "--export" => {
                 return Err(format!("{a} comes first, with its own arguments only"));
             }
+            s if crate::run::SWITCHES.contains(&s) => run_args.push(a.clone()),
             s if s.starts_with("--") => {
                 run_args.push(a.clone());
-                // A `run` option and its value; `run`'s options all take
-                // one.
+                // A `run` option and its value.
                 run_args.push(value()?);
             }
             _ => bins.push(PathBuf::from(a)),

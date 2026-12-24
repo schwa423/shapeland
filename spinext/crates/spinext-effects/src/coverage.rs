@@ -1,7 +1,8 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! A blurred rounded rectangle as a sum of few products.
+//! A blurred rounded rectangle as a sum of few products: the closed form of
+//! a soft shadow's coverage (design/022, section 3a).
 //!
 //! A thin strip of the outline along x, blurred, is a factor of the column
 //! (a difference of two integrals of the Gaussian) times a factor of the row
@@ -15,7 +16,8 @@
 //!
 //! So every integral and every exponential is computed once a column or once
 //! a row, and a texel costs a multiplication and an addition for each
-//! product whose strips are near its row.
+//! product whose strips are near its row. [`Outline::corner_strips`] is the
+//! quadrature, for the CPU's form here ([`blurred`]) and for the GPU's.
 
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_2_SQRT_PI, FRAC_PI_2};
 
@@ -40,7 +42,7 @@ const LEAST: f32 = 1e-7;
 
 /// A rounded rectangle in the space of an image, in pixels.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Outline {
+pub struct Outline {
     /// Its first corner, from the image's.
     pub at: [f64; 2],
     /// Width and height.
@@ -49,8 +51,54 @@ pub(super) struct Outline {
     pub radius: f64,
 }
 
+/// The strips of the corners at one node of the quadrature: one of the upper
+/// corners and one of the lower, with the same ends.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Strip {
+    /// Where both start and end along x.
+    pub ends: [f64; 2],
+    /// Where they are along y.
+    pub top: f64,
+    /// See [`Self::top`].
+    pub bottom: f64,
+    /// How high each is.
+    pub height: f64,
+}
+
+impl Outline {
+    /// The ends along x of the strips between the corners, and the first and
+    /// the last of these strips' edges along y.
+    pub(crate) fn middle(&self) -> [[f64; 2]; 2] {
+        let ([x, y], [w, h], r) = (self.at, self.size, self.radius);
+        [[x, x + w], [y + r, y + h - r]]
+    }
+
+    /// The strips of the corners for a blur of `sigma`, from the sides to
+    /// the top and the bottom.
+    pub(crate) fn corner_strips(&self, sigma: f64) -> impl Iterator<Item = Strip> {
+        let ([x0, y0], [w, h], r) = (self.at, self.size, self.radius);
+        let (x1, y1) = (x0 + w, y0 + h);
+        let arc = r * FRAC_PI_2;
+        let parts = (arc / (ARC * sigma)).ceil();
+        (0..parts as usize).flat_map(move |part| {
+            NODES.iter().map(move |&(node, weight)| {
+                // From where the corner meets the side to where it meets the
+                // top or the bottom.
+                let (sin, cos) = ((part as f64 + node) / parts * FRAC_PI_2).sin_cos();
+                let inset = r * (1.0 - cos);
+                Strip {
+                    ends: [x0 + inset, x1 - inset],
+                    top: y0 + r - r * sin,
+                    bottom: y1 - r + r * sin,
+                    height: weight * arc / parts * cos,
+                }
+            })
+        })
+    }
+}
+
 /// The error function to 3e-7: Abramowitz and Stegun, 7.1.28.
-pub(super) fn erf(x: f64) -> f64 {
+pub fn erf(x: f64) -> f64 {
     let a = x.abs();
     let p = 0.000_276_567_2 + a * 0.000_043_063_8;
     let p = 0.009_270_527_2 + a * (0.000_152_014_3 + a * p);
@@ -64,12 +112,7 @@ pub(super) fn erf(x: f64) -> f64 {
 /// The outline's inside, 255, and its outside, 0, blurred by `sigma` pixels
 /// and read at the centres of `columns` × `rows` texels of `texel` pixels a
 /// side: the rows from the top, each value rounded to nearest.
-pub(super) fn blurred(
-    outline: &Outline,
-    sigma: f64,
-    texel: f64,
-    [columns, rows]: [usize; 2],
-) -> Vec<u8> {
+pub fn blurred(outline: &Outline, sigma: f64, texel: f64, [columns, rows]: [usize; 2]) -> Vec<u8> {
     let k = FRAC_1_SQRT_2 / sigma;
     let centre = |i: usize| (i as f64 + 0.5) * texel;
     // The Gaussian's integral from one of `ends` to the other, seen from `at`.
@@ -99,23 +142,12 @@ pub(super) fn blurred(
         }
     };
 
-    let ([x0, y0], [w, h], r) = (outline.at, outline.size, outline.radius);
-    let (x1, y1) = (x0 + w, y0 + h);
-    add([x0, x1], &|y| between([y0 + r, y1 - r], y));
-    let arc = r * FRAC_PI_2;
-    let parts = (arc / (ARC * sigma)).ceil();
-    for part in 0..parts as usize {
-        for (node, weight) in NODES {
-            // From where the corner meets the side to where it meets the
-            // top or the bottom.
-            let (sin, cos) = ((part as f64 + node) / parts * FRAC_PI_2).sin_cos();
-            let height = weight * arc / parts * cos;
-            let inset = r * (1.0 - cos);
-            let (top, bottom) = (y0 + r - r * sin, y1 - r + r * sin);
-            add([x0 + inset, x1 - inset], &|y| {
-                height * (bell(y - top) + bell(y - bottom))
-            });
-        }
+    let [across, down] = outline.middle();
+    add(across, &|y| between(down, y));
+    for strip in outline.corner_strips(sigma) {
+        add(strip.ends, &|y| {
+            strip.height * (bell(y - strip.top) + bell(y - strip.bottom))
+        });
     }
     // `as` keeps a sum a little over 1 at 255.
     sums.iter().map(|s| (255.0 * s + 0.5) as u8).collect()

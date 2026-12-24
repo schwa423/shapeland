@@ -72,7 +72,8 @@ only --scene shows it. In it space stops and starts time, and the keys and
 gestures that move the view do nothing. --size 1920x1080 shows it best.
 
 The scene cards is cards with soft shadows (design/022), each moving or
-changing in one way. It plays by itself as the meadow does, with no key.
+changing in one way, and a blurred panel in front of them. It plays by itself
+as the meadow does, with no key.
 
 The multi-app scenes (1 to 3) take pans and zoom only: rotation, shear and
 spin are refused there.

@@ -27,7 +27,7 @@ use std::path::PathBuf;
 use crate::demo::scenes::{BenchScene, read_checked, workspace_root};
 use crate::demo::view::View;
 
-use super::Unit;
+use super::{Params, Unit};
 
 /// The environment variable naming the bench scenes' directory: the
 /// directory holding `tiger/Ghostscript_Tiger.svg` and
@@ -182,6 +182,81 @@ pub fn bench_block(scene: &str, size: (u32, u32), kind: BenchKind, sampled: bool
         size.0,
         size.1,
         kind.name()
+    )
+}
+
+/// The blocks a `bench` unit runs for each kind it times, in order: whether
+/// each has stage markers. Both, but with [`Params::bench_only`] alone the
+/// one without.
+///
+/// ```
+/// use spinext_timing::workloads::Params;
+/// use spinext_timing::workloads::bench::{BenchKind, bench_variants};
+/// let mut p = Params::default();
+/// assert_eq!(bench_variants(&p), [true, false]);
+/// p.bench_only = Some(BenchKind::Move);
+/// assert_eq!(bench_variants(&p), [false]);
+/// p.bench_markers = true;
+/// assert_eq!(bench_variants(&p), [true, false]);
+/// ```
+pub fn bench_variants(params: &Params) -> &'static [bool] {
+    if params.bench_only.is_some() && !params.bench_markers {
+        &[false]
+    } else {
+        &[true, false]
+    }
+}
+
+/// What covers the surface in the `image-cover` blocks (design/024
+/// prediction 9). All three hide everything beneath, in every tile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cover {
+    /// One opaque colour; the frame is drawn with the plain form of
+    /// composite.
+    Fill,
+    /// An image of the surface's size under an opaque paint at m = 0; the
+    /// frame is drawn with the image form.
+    Image,
+    /// [`Cover::Fill`]'s frame drawn with the image form: what the larger
+    /// kernel costs, apart from reading an image.
+    FillImageForm,
+}
+
+impl Cover {
+    /// Every cover.
+    pub const ALL: [Cover; 3] = [Cover::Fill, Cover::Image, Cover::FillImageForm];
+
+    /// `fill`, `image` or `fill-image-form`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Cover::Fill => "fill",
+            Cover::Image => "image",
+            Cover::FillImageForm => "fill-image-form",
+        }
+    }
+
+    /// The cover [`Cover::name`] names.
+    pub fn parse(s: &str) -> Option<Cover> {
+        Cover::ALL.into_iter().find(|c| c.name() == s)
+    }
+}
+
+/// The name of the `image-cover` block of `scene` at `size`. It is the same
+/// for every [`Cover`], so that `compare` sets one cover's rows beside
+/// another's; the run's `params` and the block's item `cover` say which it
+/// was.
+///
+/// ```
+/// use spinext_timing::workloads::bench::image_cover_block;
+/// assert_eq!(image_cover_block("paris", (1280, 800)),
+///     "image-cover/paris-1280x800/move; covered; metal in place; b2b warm; sampled");
+/// ```
+pub fn image_cover_block(scene: &str, size: (u32, u32)) -> String {
+    format!(
+        "image-cover/{scene}-{}x{}/{}; covered; metal in place; b2b warm; sampled",
+        size.0,
+        size.1,
+        BenchKind::Move.name()
     )
 }
 

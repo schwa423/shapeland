@@ -17,7 +17,7 @@
 //!
 //! - [`mapping`], the recorder's clock on Mach host time.
 //! - [`clocks`], the GPU's clock on Mach host time.
-//! - [`file`], the trace file, its writer and its reader.
+//! - [`mod@file`], the trace file, its writer and its reader.
 //! - [`gpu`], a frame's GPU work as slices.
 //! - [`session`], a traced run's session and blocks, on the measuring
 //!   thread; the run's `trace` item and the directory's refusal.

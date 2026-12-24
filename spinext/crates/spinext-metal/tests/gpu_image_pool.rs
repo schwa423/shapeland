@@ -150,11 +150,20 @@ cases! {
     /// one. Issued back to back, each of the frame's k + 1 renders may
     /// wait once: the prediction does not hold there at k = 1.
     prediction_7_streams;
+    /// Prediction 7's other side: in the same stream with its k images made
+    /// by passes, k = 1 and 2, a pass waits for nothing and takes no frame
+    /// slot, so a frame waits at most once at either k, and never when the
+    /// CPU issues it only once the GPU has run the passes of the last one.
+    ///
+    /// Mutations: a pass that takes a frame slot; a pass that waits for the
+    /// frame before it.
+    prediction_7_passes;
 }
 
 #[cfg(target_os = "macos")]
 mod cases {
     use std::ops::Range;
+    use std::time::{Duration, Instant};
 
     use objc2::msg_send;
     use objc2::rc::{Retained, autoreleasepool};
@@ -165,11 +174,11 @@ mod cases {
     };
     use spinext_cpu::CpuRenderer;
     use spinext_metal::metal::{
-        Buffer, CommandBuffer, MTLCreateSystemDefaultDevice, read_shared, shared_buffer,
+        Buffer, CommandBuffer, MTLCreateSystemDefaultDevice, read_shared, shared_buffer, tally,
     };
     use spinext_metal::model::image::COLOR_ALIGN;
     use spinext_metal::renderer::testing::{Hooks, ImageHooks, record, take_recording};
-    use spinext_metal::renderer::{InPlace, MetalRenderer};
+    use spinext_metal::renderer::{InPlace, MetalRenderer, SLOTS};
     use spinext_testkit::compare::compare_exact;
     use spinext_testkit::image_scene::{ImageContent, random_write_rect};
     use spinext_testkit::rng::Rng;
@@ -207,6 +216,7 @@ mod cases {
             "prediction_5_dispatches" => dispatches(),
             "prediction_6_no_wait" => no_wait(),
             "prediction_7_streams" => streams(),
+            "prediction_7_passes" => streams_of_passes(),
             _ => panic!("unknown GPU case {case}"),
         });
         println!("{PASSED}: {case}");
@@ -1542,6 +1552,162 @@ mod cases {
                 (1..=most).contains(&median),
                 "k = {k}, paced {paced}: {median} waits a frame"
             );
+        }
+    }
+
+    /// A picture a pass copies into an image: a buffer of its texels, and
+    /// what the image then holds.
+    type Picture = (Retained<Buffer>, ImageContent);
+
+    /// [`frame_of_renders`] with each image made by a pass of its own,
+    /// which copies image i the picture `(n + i) % pictures.len()`.
+    fn frame_of_passes(
+        w: &mut World,
+        into: &mut [Held],
+        pictures: &[Picture],
+        n: usize,
+    ) -> (u32, InPlace) {
+        for (i, h) in into.iter_mut().enumerate() {
+            let (from, content) = &pictures[(n + i) % pictures.len()];
+            let pass = w.r.image_pass(&[], &[h.metal]).expect("an image held");
+            let region = pass.region(h.metal).expect("an image of the pass");
+            let row = 4 * content.desc.width as usize;
+            assert_eq!(region.row_bytes, row, "one copy an image");
+            let to = (&*region.buffer, region.offset);
+            blit(pass.command_buffer(), (from, 0), to, content.texels.len());
+            let _value = pass.commit();
+            h.content = content.clone();
+        }
+        let token = w.long(BIG, &into.iter().collect::<Vec<_>>());
+        (w.r.frame_log().waits, token)
+    }
+
+    /// One stream of [`streams_of_passes`], a value a frame.
+    #[derive(Default)]
+    struct Stream {
+        /// The waits that blocked, by the frame logs of its renders.
+        blocked: Vec<u32>,
+        /// The waits made, blocked or not, by all of its calls.
+        made: Vec<u64>,
+        /// The CPU's time in its calls, the waits included.
+        wall: Vec<Duration>,
+        /// The frames whose calls ended with the last frame still running.
+        overlapped: usize,
+    }
+
+    /// The upper median.
+    fn median<T: Ord + Copy>(values: &[T]) -> T {
+        let mut v = values.to_vec();
+        v.sort_unstable();
+        v[v.len() / 2]
+    }
+
+    /// `frames` frames that each make `k` images, by passes or by renders,
+    /// and draw them; `paced` as in [`streams`]. The last frame of a stream
+    /// of passes shows what its passes wrote.
+    fn stream(k: u32, paced: bool, passes: bool, frames: usize) -> Stream {
+        let mut w = World::new(0x1AA_00B4);
+        let mut into: Vec<Held> = (0..k).map(|_| w.create(opaque(64, 64))).collect();
+        let pictures: Vec<Picture> = (0..3)
+            .map(|_| {
+                let d = into[0].content.desc;
+                let bytes = w.random_bytes(d, TexelRect::of_image(d));
+                let buffer = shared_buffer(w.r.device(), &bytes);
+                (buffer, ImageContent::new(d, bytes))
+            })
+            .collect();
+        let mut out = Stream::default();
+        let mut last: Option<InPlace> = None;
+        for n in 0..frames {
+            let (start, before) = (Instant::now(), tally());
+            let (blocked, token) = if passes {
+                frame_of_passes(&mut w, &mut into, &pictures, n)
+            } else {
+                let (waits, _, token) = frame_of_renders(&mut w, &into, BIG);
+                (waits, token)
+            };
+            out.wall.push(start.elapsed());
+            out.made.push(tally().since(before).waits);
+            out.blocked.push(blocked);
+            out.overlapped += usize::from(last.is_some_and(|l| !l.is_complete()));
+            // The images' command buffers are committed just before the
+            // frame.
+            while paced && w.r.completed().get() + 1 < token.value().get() {
+                std::thread::sleep(Duration::from_micros(100));
+            }
+            last = Some(token);
+        }
+        let last = last.expect("a frame");
+        if passes {
+            for (i, h) in into.iter().enumerate() {
+                assert_drawn("the last frame", &last, i, &h.content);
+            }
+        }
+        last.wait();
+        out
+    }
+
+    /// The stream of [`streams`] with its images made by passes, and beside
+    /// it the same stream by renders, printed and not judged here.
+    ///
+    /// READING: prediction 7 gives this side no number, only a report of
+    /// `waits_made` and `frame_wall`. Section 2 gives the number: a pass
+    /// takes no frame slot, so a frame takes one of the two and waits, if
+    /// at all, for the frame two before it. That one is complete once the
+    /// GPU has run a pass of the frame between, so a paced frame never
+    /// blocks. Either of these would show section 2 wrong:
+    ///
+    /// - a paced frame that blocks, or a frame issued back to back that
+    ///   blocks twice, at either k;
+    /// - a frame that makes two waits, blocked or not. `waits_made` is
+    ///   counted over all of a frame's calls, so a wait in `image_pass` or
+    ///   `commit` is in it. It is 1 a frame but for the first use of each
+    ///   of the two slots, and does not depend on k; by renders it is
+    ///   k + 1.
+    ///
+    /// Back to back a frame blocks once where the GPU needs longer for a
+    /// frame than the CPU, which this case prints and does not require.
+    /// The paced frames mean something only if the last frame still ran
+    /// when a frame had been issued: that is counted, and required once.
+    /// The times are those of a validated run, not a measurement.
+    fn streams_of_passes() {
+        const FRAMES: usize = 40;
+        for (k, paced) in [(1u32, true), (1, false), (2, true), (2, false)] {
+            for passes in [false, true] {
+                let s = stream(k, paced, passes, FRAMES);
+                let what = format!(
+                    "k = {k}, paced {paced}, by {}",
+                    if passes { "passes" } else { "renders" }
+                );
+                println!(
+                    "{what}: median waits {} blocked, {} made; median wall {:?}; {} of {FRAMES} \
+                     issued while the last frame ran; blocked {:?}",
+                    median(&s.blocked),
+                    median(&s.made),
+                    median(&s.wall),
+                    s.overlapped,
+                    s.blocked
+                );
+                if !passes {
+                    continue;
+                }
+                let most = u32::from(!paced);
+                assert!(
+                    s.blocked.iter().all(|&n| n <= most),
+                    "{what}: more than {most} waits blocked in a frame: {:?}",
+                    s.blocked
+                );
+                let made: u64 = s.made.iter().sum();
+                assert!(
+                    s.made.iter().all(|&n| n <= 1) && made >= (FRAMES - SLOTS) as u64,
+                    "{what}: waits made {:?}",
+                    s.made
+                );
+                assert!(
+                    s.overlapped > 0,
+                    "{what}: no frame outlasted the next's issue"
+                );
+            }
         }
     }
 }

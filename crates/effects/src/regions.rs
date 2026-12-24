@@ -58,18 +58,22 @@ impl EffectFrame {
 }
 
 /// The bytes an effect of m = `level` is charged, as if everything missed:
-/// the input at full size and the output at four bytes a texel; the first
-/// blur direction (as many texels as the output) and the `level` halvings
-/// of the input at eight.
+/// the input at full size and the output at four bytes a texel; the
+/// `level` halvings of the input and the first blur direction at eight. The
+/// first direction, along x, has the output's columns and the rows that the
+/// second reads: those of the halved input.
 pub fn blur_charge(regions: &Regions, level: u32) -> u64 {
     let input = regions.input.area();
-    let output = regions.output.0.area();
+    let output = regions.output.0;
     // Each halving has a quarter of the texels of the one before.
     let halvings: u64 = (1..=level).map(|i| input >> (2 * i)).sum();
+    // The rows are whole texels, and neither side is negative.
+    let rows = regions.input.height() >> level;
+    let first = (output.width() as u64).saturating_mul(rows as u64);
     // A sigma without limit makes regions without limit: a charge that
     // wrapped around would seem to fit.
-    let kept = input.saturating_add(output).saturating_mul(4);
-    let scratch = output.saturating_add(halvings).saturating_mul(8);
+    let kept = input.saturating_add(output.area()).saturating_mul(4);
+    let scratch = first.saturating_add(halvings).saturating_mul(8);
     kept.saturating_add(scratch)
 }
 
