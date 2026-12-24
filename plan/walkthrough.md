@@ -237,7 +237,8 @@ item when he has gone over it. He may undo any of them.
       on it) **design/025**, frames that draw several images first: seven
       questions; the pick is to approve, build only the CPU model now,
       and wait for blur to show the need. Reviewed twice; ready for
-      him. Its CPU model is built ahead on a side branch (D-83 item 3).
+      him. Approved since (D-122), its CPU model is merged; what is
+      owed is the talk he asked for.
 - [x] (gone over 2026-12-23, D-126) **Three small openings for gradients in design/024** (approved):
       one word of its `SPEC.md` text (R37's footprint cut said of "a
       paint of R50's kind"), the paint kind as a switch with spare
@@ -291,3 +292,7 @@ item when he has gone over it. He may undo any of them.
   ceiling on their number (`research/spinext-backdrop-limit.md`). To decide
   once the judged figures are in: whether, and how many milliseconds a frame
   the panels may take.
+- [ ] **design/031, the next zoom level prepared ahead** (in review): eight
+  questions with picks. A frame's spare time flattens the level the zoom is
+  heading for, so crossing it costs less. Comes with its first measurement
+  (`ahead0-2`), which can end it.
