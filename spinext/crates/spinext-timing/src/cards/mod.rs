@@ -234,6 +234,22 @@ impl Cards {
         }
     }
 
+    /// The scene with every card but those of `motion` as it is in frame 0.
+    #[must_use]
+    pub fn only(mut self, motion: Motion) -> Self {
+        for i in 0..self.still.len() {
+            let card = self.still[i];
+            if card.motion != motion {
+                let motion = Motion::Rest;
+                self.still[i] = Card {
+                    motion,
+                    ..self.moved(card, 0)
+                };
+            }
+        }
+        self
+    }
+
     /// The surface's size.
     pub fn size(&self) -> SurfaceSize {
         self.size

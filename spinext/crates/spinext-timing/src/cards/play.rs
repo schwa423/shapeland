@@ -252,7 +252,12 @@ pub struct Player {
 impl Player {
     /// The scene for a surface of `size`, with design/022's limits.
     pub fn new(r: &mut dyn Renderer, size: SurfaceSize) -> Result<Self, String> {
-        let cards = Cards::new(size);
+        Self::of(r, Cards::new(size))
+    }
+
+    /// [`Self::new`] of `cards`.
+    fn of(r: &mut dyn Renderer, cards: Cards) -> Result<Self, String> {
+        let size = cards.size();
         let whole = [0.0, 0.0, f64::from(size.width), f64::from(size.height)];
         let [cover] = rasterize(r, &[fill(Outline::new().slab(whole, 0.0))])?[..] else {
             return Err("a raster for one fill".into());
@@ -277,7 +282,13 @@ impl Player {
     /// [`Self::close_on`] take the place of [`Self::build`],
     /// [`Self::drop_images`] and [`Self::close`].
     pub fn with_panel(on: &mut dyn Passes, size: SurfaceSize) -> Result<Self, String> {
-        let mut player = Self::new(on.renderer(), size)?;
+        Self::with_panel_of(on, Cards::new(size))
+    }
+
+    /// [`Self::with_panel`] of `cards`.
+    pub(crate) fn with_panel_of(on: &mut dyn Passes, cards: Cards) -> Result<Self, String> {
+        let size = cards.size();
+        let mut player = Self::of(on.renderer(), cards)?;
         player.panel = Some(Blurred {
             blurs: Blurs::new(size, Limits::DEFAULT),
             placed: Vec::new(),
@@ -300,7 +311,7 @@ impl Player {
 
     /// As [`Self::build_on`], the panel being `shown` and not that of frame
     /// `f`, its first corner `fraction` 256ths of a pixel beyond its origin.
-    pub(super) fn build_with(
+    pub(crate) fn build_with(
         &mut self,
         on: &mut dyn Passes,
         f: u64,
