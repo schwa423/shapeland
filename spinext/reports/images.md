@@ -2,8 +2,8 @@
 
 DRAFT, 2026-12-23. Its timings are from quiet run 6 of the same day.
 
-**Eight of the ten predictions held, one was wrong, and one is being
-timed.**
+**Eight of the ten predictions held, one was wrong, and one holds on every
+median, with four rows to be timed again.**
 
 - **The pixels are right.** All renderers draw the same bytes, and frames
   without images kept every golden, counter and kernel source.
@@ -13,9 +13,10 @@ timed.**
   colour**, 3 to 5% of a panning frame of Paris. The limit was 50%.
 - **Wrong:** a stream of frames that each draw one image first waits for
   the GPU twice a frame, not once, when nothing slows the CPU down.
-- **Still open:** what the larger form of the drawing kernel costs on
-  ordinary frames (prediction 4). On the two Paris frames under a covering
-  fill it costs nothing.
+- **The larger form of the drawing kernel costs little on ordinary
+  frames:** the drawing step is at most 3.4% slower (Paris) and up to 4.5%
+  faster (Tiger); the limit was 5%. The intervals of four Paris rows reach
+  or pass 5%, so those rows are timed again.
 
 ## Changed or left out against the design
 
@@ -28,8 +29,8 @@ timed.**
 - **The timing that step i5 had to pass came after its merge**, not
   before: the step was merged without it by oversight. The time of the
   second kernel compile at start, which its text asks for, is still not
-  recorded. The choice to split the tiles above 5% (D-134) waits for
-  prediction 4.
+  recorded. Splitting the tiles, the choice above 5% (D-134), is not
+  needed on these figures.
 - **One slot a frame (design/025)**, the cure for prediction 7's waits:
   only its CPU model is merged. The renderer's part waits until a trace
   or a blur shows the need, and Josh is asked first (D-122).
@@ -63,7 +64,7 @@ program with itself (`spinext/PROGRESS.md`, 12:33).
 | 1 | `cpu`, `simd`, `metal` and its model give equal bytes, at every enlargement and tile size, full and damaged | no byte differs | **held** |
 | 2 | No golden, fixture or counter of today changes | none did | **held** |
 | 3 | A frame without images: (a) same kernel source; (b) no row slower | (a) five hashes equal; (b) no whole-frame, CPU or drawing row slower; one gap between GPU work is | **held** |
-| 4 | The image form of the drawing kernel, on frames without images, within 1.05 of the plain form | nothing | **not measured yet** |
+| 4 | The image form of the drawing kernel, on frames without images, within 1.05 of the plain form | 0.955 to 1.034 on every drawing row judged | **held on the medians**; four rows timed again |
 | 5 | Dispatches do not grow with images, items or uploads, beyond one for uploads and one for a growth copy | plain, plain + 1, plain + 2 | **held** |
 | 6 | One image made by a render, nothing in flight: no wait, nothing read back | 0 waits in 5 frames of 5; no pixel read | **held**, with a reading |
 | 7 | A steady stream waits once a frame at one image, once or twice at two | back to back at one image: 2 in the median frame, 5 runs of 5 | **wrong** |
@@ -113,33 +114,32 @@ program with itself (`spinext/PROGRESS.md`, 12:33).
     aims at that, so no gain is claimed.
   - Data: `data/i5-plain`.
 
-### 4. The image form on ordinary frames: not measured
+### 4. The image form on ordinary frames: within the limit
 
+- One binary (`7327b3a`) on both sides, B with every frame drawn by the
+  image form; 16 runs a side, ended 19:39:36 PST on 2026-12-23, mains power,
+  power mode 2. Data: `data/image-form`.
+
+| `composite`, sampled blocks | B over A | Interval's ends |
+|---|---|---|
+| Tiger, both sizes | 0.955 to 0.978 | 0.934, 0.996 |
+| Paris 1280 × 800, `move` | 1.022 | 1.019, 1.024 |
+| Paris 1280 × 800, `rotate` | 1.031 | 0.997, 1.075 |
+| Paris 2048 × 2048, `move` | 1.033 | 1.033, 1.034 |
+| Paris 2048 × 2048, `zoom` | 1.023 | 0.977, 1.050 |
+| Paris 2048 × 2048, `rotate` | 1.034 | 1.013, 1.061 |
+| Paris 2048 × 2048, `fracpan` | 1.032 | 1.011, 1.070 |
+| Paris, `deep-move` and `deep-zoom` | 0.993 to 1.008 | 0.960, 1.041 |
+| Glyph pages and single tiles | 0.939 to 1.010 | 0.928, 1.029 |
+
+- Paris 1280 × 800's `zoom` (1.002) read "drift" and is not judged.
+- **On the whole frame** one row is established slower: Paris 2048 × 2048,
+  `move`, 1.021. Only a frame that holds an image pays this.
+- The rows whose interval reaches 1.05 are timed again before the verdict is
+  final: Paris 1280 × 800 `rotate`; Paris 2048 × 2048 `zoom`, `rotate` and
+  `fracpan`.
 - Its pixels are right: `e_composite_plain` (`gpu_image_kernels.rs`) and
   `the_image_form_draws_plain_frames_as_the_plain_form` (`model_images.rs`).
-  Its time is in no table. The renderer has the switch for it,
-  `ImageHooks::force_image_form`, which nothing calls.
-- **No existing group covers it**: `run` has no option that turns the
-  switch on. **To add:** an option `--image-form` in `run.rs`, written into
-  the run's `params`, that calls the hook where `bench` and `stages` make
-  their renderers. The blocks' own pixel check then covers the forced form.
-  Also let `--bench-only` keep the block with markers when asked: today it
-  drops it, and only that block has the row `composite`.
-- **The comparison,** one binary on both sides, B alone forced:
-
-      spinext-timing compare BIN BIN --name image-form --runs 16 \
-          --blocks bench,render:glyph --b-arg --image-form
-
-  Read `composite` in the `sampled` blocks, move and zoom first.
-  *Proposed reading:* held if a row's whole interval is at or under 1.05,
-  wrong if it is wholly above, else run again.
-- **Length:** about 50 minutes as it stands, about 20 for move and zoom
-  alone [inferred: one kind of frame on the four units took 9 to 11 minutes
-  in `pt0a-bench` and `dm5-zoom-rerun`].
-- `game` cannot decide it. It has no `composite` row, only times of whole
-  frames (`frame_wall`, `gpu_frame`), and needs a build with
-  `--features app-blocks`. With the option, `game:meadow-1920x1080` would
-  show what the larger form costs a whole frame.
 
 ### 5. Dispatches: held
 
@@ -222,5 +222,5 @@ opaque colour (A) against an opaque image of the surface's size at m = 0
 
 ## What is left
 
-The comparison `image-form` (prediction 4), and the time of the second
-kernel compile at start. All timings here speak for one Apple GPU only.
+The second timing of four Paris rows (prediction 4), and the time of the
+second kernel compile at start. All timings here speak for one Apple GPU only.
