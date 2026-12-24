@@ -1246,3 +1246,4 @@ them are in the log below (search for "S2").
 - 2026-12-23 22:23 PST: **ahead0 spoiled:** a builder's `git diff` opened FileMerge from 22:20:30 to 22:22:36, inside its runs 6 and 7. Timed again as `ahead0-2` after quiet run 7; the first set is not judged. design/032's code is written (a0 to a2, uncompiled); a reviewer reads it.
 - 2026-12-23 22:27 PST: design/032's code reviewed before its first compile: nothing serious, two small points passed on. Being written during the timing run: the blurred panel's animations in the demo (`steps/e7d.md`).
 - 2026-12-23 22:31 PST: Every open item of the walkthrough has a card in plain words (kept outside git); design/031 added to the list.
+- 2026-12-23 22:37 PST: Demo motions for the blurred panel written, uncompiled (`steps/e7d.md`). Tests for the backdrop blur (design/022 e8) being written, its limit left open until the judged figures (`steps/e8-t.md`).
