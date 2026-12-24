@@ -362,6 +362,11 @@ item when he has gone over it. He may undo any of them.
   GitHub's Mac does not report which core type a CPU has, so
   `core_map_against_sysctl` could only fail there. On a real Mac nothing
   changed.
+- [ ] **Gradients, small choices while building (design/029, p1):** a frame
+  with more maps than paints gets the error of the first bad map, not one of
+  its own; the new test file for the rules lies with the images' one
+  (`fixtures-map`), not beside the prototype; the layer's function adds half a
+  unit before rounding down (choice 7 of the one-pager).
 - [ ] **To revisit with Josh (D-148):** design/028's give-back from the CPU;
   design/033, less waiting for the GPU, with its test helper; design/027 and
   032 merged on timing alone, one main row never officially judged.
