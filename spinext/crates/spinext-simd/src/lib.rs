@@ -10,10 +10,16 @@
 //! tile row a unit of parallel work on the renderer's own thread pool
 //! (`compose`); the per-pixel arithmetic is in small kernels over row
 //! slices (`kernels`), each with a scalar and a vector form ([`Kernels`]).
+//!
+//! The batch calls, a render and its parts are trace slices on the calling
+//! thread, and each range of tile rows is one on the thread that runs it
+//! (`ranges`; design/021, `spinext/TRACE.md` lists them): never one a fill,
+//! an instance or a tile.
 
 mod compose;
 mod image;
 mod kernels;
+mod ranges;
 mod raster;
 
 use std::collections::BTreeMap;
@@ -26,12 +32,13 @@ use spinext_core::{
     RasterId, RasterValue, Renderer, Target, TexelRect, TileSize, TimelineValue, transform_flat,
     validate_prepared_fill, validate_render_with_images,
 };
+use spinext_trace::scope;
 
 use crate::image::Image;
 pub use crate::kernels::Kernels;
 #[doc(hidden)]
 pub use crate::raster::PARALLEL_SEGMENTS;
-use crate::raster::Raster;
+use crate::raster::{Raster, parallel_pool};
 
 /// A callback run in each worker thread as it starts, given its index.
 type ThreadStart = Box<dyn Fn(usize) + Send + Sync + 'static>;
@@ -142,7 +149,7 @@ impl SimdRenderer {
         let pool = (n > 1).then(|| {
             let builder = rayon::ThreadPoolBuilder::new()
                 .num_threads(n)
-                .thread_name(|k| format!("spinext-simd-{k}"));
+                .thread_name(|k| format!("{}{k}", ranges::WORKER_THREAD));
             let builder = match start {
                 Some(start) => builder.start_handler(start),
                 None => builder,
@@ -171,6 +178,32 @@ impl SimdRenderer {
     /// The forms of the row kernels it runs.
     pub fn kernels(&self) -> Kernels {
         self.kernels
+    }
+
+    /// Makes the trace buffer of every worker thread in the live trace
+    /// session (`spinext_trace::Session`), whether or not it is recording
+    /// yet, and returns when all are made. Without a session, or with 1
+    /// thread, it makes none.
+    ///
+    /// It is for a timing harness to call after the session's start and
+    /// before the first frame it records, on the renderer it times
+    /// (design/021, section 3). A buffer takes the session's events a
+    /// thread times the size of an event, about 16 MB by the harness's
+    /// default, until the session ends. Without the call a worker makes
+    /// its buffer in the first render that records a range on it.
+    pub fn make_trace_buffers(&self) {
+        if let Some(pool) = &self.pool {
+            pool.broadcast(|_| ranges::name_worker());
+        }
+    }
+
+    /// How many of `fills` are rasterized on the pool's threads.
+    fn shared_fills(&self, fills: &[PreparedFill]) -> usize {
+        let pool = self.pool.as_ref();
+        fills
+            .iter()
+            .filter(|f| parallel_pool(pool, f.segments.len()).is_some())
+            .count()
     }
 
     fn unknown(raster: RasterId) -> Error {
@@ -211,6 +244,20 @@ impl Renderer for SimdRenderer {
         Ok(id)
     }
 
+    /// Validates every fill first, failing with the first invalid fill's
+    /// error and retaining nothing, then rasterizes them in slice order.
+    fn rasterize_all(&mut self, fills: &[PreparedFill]) -> Result<Vec<RasterId>, Error> {
+        scope!(
+            "simd_rasterize_all",
+            items = fills.len(),
+            shared = self.shared_fills(fills)
+        );
+        for fill in fills {
+            validate_prepared_fill(fill)?;
+        }
+        fills.iter().map(|fill| self.rasterize(fill)).collect()
+    }
+
     fn release(&mut self, raster: RasterId) -> Result<(), Error> {
         self.rasters
             .remove(&raster)
@@ -229,12 +276,16 @@ impl Renderer for SimdRenderer {
     /// error the target is unchanged. Rendering reads the rasters and the
     /// images and changes no state of the renderer.
     fn render(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> Result<(), Error> {
-        validate_render_with_images(
-            frame,
-            target,
-            |id| self.rasters.contains_key(&id),
-            |id| self.images.get(&id).map(|i| i.desc),
-        )?;
+        scope!("simd_render");
+        {
+            scope!("validate");
+            validate_render_with_images(
+                frame,
+                target,
+                |id| self.rasters.contains_key(&id),
+                |id| self.images.get(&id).map(|i| i.desc),
+            )?;
+        }
         compose::render_frame(
             &self.rasters,
             &self.images,
@@ -311,6 +362,7 @@ impl FlatRenderer for SimdRenderer {
     /// Every pair is checked before any is rasterized, so a failure
     /// retains nothing.
     fn rasterize_placed_all(&mut self, fills: &[(FlatId, Placed)]) -> Result<Vec<RasterId>, Error> {
+        scope!("simd_rasterize_placed_all", items = fills.len());
         for (flat, placed) in fills {
             let (_, figures) = self.flats.get(*flat)?;
             validate_placed(figures, placed)?;
@@ -375,7 +427,47 @@ impl Intermediates for SimdRenderer {
 
 #[cfg(test)]
 mod tests {
+    use spinext_trace::{Session, counter, test_lock};
+
     use super::*;
+
+    /// After [`SimdRenderer::make_trace_buffers`], called while nothing
+    /// records, every worker has its buffer, so a render has none to make;
+    /// without the call no worker has one. A counter recorded on a thread
+    /// without a buffer leaves the slice `register` on its track: that is
+    /// how the recorder shows a buffer being made. A buffer made by naming
+    /// the thread, as a render's first range does, leaves no slice, so the
+    /// workers are asked in place of the render.
+    ///
+    /// The crate's other unit tests may record beside this one, so it
+    /// reads only the tracks it names itself.
+    #[test]
+    fn make_trace_buffers_makes_every_workers() {
+        const PROBED: &str = "make_trace_buffers test worker";
+        let _lock = test_lock();
+        for n in [1, 2, 3] {
+            for ask in [false, true] {
+                let r = SimdRenderer::with_threads(n);
+                let session = Session::start(1 << 10).unwrap();
+                if ask {
+                    r.make_trace_buffers();
+                }
+                session.record(true);
+                if let Some(pool) = &r.pool {
+                    pool.broadcast(|_| {
+                        counter("probe", 1);
+                        Session::name_thread(PROBED);
+                    });
+                }
+                session.record(false);
+                let d = session.drain();
+                let made = d.tracks.iter().filter(|t| t.name == PROBED);
+                let made: Vec<&str> = made.flat_map(|t| &t.slices).map(|s| s.name).collect();
+                let without = if ask || n == 1 { 0 } else { n };
+                assert_eq!(made, vec!["register"; without], "{n} threads, asked: {ask}");
+            }
+        }
+    }
 
     /// With 1 thread the renderer has no pool, so all work runs on the
     /// calling thread; with more it has its own pool of exactly that many

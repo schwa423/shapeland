@@ -774,6 +774,12 @@ impl TextFrames {
 /// `setup`: work before a frame that is no part of it. `frame`: frame f
 /// as the module says, timed, f one more each time.
 impl Frames for TextFrames {
+    fn make_trace_buffers(&self) {
+        if let Engine::Simd(r, _) = &self.engine {
+            r.make_trace_buffers();
+        }
+    }
+
     fn setup(&mut self) -> Result<(), String> {
         self.last = None;
         let scrolls = matches!(
@@ -1451,6 +1457,24 @@ mod tests {
     #[test]
     fn simd_frames_equal_cpu() {
         frames_equal_cpu(TextRenderer::Simd);
+    }
+
+    /// `simd`'s four blocks make their workers' trace buffers when the
+    /// harness asks, before a frame.
+    ///
+    /// Catches: `make_trace_buffers` missing from [`TextFrames`].
+    #[test]
+    fn simd_workers_have_their_trace_buffers_before_a_frame() {
+        use crate::workloads::trace_buffers::assert_buffers_when_asked;
+        const TEST: &str =
+            "workloads::app_text::tests::simd_workers_have_their_trace_buffers_before_a_frame";
+        if !crate::trace::tests::alone(TEST) {
+            return;
+        }
+        for (b, name) in blocks_on(TextRenderer::Simd) {
+            let mut w = TextFrames::new(b, page(&page_config()), TILE).expect(name);
+            assert_buffers_when_asked(&mut w, name);
+        }
     }
 
     /// [`frames_equal_cpu`] for `metal`'s six blocks.

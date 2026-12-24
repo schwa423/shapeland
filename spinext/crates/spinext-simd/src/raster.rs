@@ -51,7 +51,10 @@ pub const PARALLEL_SEGMENTS: usize = 4 * SEGMENTS_PER_CHUNK;
 
 /// The pool a fill of `segments` segments is rasterized on: `pool`, when
 /// the fill is large enough to share among its threads, else none.
-fn parallel_pool(pool: Option<&rayon::ThreadPool>, segments: usize) -> Option<&rayon::ThreadPool> {
+pub(crate) fn parallel_pool(
+    pool: Option<&rayon::ThreadPool>,
+    segments: usize,
+) -> Option<&rayon::ThreadPool> {
     pool.filter(|_| segments >= PARALLEL_SEGMENTS)
 }
 
