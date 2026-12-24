@@ -1336,3 +1336,4 @@ them are in the log below (search for "S2").
 - 2026-12-24 15:06 PST: the stroking study is done; its probes P1 and P4 are written next on `probe-stroke`.
 - 2026-12-24 15:08 PST: c2 read by a second agent: no time goes to the wrong frame, effect or session; one must fix (a frame begun and never ended keeps command buffers), four should fix, with the builder.
 - 2026-12-24 15:12 PST: c2's review points are done (`aef84d17`), ready for its first compile; c3 (the demo shows what effects cost) is being written after it.
+- 2026-12-24 15:18 PST: s1 and s2 (stroke outlines) written on `spinext-stroke`, not compiled; a second agent reads them. Two claims of design/036 are corrected (walkthrough).

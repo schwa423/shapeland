@@ -464,3 +464,9 @@ item when he has gone over it. He may undo any of them.
   `spinext-effects/tests/edge_cases/mod.rs` expects the reason "size" for a blur
   too strong to compute, where it said "transform". The approved design gives
   that reason; its list of tests missed this one.
+- [ ] **design/036, two claims corrected while building** (2026-12-24, branch
+  `spinext-stroke`): (a) "ours never covers less than kurbo's outline beside a
+  curve" fails where the curve bends tighter than half the stroke's width, so
+  step s1 is compared with kurbo only on gentler curves; (b) the rule for
+  corners beside curves lost area in 7 of 4,200 model paths and got four more
+  conditions; it then mends fewer such corners, about 15 to 55% in the model.
