@@ -433,3 +433,10 @@ item when he has gone over it. He may undo any of them.
       set their list's size once again instead of growing it, and no render
       times are read once the GPU has failed. Merge follows its timing and the
       full check (approved, D-148).
+- [ ] **Effects report their cost (design/035), small openings settled for
+      step c1** (`spinext/steps/c1.md`, "Rulings"): which limit is named when
+      several do not fit (panels, area, passes, bytes), what "left" means
+      when siblings share, that an embedder's sums cover everything below its
+      viewport, and that the design's "misses by 0.03 of an area" is 0.07 (its
+      table of panels is right). The step also adapts the two crates that use
+      these types, or the tree would not build between c1 and c2.
