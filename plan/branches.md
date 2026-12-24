@@ -40,6 +40,7 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-cpu2` | More small CPU savings (D-83 item 1, `steps/cpu2.md`) | waiting | Built; each part timed alone in the next quiet run |
 | `spinext-fc` | design/033's first item: shapes reach the GPU while the frame is still being laid out (`steps/fc.md`) | kept as a record | Replaced by `spinext-stream` |
 | `spinext-stream` | design/033's first item on the checked commits (`spinext`, cpu1, tr5, cpu2) | waiting | When Josh approves design/033 and its timing holds; replaces `spinext-fc` |
+| `probe-run` | Whether a whole moving scene handed over as one list would halve a zooming frame (`steps/run0.md`) | experiment | Never merged |
 | `spinext-e8` | Frosted glass, and the demo's scripted motions (design/022, step e8) | merging | Its tests are being completed; then a full check |
 | `probe-clk` | Whether the time of a frame's first commit sets the GPU's clock (`steps/clk.md`) | parked | Never merged |
 
