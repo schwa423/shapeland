@@ -1156,3 +1156,13 @@ section.
   what lies beneath on the word of the mark, but then blends, could show old
   or foreign pixels. Matters once clients that do not trust each other share a
   surface. (Josh, 2026-12-24, D-154)
+- **OQ-100 — More use of the GPU's shared (threadgroup) memory in per-tile:**
+  its sort reserves 16 KB a tile and the deepest tile seen needs 1.3. (a) A
+  smaller sort for short lists, so that more tiles might run at once; (b) sort
+  and blend in one dispatch, the list never written out; (c) a tile's paint
+  rows or gradient stops loaded once for its 256 pixels (the *rows* and
+  *stops* forms of the design/029 probe time this on today's path); (d) keys
+  hidden under an opaque tile dropped before the sort. Limits: it lives only
+  within one dispatch, and on Arm GPUs it is advised to be small. To probe
+  once per-tile's drawing stage exists (after design/034's t3). (Josh,
+  2026-12-24)
