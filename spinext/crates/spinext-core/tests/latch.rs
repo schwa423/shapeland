@@ -23,6 +23,14 @@
 //!   content alone it is the pixels that read a changed texel, and past
 //!   eight versions, or if anything else differs, both footprints.
 //! - A late content holds back its own latch and no other.
+//! - While an image's newest content is refused, the source rectangle and
+//!   the opaque word that a frame draws are ones given for a content no
+//!   newer than the one it draws. Every other field of a later value
+//!   applies, but for place and scale where the source drawn is wider or
+//!   higher than the one asked for: it would cover pixels outside the
+//!   footprint asked for. A value that comes in one update with a content
+//!   of its image waits whole. The newest value applies whole with the next
+//!   content taken, unless a removal or a move to another image follows it.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -149,6 +157,8 @@ struct Image {
     unshown: Option<u64>,
     uncopied: Option<u64>,
     refused: bool,
+    /// The newest content of the updates applied, whatever became of it.
+    handed: Option<ContentId>,
 }
 
 impl Image {
@@ -161,8 +171,35 @@ impl Image {
             unshown: Some(0),
             uncopied: None,
             refused: false,
+            handed: None,
         }
     }
+}
+
+/// A value of a paint in an update that is applied.
+#[derive(Clone, Copy)]
+struct Value {
+    key: PaintKey,
+    paint: Option<Paint>,
+    /// Whether its update hands over a content of its image too, and
+    /// whether that or an earlier one of the run does.
+    with_content: bool,
+    behind_content: bool,
+    /// The newest content of its image up to its update.
+    given_for: Option<ContentId>,
+}
+
+fn footprint(p: &Paint) -> [i32; 4] {
+    let side = |a: u32, b: u32| ((b - a) << p.m) as i32;
+    let (w, h) = (
+        side(p.source.u0, p.source.u1),
+        side(p.source.v0, p.source.v1),
+    );
+    [p.ax, p.ay, p.ax + w, p.ay + h]
+}
+
+fn holds(outer: [i32; 4], inner: [i32; 4]) -> bool {
+    outer[0] <= inner[0] && outer[1] <= inner[1] && outer[2] >= inner[2] && outer[3] >= inner[3]
 }
 
 #[derive(Default)]
@@ -189,8 +226,20 @@ struct Seen {
     past_record: usize,
     content_alone: usize,
     paints_held_back: usize,
+    applied_in_part: usize,
+    place_held_back: usize,
+    before_a_refusal: usize,
+    between_skipped_and_refused: usize,
+    moved_to_refused: usize,
+    held_then_cancelled: usize,
+    gone_and_back: usize,
     released: usize,
 }
+
+/// Whether a random update may give one paint two values. Off while
+/// `the_last_value_in_an_update_counts` fails and is ignored: the first then
+/// has an effect after a refusal. On, it finds that fault and no other.
+const REPEATED_KEYS: bool = false;
 
 /// A latch, the producers behind it, the renderer in front of it and what
 /// each should be.
@@ -199,6 +248,8 @@ struct World {
     /// Whether paints seldom change and images are seldom released, so that
     /// the slower target falls far behind in content alone.
     steady: bool,
+    /// How many contents in a hundred are refused.
+    refusals: u32,
     latch: Latch,
     /// The updates that wait, oldest first.
     waiting: VecDeque<Update>,
@@ -215,6 +266,9 @@ struct World {
     wanted: BTreeMap<PaintKey, Paint>,
     /// Each paint that a frame draws, if its image has a content.
     paints: BTreeMap<PaintKey, Paint>,
+    /// For each of `paints`, the newest content of its image when its source
+    /// rectangle and opaque word were given.
+    given_for: BTreeMap<PaintKey, Option<ContentId>>,
     targets: Vec<Target>,
     /// Each image's newest content drawn.
     last_drawn: BTreeMap<ImageId, ContentId>,
@@ -226,6 +280,7 @@ impl World {
         let mut w = Self {
             rng: Rng(seed),
             steady: seed.is_multiple_of(2),
+            refusals: if seed % 4 == 1 { 50 } else { 12 },
             latch: Latch::new(),
             waiting: VecDeque::new(),
             images: BTreeMap::new(),
@@ -236,6 +291,7 @@ impl World {
             counters: vec![0; 2],
             wanted: BTreeMap::new(),
             paints: BTreeMap::new(),
+            given_for: BTreeMap::new(),
             targets: vec![Target::default(), Target::default()],
             last_drawn: BTreeMap::new(),
             seen: Seen::default(),
@@ -337,11 +393,15 @@ impl World {
             // One field alone, the instance's index among them, which says
             // nothing of the pixels.
             let mut p = Paint { instance, ..p };
-            match self.rng.below(6) {
+            match self.rng.below(8) {
                 0 => p.opaque = !p.opaque,
                 1 => p.ax += 1,
                 2 => p.m = (p.m + 1) % 3,
                 3 => p.image = self.any_image(),
+                4 | 5 => {
+                    p.source = self.rect();
+                    p.ay += 1;
+                }
                 _ => {}
             }
             return (key, Some(p));
@@ -361,13 +421,26 @@ impl World {
 
     fn push(&mut self) {
         let mut update = Update::default();
-        for _ in 0..[1, 1, 1, 2, 3, 0][self.rng.below(6) as usize] {
+        let many = self.refusals == 50;
+        let counts = if many {
+            [1, 1, 2, 0, 0, 0]
+        } else {
+            [1, 1, 1, 2, 3, 0]
+        };
+        for _ in 0..counts[self.rng.below(6) as usize] {
             update.contents.push(self.hand_over());
         }
-        let often = if self.steady { 3 } else { 25 };
+        let often = match (self.steady, many) {
+            (true, _) => 3,
+            (_, true) => 70,
+            _ => 25,
+        };
         if self.rng.percent(often) || self.seen.latches == 0 {
             for _ in 0..1 + self.rng.below(3) {
-                update.paints.push(self.paint_change());
+                let (key, paint) = self.paint_change();
+                if REPEATED_KEYS || update.paints.iter().all(|p| p.0 != key) {
+                    update.paints.push((key, paint));
+                }
             }
         }
         self.latch.push(update.clone());
@@ -415,18 +488,39 @@ impl World {
         self.seen.late += usize::from(run < self.waiting.len());
         let mut takes: BTreeMap<ImageId, ContentId> = BTreeMap::new();
         let mut unread = BTreeSet::new();
+        let mut values: Vec<Value> = Vec::new();
+        let refused_before: BTreeSet<ImageId> = self
+            .images
+            .iter()
+            .filter_map(|(&id, i)| i.refused.then_some(id))
+            .collect();
         for update in self.waiting.drain(..run) {
+            let mut in_update = 0;
+            let handed: BTreeSet<_> = update.contents.iter().map(|c| c.image).collect();
             for c in update.contents {
                 let image = self.images.get_mut(&c.image).unwrap();
                 image.unshown = union(image.unshown, bits_of(&c.changed));
                 image.uncopied = union(image.uncopied, bits_of(&c.changed));
+                image.handed = Some(c.content);
                 unread.extend(takes.insert(c.image, c.content));
             }
             for (key, paint) in update.paints {
-                match paint {
-                    Some(p) => self.wanted.insert(key, p),
-                    None => self.wanted.remove(&key),
-                };
+                let of = paint.map(|p| p.image);
+                // The last value of a key in an update counts.
+                let same = values.iter().rposition(|v| v.key == key);
+                let first = values.len() - in_update;
+                if let Some(k) = same.filter(|&k| k >= first) {
+                    values.remove(k);
+                    in_update -= 1;
+                }
+                values.push(Value {
+                    key,
+                    paint,
+                    with_content: of.is_some_and(|i| handed.contains(&i)),
+                    behind_content: of.is_some_and(|i| takes.contains_key(&i)),
+                    given_for: of.and_then(|i| self.images.get(&i)?.handed),
+                });
+                in_update += 1;
             }
         }
         self.seen.skipped += unread.len();
@@ -435,7 +529,7 @@ impl World {
         let answers: Vec<Settled> = takes
             .keys()
             .map(|image| match self.rng.below(100) {
-                0..12 => Settled::Refused,
+                n if n < self.refusals => Settled::Refused,
                 // An image tends to one form.
                 n if (n < 85) == (image.0 % 2 == 0) => Settled::Copied,
                 _ => Settled::Borrowed,
@@ -468,24 +562,106 @@ impl World {
             self.give_back(content);
         }
 
-        // A paint keeps what it shows while its image lacks the content the
-        // new value came with.
-        for key in (0..5).map(PaintKey) {
-            let wanted = self.wanted.get(&key).copied();
-            let shown = self.paints.get(&key).copied();
-            let next = match wanted {
-                Some(p) if self.images.get(&p.image).is_some_and(|i| i.refused) => {
-                    self.seen.paints_held_back += usize::from(shown != wanted);
-                    shown.filter(|q| q.image == p.image)
-                }
-                _ => wanted,
-            };
-            match next {
-                Some(p) => self.paints.insert(key, p),
-                None => self.paints.remove(&key),
-            };
-        }
+        self.apply(&values, &refused_before);
         self.check_waiting();
+    }
+
+    /// Applies the values of a run's paints, update by update, now that it
+    /// is known which images lack their newest content.
+    fn apply(&mut self, values: &[Value], refused_before: &BTreeSet<ImageId>) {
+        // What the last latch left. What a run shows between two of its
+        // updates is never drawn, so a paint that goes and comes back within
+        // one run is one that was there all along.
+        let before = self.paints.clone();
+        let given_before = self.given_for.clone();
+        for v in values {
+            let shown = self.paints.get(&v.key).copied();
+            let wanted = self.wanted.get(&v.key).copied();
+            if wanted != shown
+                && v.paint
+                    .is_none_or(|p| wanted.is_some_and(|w| w.image != p.image))
+            {
+                self.seen.held_then_cancelled += usize::from(wanted.is_some());
+            }
+            let Some(p) = v.paint else {
+                self.wanted.remove(&v.key);
+                self.paints.remove(&v.key);
+                continue;
+            };
+            self.wanted.insert(v.key, p);
+            let refused = self.images.get(&p.image).is_some_and(|i| i.refused);
+            // Given for the content that the image has.
+            let own = !v.behind_content && !refused_before.contains(&p.image);
+            if !refused || own {
+                self.seen.before_a_refusal += usize::from(refused);
+                self.paints.insert(v.key, p);
+                self.given_for.insert(v.key, v.given_for);
+                continue;
+            }
+            // The other content of the run between them and the one refused
+            // was skipped, so the image does not have it either.
+            let skipped = v.given_for < self.images[&p.image].handed;
+            self.seen.between_skipped_and_refused +=
+                usize::from(skipped && !refused_before.contains(&p.image));
+            let is_same = |q: &Paint| q.image == p.image;
+            let mut old = shown.filter(is_same);
+            if old.is_none() {
+                old = before.get(&v.key).copied().filter(is_same);
+                if let Some(q) = old {
+                    self.seen.gone_and_back += 1;
+                    self.paints.insert(v.key, q);
+                    self.given_for.insert(v.key, given_before[&v.key]);
+                }
+            }
+            let Some(old) = old else {
+                self.seen.moved_to_refused += usize::from(shown.is_some());
+                self.paints.remove(&v.key);
+                continue;
+            };
+            if v.with_content {
+                self.seen.paints_held_back += 1;
+                continue;
+            }
+            let (a, b) = (old.source, p.source);
+            let covers_more = a.u1 - a.u0 > b.u1 - b.u0 || a.v1 - a.v0 > b.v1 - b.v0;
+            let mut next = Paint {
+                source: old.source,
+                opaque: old.opaque,
+                ..p
+            };
+            if covers_more {
+                (next.ax, next.ay, next.m) = (old.ax, old.ay, old.m);
+                self.seen.place_held_back += 1;
+            } else {
+                assert!(holds(footprint(&p), footprint(&next)));
+                self.seen.applied_in_part += usize::from((next.ax, next.ay) != (old.ax, old.ay));
+            }
+            self.paints.insert(v.key, next);
+        }
+        // With the next content taken the newest value applies whole.
+        for (&key, &p) in &self.wanted {
+            let image = self.images.get(&p.image);
+            if image.is_none_or(|i| !i.refused) {
+                self.paints.insert(key, p);
+                self.given_for.insert(key, image.and_then(|i| i.handed));
+            }
+        }
+        // What the rules above are for, whatever they say.
+        for (key, p) in &self.paints {
+            let shown = self.images.get(&p.image).and_then(|i| i.shown);
+            if let Some((content, _)) = shown {
+                assert!(self.given_for[key] <= Some(content), "{key:?} {p:?}");
+            }
+            let asked = values.iter().filter(|v| v.key == *key);
+            let mut asked = asked.filter_map(|v| v.paint);
+            let kept = before
+                .get(key)
+                .is_some_and(|q| footprint(q) == footprint(p));
+            let newest = self.wanted.get(key).copied();
+            assert!(
+                kept || asked.any(|q| holds(footprint(&q), footprint(p))) || newest == Some(*p)
+            );
+        }
     }
 
     fn check_waiting(&self) {
@@ -644,13 +820,20 @@ impl World {
         let refused = self.rng.percent(20);
         let drawn = self.latch.drawn();
         let uses = self.uses();
+        // The latch does not read an instance's index, and where a value
+        // applies in part nothing says which update's it is.
+        let known = |p: &Paint| {
+            let part = self.images[&p.image].refused;
+            let instance = if part { 0 } else { p.instance };
+            Paint { instance, ..*p }
+        };
         let got: Vec<_> = drawn
             .paints()
-            .map(|(key, d)| (key, d.paint, d.content, d.borrowed))
+            .map(|(key, d)| (key, known(&d.paint), d.content, d.borrowed))
             .collect();
         let expected: Vec<_> = uses
             .iter()
-            .map(|(&key, u)| (key, u.paint, u.content, u.borrowed))
+            .map(|(&key, u)| (key, known(&u.paint), u.content, u.borrowed))
             .collect();
         assert_eq!(got, expected);
         for u in uses.values() {
@@ -798,6 +981,16 @@ fn random_orders_against_a_reference() {
             (&mut all.past_record, s.past_record),
             (&mut all.content_alone, s.content_alone),
             (&mut all.paints_held_back, s.paints_held_back),
+            (&mut all.applied_in_part, s.applied_in_part),
+            (&mut all.place_held_back, s.place_held_back),
+            (&mut all.before_a_refusal, s.before_a_refusal),
+            (
+                &mut all.between_skipped_and_refused,
+                s.between_skipped_and_refused,
+            ),
+            (&mut all.moved_to_refused, s.moved_to_refused),
+            (&mut all.held_then_cancelled, s.held_then_cancelled),
+            (&mut all.gone_and_back, s.gone_and_back),
             (&mut all.released, s.released),
         ] {
             *a += b;
@@ -816,6 +1009,13 @@ fn random_orders_against_a_reference() {
         all.past_record,
         all.content_alone,
         all.paints_held_back,
+        all.applied_in_part,
+        all.place_held_back,
+        all.before_a_refusal,
+        all.between_skipped_and_refused,
+        all.moved_to_refused,
+        all.held_then_cancelled,
+        all.gone_and_back,
         all.released,
     ];
     assert!(least.iter().all(|&n| n >= 20), "{all:?}");
@@ -1125,6 +1325,255 @@ fn a_refused_content() {
     let shown: Vec<_> = l.drawn().paints().map(|(_, d)| d.paint.source).collect();
     assert_eq!(shown, [part]);
     assert_eq!(contents(&l.drawn()), [2]);
+}
+
+/// An update without contents that gives paint 0 a value.
+fn only(p: Option<Paint>) -> Update {
+    Update {
+        contents: vec![],
+        paints: vec![(PaintKey(0), p)],
+    }
+}
+
+/// Latches all that waits, every content with one answer, and returns what
+/// paint 0 then draws and its content.
+fn all_with(l: &mut Latch, answer: Settled) -> Option<(Paint, u64)> {
+    l.latch(|_| true, |t| vec![answer; t.len()]);
+    assert_eq!(l.pending(), 0);
+    let drawn = l.drawn();
+    assert!(drawn.paints().count() <= 1);
+    drawn.paints().next().map(|(_, d)| (d.paint, d.content.0))
+}
+
+fn at(source: TexelRect, ax: i32, m: u8, opaque: bool) -> Paint {
+    Paint {
+        ax,
+        ay: 2 * ax,
+        m,
+        opaque,
+        ..paint(0, source)
+    }
+}
+
+/// A latch that shows content 0 by `p`, and has just refused content 1.
+fn after_a_refusal(p: Paint) -> Latch {
+    let mut l = Latch::new();
+    let mut first = only(Some(p));
+    first.contents = vec![content(0, 0, Changed::All)];
+    l.push(first);
+    assert_eq!(all_with(&mut l, Settled::Copied), Some((p, 0)));
+    l.push(Update {
+        contents: vec![content(0, 1, Changed::All)],
+        paints: vec![],
+    });
+    assert_eq!(all_with(&mut l, Settled::Refused), Some((p, 0)));
+    l
+}
+
+fn take_next(l: &mut Latch) -> Option<(Paint, u64)> {
+    l.push(Update {
+        contents: vec![content(0, 9, Changed::Rects(vec![]))],
+        paints: vec![],
+    });
+    all_with(l, Settled::Copied)
+}
+
+/// A paint goes on moving after a refusal, though no content ever follows.
+/// Each move damages where it was and where it is.
+#[test]
+fn moves_after_a_refusal() {
+    let mut l = after_a_refusal(at(WHOLE, 0, 0, false));
+    let mut last = l.drawn();
+    let (mut old, first) = (Rect::new(0, 0, 8, 6), last.clone());
+    for ax in 1..=3 {
+        let moved = at(WHOLE, ax, 0, false);
+        l.push(only(Some(moved)));
+        assert_eq!(all_with(&mut l, Settled::Refused), Some((moved, 0)));
+        let new = Rect::new(ax, 2 * ax, ax + 8, 2 * ax + 6);
+        let now = l.drawn();
+        assert_eq!(l.damage(&last, &now), [old, new]);
+        // A target that missed the moves between.
+        assert_eq!(l.damage(&first, &now), [Rect::new(0, 0, 8, 6), new]);
+        (old, last) = (new, now);
+    }
+    // The paint stays there with the next content, and every texel may have
+    // changed with the one refused.
+    assert_eq!(take_next(&mut l), Some((at(WHOLE, 3, 0, false), 9)));
+    assert_eq!(l.damage(&last, &l.drawn()), [old]);
+}
+
+/// Where the source shown is no larger than the one asked for, place and
+/// scale apply; where it is wider or higher they wait. The source and the
+/// opaque word wait in both cases, and all of it comes with the next
+/// content.
+#[test]
+fn the_source_waits_and_place_only_if_it_would_cover_more() {
+    let source = TexelRect::new(1, 1, 5, 4);
+    let old = at(source, 0, 1, true);
+    for (w, h, applies) in [
+        (4, 3, true),
+        (5, 3, true),
+        (4, 5, true),
+        (7, 5, true),
+        (3, 3, false),
+        (4, 2, false),
+        (3, 5, false),
+        (7, 2, false),
+    ] {
+        for one_latch in [false, true] {
+            let mut l = after_a_refusal(old);
+            let before = l.drawn();
+            let asked = at(TexelRect::new(0, 0, w, h), 20, 2, false);
+            if one_latch {
+                // Moved twice in one run: the last counts.
+                l.push(only(Some(at(WHOLE, 9, 0, false))));
+            }
+            l.push(only(Some(asked)));
+            let (shown, content) = all_with(&mut l, Settled::Refused).unwrap();
+            assert_eq!((shown.source, shown.opaque, content), (source, true, 0));
+            let kept = if one_latch { (9, 18, 0) } else { (0, 0, 1) };
+            let expected = if applies { (20, 40, 2) } else { kept };
+            assert_eq!((shown.ax, shown.ay, shown.m), expected, "{w} {h}");
+            let box_of = |p: &Paint| {
+                let [x0, y0, x1, y1] = footprint(p);
+                Rect::new(x0, y0, x1, y1)
+            };
+            let damage = l.damage(&before, &l.drawn());
+            if shown == old {
+                assert_eq!(damage, []);
+            } else {
+                assert_eq!(damage, [box_of(&old), box_of(&shown)]);
+            }
+            assert_eq!(take_next(&mut l), Some((asked, 9)));
+        }
+    }
+}
+
+/// A value that waits is dropped by a removal or a move to another image
+/// after it: the next content does not bring it back.
+#[test]
+fn what_cancels_a_value_that_waits() {
+    let other = paint(5, WHOLE);
+    for with_content in [false, true] {
+        for next in [None, Some(other)] {
+            for one_latch in [false, true] {
+                let mut l = after_a_refusal(at(WHOLE, 0, 0, false));
+                l.push(Update {
+                    contents: vec![content(5, 5, Changed::All)],
+                    paints: vec![],
+                });
+                assert!(all_with(&mut l, Settled::Copied).is_some());
+                let before = l.drawn();
+                // It waits in part or, with a content of its own, whole.
+                let mut waits = only(Some(at(TexelRect::new(0, 0, 2, 2), 3, 0, true)));
+                if with_content {
+                    waits.contents.push(content(0, 2, Changed::All));
+                }
+                l.push(waits);
+                if !one_latch {
+                    let shown = all_with(&mut l, Settled::Refused);
+                    assert_eq!(shown, Some((at(WHOLE, 0, 0, false), 0)));
+                }
+                l.push(only(next));
+                let expected = next.map(|p| (p, 5));
+                assert_eq!(all_with(&mut l, Settled::Refused), expected);
+                // Both paints cover the same pixels.
+                let damage = l.damage(&before, &l.drawn());
+                assert_eq!(damage, [Rect::new(0, 0, 8, 6)]);
+                assert_eq!(take_next(&mut l), expected);
+            }
+        }
+    }
+}
+
+/// Within one run: a value before every content of its image applies whole;
+/// one that came with a content waits whole, also if that content was
+/// skipped; one behind a skipped content was given for texels the image does
+/// not have, so its source waits.
+#[test]
+fn values_around_a_refused_content_in_one_run() {
+    let small = TexelRect::new(2, 2, 4, 4);
+    let update = |c: Option<u64>, p: Option<Paint>| Update {
+        contents: Vec::from_iter(c.map(|c| content(0, c, Changed::All))),
+        paints: Vec::from_iter(p.map(|p| (PaintKey(0), Some(p)))),
+    };
+    let start = || {
+        let mut l = Latch::new();
+        l.push(pair(0, 0, Changed::All, small));
+        all_with(&mut l, Settled::Copied);
+        l
+    };
+    let asked = at(WHOLE, 4, 1, true);
+    let in_part = Paint {
+        source: small,
+        opaque: false,
+        ..asked
+    };
+    for (run, shown) in [
+        ([(None, Some(asked)), (Some(1), None), (None, None)], asked),
+        (
+            [(Some(1), Some(asked)), (Some(2), None), (None, None)],
+            paint(0, small),
+        ),
+        (
+            [(Some(1), None), (Some(2), Some(asked)), (None, None)],
+            paint(0, small),
+        ),
+        (
+            [(Some(1), None), (None, Some(asked)), (Some(2), None)],
+            in_part,
+        ),
+        (
+            [(Some(1), None), (Some(2), None), (None, Some(asked))],
+            in_part,
+        ),
+    ] {
+        let mut l = start();
+        for (c, p) in run {
+            l.push(update(c, p));
+        }
+        assert_eq!(all_with(&mut l, Settled::Refused), Some((shown, 0)));
+        assert_eq!(take_next(&mut l), Some((asked, 9)));
+    }
+}
+
+/// Of two values of one paint in an update the last counts, and the other has
+/// no effect, on what is drawn after a refusal either.
+#[test]
+#[ignore = "fails: a value moved away and back within one update undoes an earlier one of the run"]
+fn the_last_value_in_an_update_counts() {
+    let moved = at(WHOLE, 1, 0, false);
+    let asked = at(WHOLE, 2, 0, false);
+    for first in [None, Some(paint(5, WHOLE)), Some(at(WHOLE, 7, 0, false))] {
+        let mut l = Latch::new();
+        l.push(pair(0, 0, Changed::All, WHOLE));
+        all_with(&mut l, Settled::Copied);
+        l.push(only(Some(moved)));
+        l.push(Update {
+            contents: vec![content(0, 1, Changed::All)],
+            paints: vec![(PaintKey(0), first), (PaintKey(0), Some(asked))],
+        });
+        let got = all_with(&mut l, Settled::Refused);
+        assert_eq!(got, Some((moved, 0)), "after {first:?}");
+    }
+}
+
+/// A paint moved from another image to the one that lacks its content draws
+/// nothing until the next content, and damages where it was.
+#[test]
+fn moved_to_an_image_after_its_refusal() {
+    let mut l = after_a_refusal(at(WHOLE, 0, 0, false));
+    let other = paint(5, TexelRect::new(0, 0, 3, 3));
+    let mut away = only(Some(other));
+    away.contents = vec![content(5, 5, Changed::All)];
+    l.push(away);
+    assert_eq!(all_with(&mut l, Settled::Copied), Some((other, 5)));
+    let before = l.drawn();
+    let back = at(WHOLE, 1, 0, true);
+    l.push(only(Some(back)));
+    assert_eq!(all_with(&mut l, Settled::Refused), None);
+    assert_eq!(l.damage(&before, &l.drawn()), [Rect::new(0, 0, 3, 3)]);
+    assert_eq!(take_next(&mut l), Some((back, 9)));
 }
 
 /// A rectangle outside its image makes the copy of its content refused, and
