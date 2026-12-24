@@ -4131,16 +4131,15 @@ impl Renderer for MetalRenderer {
         for fill in fills {
             validate_prepared_fill(fill)?;
         }
-        let ids = fills
-            .iter()
-            .map(|fill| {
-                if self.stages == Stages::All {
-                    self.queue_fill(fill)
-                } else {
-                    self.add_on_cpu(fill)
-                }
-            })
-            .collect::<Result<_, _>>()?;
+        // One allocation: collecting into a `Result` loses the length.
+        let mut ids = Vec::with_capacity(fills.len());
+        for fill in fills {
+            ids.push(if self.stages == Stages::All {
+                self.queue_fill(fill)?
+            } else {
+                self.add_on_cpu(fill)?
+            });
+        }
         self.tail_trigger()?;
         Ok(ids)
     }
@@ -4308,11 +4307,10 @@ impl FlatRenderer for MetalRenderer {
             let record = self.flat.arena.book.get(flat.0)?;
             bounds.push(validate_placed(&record.figures, placed)?);
         }
-        let ids = fills
-            .iter()
-            .zip(bounds)
-            .map(|((flat, placed), b)| self.place_flat(flat.0, *placed, b))
-            .collect::<Result<_, _>>()?;
+        let mut ids = Vec::with_capacity(fills.len());
+        for ((flat, placed), b) in fills.iter().zip(bounds) {
+            ids.push(self.place_flat(flat.0, *placed, b)?);
+        }
         self.tail_trigger()?;
         Ok(ids)
     }
@@ -4343,10 +4341,10 @@ impl FlatRenderer for MetalRenderer {
                 return Err(Error::PlacedOutOfRange);
             }
         }
-        let ids = fills
-            .iter()
-            .map(|(flat, checked)| self.place_flat(flat.0, checked.placed(), checked.bounds()))
-            .collect::<Result<_, _>>()?;
+        let mut ids = Vec::with_capacity(fills.len());
+        for (flat, checked) in fills {
+            ids.push(self.place_flat(flat.0, checked.placed(), checked.bounds())?);
+        }
         self.tail_trigger()?;
         Ok(ids)
     }
@@ -6574,7 +6572,12 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
         }
 
         /// See [`crate::renderer::testing::Hooks::take_render_times`].
+        /// None once the GPU has failed: the count words it wrote are not
+        /// to be read then.
         pub(crate) fn take_render_times(&mut self) -> Vec<RenderTimes> {
+            if self.timeline.check().is_err() {
+                return Vec::new();
+            }
             self.probe.as_ref().map(Probe::take).unwrap_or_default()
         }
 
