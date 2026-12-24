@@ -119,13 +119,13 @@ mod tests {
     /// Example 9.2's raster value.
     fn example_9_2() -> RasterValue {
         [
-            (0, 0, -18, -480),
-            (1, 0, 12, 384),
-            (2, 0, 6, 90),
+            (0, 0, 0, 671),
+            (1, 0, 0, 756),
+            (2, 0, 0, 85),
             (0, 1, -26, -832),
-            (2, 1, 7, 329),
-            (3, 1, 12, 384),
-            (4, 1, 7, 133),
+            (2, 1, 26, 1554),
+            (3, 1, 0, 856),
+            (4, 1, 0, 138),
         ]
         .into_iter()
         .collect()
@@ -138,20 +138,20 @@ mod tests {
         assert_eq!(rows[0].0, 0);
         assert_eq!(rows[1].0, 1);
         let v0 = row_values(&rows[0].1, 0, 6);
-        assert_eq!(v0, vec![-672, -768, -90, 0, 0, 0]);
+        assert_eq!(v0, vec![-671, -756, -85, 0, 0, 0]);
         let v1 = row_values(&rows[1].1, 0, 6);
-        assert_eq!(v1, vec![-832, -1664, -1545, -832, -133, 0]);
+        assert_eq!(v1, vec![-832, -1664, -1554, -856, -138, 0]);
         let c0: Vec<u8> = v0.iter().map(|&v| coverage(v, FillRule::NonZero)).collect();
-        assert_eq!(c0, vec![84, 96, 11, 0, 0, 0]);
+        assert_eq!(c0, vec![84, 94, 11, 0, 0, 0]);
         let c1: Vec<u8> = v1.iter().map(|&v| coverage(v, FillRule::NonZero)).collect();
-        assert_eq!(c1, vec![104, 207, 192, 104, 17, 0]);
+        assert_eq!(c1, vec![104, 207, 193, 107, 17, 0]);
     }
 
     #[test]
     fn r31_entries_left_of_the_range_count() {
         let rows = rows(&example_9_2());
         // Starting at column 2 still includes the covers of columns 0, 1.
-        assert_eq!(row_values(&rows[1].1, 2, 4), vec![-1545, -832]);
+        assert_eq!(row_values(&rows[1].1, 2, 4), vec![-1554, -856]);
         // Columns left of every entry have V = 0.
         assert_eq!(row_values(&rows[1].1, -3, 0), vec![0, 0, 0]);
         // An empty range.

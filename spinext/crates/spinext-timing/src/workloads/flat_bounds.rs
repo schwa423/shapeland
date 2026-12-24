@@ -387,8 +387,9 @@ mod tests {
     /// A single short segment there and back (two stored points, so two
     /// segments) under A = 2^39·diag(1, 1) (one stored unit a subpixel):
     /// from (10, 10) to (40, 40) it crosses the line 32 of each axis, so
-    /// each segment has 1 + 1 + 1 = 3 pieces and 1 item, 6 pieces and 2
-    /// items in all. By hand: numerator = 2^39·60 + 2^39·60, ⌈/2^44⌉ = 4,
+    /// each segment has at most 1 + 1 + 1 = 3 pieces (contributions of
+    /// R26; here 2, as it meets both lines in one point) and 1 item: at
+    /// most 6 pieces, and 2 items, in all. By hand: numerator = 2^39·60 + 2^39·60, ⌈/2^44⌉ = 4,
     /// ⌈/2^47⌉ = 1; P = 4 + 1 + 6 = 11; I = 1 + 1 + 3 = 5; R = 2, so
     /// P' = 4 + 2 + ⌈66/16⌉ = 11. Each bounds the actual counts.
     /// Mutation run: `piece_bound` with `2 * n` in place of `3 * n`: P was

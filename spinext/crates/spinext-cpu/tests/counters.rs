@@ -103,8 +103,8 @@ fn triangle_9_2() -> PreparedFill {
     )
 }
 
-/// A thin triangle whose slanted edge drops one subpixel over 100: three
-/// of its pieces have ya = yb.
+/// A thin triangle whose slanted edge drops one subpixel over 100: one
+/// band piece that spans four pixel columns.
 fn shallow() -> PreparedFill {
     fill(
         vec![
@@ -117,7 +117,7 @@ fn shallow() -> PreparedFill {
 }
 
 /// A right triangle whose hypotenuse passes through the lattice point
-/// (32, 32), where a row cut and a column cut coincide.
+/// (32, 32), where a row line and a column line meet.
 fn lattice() -> PreparedFill {
     fill(
         vec![
@@ -194,8 +194,8 @@ fn counts(r: &CpuRenderer, frame: &Frame, tile: TileSize) -> FrameCounts {
 fn raster_counts_of_hand_counted_shapes() {
     let cases: [(&str, PreparedFill, RasterCounts); 13] = [
         // Rectangle [3, 40) × [2, 21): 4 segments. The right edge runs
-        // y = 64 to 672 with row cuts at the 18 multiples of 32 strictly
-        // between, so 19 pieces; the left edge likewise 19; the two
+        // y = 64 to 672, so one band piece in each of 19 pixel rows, each
+        // with one contribution: 19 pieces; the left edge likewise 19; the two
         // horizontal segments none (R23): 38 pieces. Entries: columns 3
         // and 40 of rows 2..=20: 2·19 = 38.
         (
@@ -207,8 +207,8 @@ fn raster_counts_of_hand_counted_shapes() {
                 entries: 38,
             },
         ),
-        // [5, 7) × [3, 5): each vertical edge has one row cut (y = 128),
-        // so 2 pieces: 4 pieces; entries (5, 3), (5, 4), (7, 3), (7, 4).
+        // [5, 7) × [3, 5): each vertical edge has a band piece in rows 3
+        // and 4, so 2 pieces: 4 pieces; entries (5, 3), (5, 4), (7, 3), (7, 4).
         (
             "narrow",
             narrow(),
@@ -260,10 +260,11 @@ fn raster_counts_of_hand_counted_shapes() {
                 entries: 80,
             },
         ),
-        // Example 9.2: 3 segments. (16, 8)→(147, 58) has 5 cut points
-        // (columns 32, 64, 96, 128 and row 32), so 6 pieces; the
-        // horizontal (147, 58)→(16, 58) none; (16, 58)→(16, 8) one row cut,
-        // 2 pieces: 8. Its raster value lists 7 pixels.
+        // Example 9.2: 3 segments. (16, 8)→(147, 58) has two band pieces,
+        // of columns 0 to 2 in row 0 and 2 to 4 in row 1, and the example's
+        // table gives each of the 6 a contribution: 6 pieces; the horizontal
+        // (147, 58)→(16, 58) none; (16, 58)→(16, 8) one in each of rows 0
+        // and 1: 2, so 8. Its raster value lists 7 pixels.
         (
             "triangle 9.2",
             triangle_9_2(),
@@ -273,30 +274,29 @@ fn raster_counts_of_hand_counted_shapes() {
                 entries: 7,
             },
         ),
-        // (0, 0)→(100, 1): no row cut (no multiple of 32 strictly between
-        // y = 0 and 1). Column cuts X = 32, 64, 96 at
-        // y = rhu(X, 100) = ⌊(2X + 100)/200⌋ = 0, 1, 1. Pieces
-        // (0, 0)→(32, 0), (32, 0)→(64, 1), (64, 1)→(96, 1),
-        // (96, 1)→(100, 1): 4, of which three have ya = yb and contribute
-        // nothing (R26) but still count. The one that contributes: px =
-        // ⌊96/64⌋ = 1, py = 0, la = 0, lb = 32, cover 1, area 32.
-        // (100, 1)→(0, 1) horizontal: none. (0, 1)→(0, 0): no cut, one
-        // piece, px = 0, cover −1, area 0. Pieces 5; entries (0, 0) =
-        // (−1, 0) and (1, 0) = (1, 32): 2.
+        // (0, 0)→(100, 1): one band piece, of row 0, h = 1, w = 100, p = 0,
+        // r = 4, 64·h = 64. K at 32, 64, 96, 128 is ⌊1024/100⌋ = 10,
+        // ⌊4096/100⌋ = 40, ⌊9216/100⌋ = 92 and 100 + 2·28 = 156, so T(0..3)
+        // = 10, 30, 52, 64 and q = 0. Contributions (0, 0, 1, 54),
+        // (1, 0, 0, 34), (2, 0, 0, 12); pixel 3's is (0, 0) and does not
+        // count: 3. (100, 1)→(0, 1) horizontal: none. (0, 1)→(0, 0): s =
+        // −1, xl = xr = 0, T(0) = 64: (0, 0, −1, 0). Pieces 4; entries
+        // (0, 0) = (0, 54), (1, 0) = (0, 34) and (2, 0) = (0, 12): 3.
         (
             "shallow",
             shallow(),
             RasterCounts {
                 segments: 3,
-                pieces: 5,
-                entries: 2,
+                pieces: 4,
+                entries: 3,
             },
         ),
-        // (0, 0)→(64, 64): row cut Y = 32 at x = rhu(64·32, 64) = 32 and
-        // column cut X = 32 at y = 32 have the same parameter 1/2: one cut
-        // point (R24), 2 pieces: (0, 0, cover 32, area 32·32 = 1024) and
-        // (1, 1, 32, 1024). (64, 64)→(0, 64) horizontal. (0, 64)→(0, 0):
-        // row cut at y = 32, pieces (0, 1, −32, 0) and (0, 0, −32, 0).
+        // (0, 0)→(64, 64): the row cut at y = 32 is at x = rhu(64·32, 64)
+        // = 32, so its band pieces (0, 0)→(32, 32) and (32, 32)→(64, 64)
+        // cross no column line. K at the right end is 32·32 = 1024 in both:
+        // (0, 0, 32, 2048 − 1024 = 1024) and (1, 1, 32, 1024).
+        // (64, 64)→(0, 64) horizontal. (0, 64)→(0, 0): a band piece in rows
+        // 1 and 0, (0, 1, −32, 0) and (0, 0, −32, 0).
         // Pieces 4. Raster value (0, 0) = (0, 1024): cover 0 but area not,
         // so an entry; (1, 1) = (32, 1024); (0, 1) = (−32, 0). Entries 3.
         (
@@ -308,10 +308,10 @@ fn raster_counts_of_hand_counted_shapes() {
                 entries: 3,
             },
         ),
-        // Two horizontal segments, and two one-subpixel vertical ones with
-        // no cut: (32, 0)→(32, 1) gives (1, 0, 1, 0) (px = ⌊64/64⌋ = 1,
-        // la = lb = 0); (31, 1)→(31, 0) gives (0, 0, −1, −62) (px =
-        // ⌊62/64⌋ = 0, la = lb = 31, area −1·62). Pieces 2, entries 2.
+        // Two horizontal segments, and two vertical ones of h = 1 and w = 0:
+        // (32, 0)→(32, 1) has p = 1, T(1) = 2·32 = 64 and gives
+        // (1, 0, 1, 0); (31, 1)→(31, 0) has p = 0, T(0) = 2·(32 − 31) = 2
+        // and gives (0, 0, −1, −(64 − 2) = −62). Pieces 2, entries 2.
         (
             "speck",
             speck(),

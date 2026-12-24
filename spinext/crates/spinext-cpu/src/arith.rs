@@ -54,8 +54,11 @@ mod tests {
         assert_eq!(rhu(32, 64), 1);
         assert_eq!(rhu(-32, 64), 0);
         assert_eq!(rhu(-32, -64), 1);
-        // Example 9.2's crossings.
+        // Example 9.2's row cut at y = 32, in the two forms of R24's note:
+        // 16 + rhu(131·24, 50), and rhu(16·26 + 147·24, 50).
+        assert_eq!(rhu(3144, 50), 63);
         assert_eq!(rhu(3944, 50), 79);
+        // Quotients on both sides of a half, and two negative operands.
         assert_eq!(rhu(1848, 131), 14);
         assert_eq!(rhu(3448, 131), 26);
         assert_eq!(rhu(5048, 131), 39);
