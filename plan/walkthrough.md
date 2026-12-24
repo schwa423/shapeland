@@ -294,8 +294,9 @@ item when he has gone over it. He may undo any of them.
   the panels may take.
 - [ ] **design/031, the next zoom level prepared ahead** (in review): eight
   questions with picks. A frame's spare time flattens the level the zoom is
-  heading for, so crossing it costs less. Comes with its first measurement
-  (`ahead0-2`), which can end it.
+  heading for, so crossing it costs less. Its first measurement passed both
+  rules (`spinext/reports/level-ahead-probe.md`): 74.1 ms today, 50.0 with the
+  shapes flattened ahead, 24.0 with them uploaded too.
 - [ ] **Frosted glass, small readings** (`steps/e8.md`): content past the
   screen's edge is drawn for the blur, so a panel at the edge does not darken,
   at some cost; the background counts as beneath; a panel inside a blur or
