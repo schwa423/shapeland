@@ -37,16 +37,19 @@
 //! - `spinext-timing compare BIN_A BIN_B (--out DIR | --name NAME)
 //!   [--runs N] [--timeout-s S] [--pause-s P] [--b-arg ARG]... [run's
 //!   options]`,
-//!   `spinext-timing compare --summarize DIR` and `spinext-timing compare
-//!   --export DIR [--to DEST]` (`spinext_timing::compare` documents the
-//!   three): two builds' runs alternated as child processes, then
-//!   `DIR/compare.tsv`; or that file alone from the directory's runs,
-//!   after a line `compare: samples match` (or which differ, or why
-//!   nothing was checked); or the small tables copied for a report. The
-//!   first two print the table `spinext_timing::compare::report_lines`
-//!   gives, the third each file written; each exits with status 1 on an
-//!   error (a child that fails or passes its timeout, naming the run; an
-//!   export refused) and 2 on bad arguments.
+//!   `spinext-timing compare --summarize DIR`, `spinext-timing compare
+//!   --rejudge DIR` and `spinext-timing compare --export DIR [--to DEST]`
+//!   (`spinext_timing::compare` documents the four): two builds' runs
+//!   alternated as child processes, then `DIR/compare.tsv`; or that file
+//!   alone from the directory's runs, after a line `compare: samples
+//!   match` (or which differ, or why nothing was checked); or, after the
+//!   same line, a finished comparison judged again by D-166's rule into
+//!   `DIR/compare-d166.tsv`, `compare.tsv` untouched; or the small tables
+//!   copied for a report. The first three print the table
+//!   `spinext_timing::compare::report_lines` gives, the last each file
+//!   written; each exits with status 1 on an error (a child that fails or
+//!   passes its timeout, naming the run; an export refused; a table that
+//!   would be overwritten) and 2 on bad arguments.
 //! - `spinext-timing app --out DIR [--readback] [--timeout-s N] ...`
 //!   (`app --help` prints its usage and exits 0): the
 //!   same run in a window (`spinext_timing::run::parse_app_args`,
@@ -121,7 +124,8 @@ fn main() -> ExitCode {
                  [--readback] [--timeout-s N] [options] | compare BIN_A BIN_B (--out DIR | \
                  --name NAME) [--runs N] [--timeout-s S] [--pause-s P] [--b-arg ARG]... \
                  [options] | compare \
-                 --summarize DIR | compare --export DIR [--to DEST] | demo [--scene NAME] | \
+                 --summarize DIR | compare --rejudge DIR | compare --export DIR [--to DEST] | \
+                 demo [--scene NAME] | \
                  flat-counts --out DIR [--scenes LIST] | trace-summary DIR|FILE... [--out TSV] | \
                  trace-diff --a DIR... --b DIR... [--judged COMPARE.TSV] [--top N] [--out TSV] | \
                  symbol-diff BIN_A BIN_B | trace-cost"
@@ -169,9 +173,9 @@ fn compare_cmd(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let (dir, result) = match &cmd {
-        CompareCmd::Run(a) => (a.out.clone(), compare::execute(a)),
-        CompareCmd::Summarize(d) => {
+    let (written, result) = match &cmd {
+        CompareCmd::Run(a) => (a.out.join("compare.tsv"), compare::execute(a)),
+        CompareCmd::Summarize(d) | CompareCmd::Rejudge(d) => {
             match compare::check_samples(d) {
                 Ok(line) => println!("compare: {line}"),
                 Err(e) => {
@@ -179,7 +183,10 @@ fn compare_cmd(args: &[String]) -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             }
-            (d.clone(), compare::summarize_dir(d))
+            match &cmd {
+                CompareCmd::Rejudge(_) => (d.join(compare::REJUDGED), compare::rejudge_dir(d)),
+                _ => (d.join("compare.tsv"), compare::summarize_dir(d)),
+            }
         }
         CompareCmd::Export { dir, dest } => {
             return match compare::export(dir, dest) {
@@ -198,7 +205,7 @@ fn compare_cmd(args: &[String]) -> ExitCode {
     };
     match result {
         Ok(file) => {
-            println!("compare: {} written", dir.join("compare.tsv").display());
+            println!("compare: {} written", written.display());
             for l in compare::report_lines(&file) {
                 println!("{l}");
             }
@@ -206,11 +213,11 @@ fn compare_cmd(args: &[String]) -> ExitCode {
         }
         Err(e) => {
             eprintln!("spinext-timing compare: stopped: {e}");
-            if matches!(cmd, CompareCmd::Run(_)) {
+            if let CompareCmd::Run(a) = &cmd {
                 eprintln!(
                     "spinext-timing compare: the completed runs stay in {}; `compare --summarize` \
                      compares them",
-                    dir.display()
+                    a.out.display()
                 );
             }
             ExitCode::FAILURE

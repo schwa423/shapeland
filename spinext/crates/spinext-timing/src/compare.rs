@@ -9,6 +9,7 @@
 //! spinext-timing compare BIN_A BIN_B (--out DIR | --name NAME) [--runs N]
 //!     [--timeout-s S] [--pause-s P] [--b-arg ARG]... [run's options]
 //! spinext-timing compare --summarize DIR
+//! spinext-timing compare --rejudge DIR
 //! spinext-timing compare --export DIR [--to DEST]
 //! ```
 //!
@@ -50,7 +51,46 @@
 //! `--summarize` prints what [`check_samples`] says: whether each
 //! build's `samples.tsv` has the SHA-256 and size an existing
 //! `compare.tsv` records (D-47); it summarizes either way. The table
-//! [`report_lines`] gives is printed after either.
+//! [`report_lines`] gives is printed after either. `--summarize` refuses a
+//! directory whose `compare.tsv` was judged before D-166: rewriting it
+//! would change recorded verdicts.
+//!
+//! `compare --rejudge DIR` judges a finished comparison again by the rule
+//! below, running nothing: [`rejudge_dir`] writes `DIR/`[`REJUDGED`], a new
+//! file, and leaves `compare.tsv` as it is. It serves a comparison started
+//! after D-166 by a binary that did not have it yet; in an older directory
+//! its verdicts are for information only (D-166).
+//!
+//! **The drift rule (D-45, amended by D-166).** A block's probes tell
+//! whether the machine was the same for both builds. When one of its probe
+//! rows meets the established rule, the block has moved, and how it is
+//! judged depends on which probes moved ([`only_gpu_side`]):
+//!
+//! - the CPU loop's (with or without others): the whole block is withheld,
+//!   every row `drift`, because a machine whose CPU changed can have moved
+//!   any row;
+//! - GPU-time or wall probe rows only: the block is judged by parts, by
+//!   what each row reads ([`ROW_CLOCKS`]):
+//!   1. a GPU-time row stays `drift`: the GPU's clock scales it directly;
+//!   2. a row of thread CPU time is judged by the ordinary rule: the
+//!      thread's CPU clock does not run while it waits for the GPU;
+//!   3. a wall row is `established` only if its interval, widened on both
+//!      sides by the change of the block's GPU time a frame
+//!      ([`frame_gpu_change`]) over the row's median, lies wholly outside
+//!      the band ([`clears_the_band`]), else `drift`: a slower GPU can
+//!      delay a frame by no more than the GPU's own added time, so this
+//!      charges the whole GPU change to the clock;
+//!   4. a row in none of the classes, or a wall row in a block without a
+//!      GPU row a frame, stays `drift`: nothing bounds what moved it.
+//!
+//! The GPU's probe reads the clock level left by the work just before it,
+//! so a build that gives the GPU less or denser work moves it with no
+//! change of the machine; withholding such blocks whole hid real CPU
+//! changes (`research/spinext-drift-guard.md`, which has the counts and
+//! the cases against). The rule adds no constant. The last column of
+//! `compare.tsv`, `verdict_d45`, says beside each verdict what the rule
+//! before D-166 (every row of a moved block `drift`) gives. D-66 stands: a
+//! slower verdict must repeat before a step is reverted for it.
 //!
 //! `compare --export DIR` copies what a report commits (D-46) from a
 //! comparison's directory, [`export`]: `compare.tsv`, `a/runs.tsv`,
@@ -162,6 +202,8 @@ pub enum CompareCmd {
     Run(CompareArgs),
     /// `--summarize DIR`: summarize a directory's runs only.
     Summarize(PathBuf),
+    /// `--rejudge DIR`: judge a finished comparison again into a new file.
+    Rejudge(PathBuf),
     /// `--export DIR [--to DEST]`: copy the small tables.
     Export {
         /// The comparison's directory.
@@ -261,6 +303,12 @@ pub fn parse_compare_args(args: &[String]) -> Result<CompareCmd, String> {
             _ => Err("--summarize takes one directory and nothing else".into()),
         };
     }
+    if args.first().map(String::as_str) == Some("--rejudge") {
+        return match args {
+            [_, dir] => Ok(CompareCmd::Rejudge(PathBuf::from(dir))),
+            _ => Err("--rejudge takes one directory and nothing else".into()),
+        };
+    }
     if args.first().map(String::as_str) == Some("--export") {
         let (dir, to) = match args {
             [_, dir] => (PathBuf::from(dir), None),
@@ -332,7 +380,7 @@ pub fn parse_compare_args(args: &[String]) -> Result<CompareCmd, String> {
                 pause = Duration::from_secs(s);
             }
             "--b-arg" => b_args.push(value()?),
-            "--summarize" | "--export" => {
+            "--summarize" | "--rejudge" | "--export" => {
                 return Err(format!("{a} comes first, with its own arguments only"));
             }
             s if crate::run::SWITCHES.contains(&s) => run_args.push(a.clone()),
@@ -386,7 +434,9 @@ pub fn parse_compare_args(args: &[String]) -> Result<CompareCmd, String> {
 /// 5. [`Verdict::NearZero`]: the row's median is under the floor in
 ///    either build ([`is_near_zero`]);
 /// 6. [`Verdict::Drift`]: the block's probes drift ([`meets_rule`] on a
-///    probe row of the block);
+///    probe row of the block), except the rows that judging by parts
+///    judges when only GPU-side probes did (D-166, the module's "The drift
+///    rule");
 /// 7. [`Verdict::Established`] or [`Verdict::NotEstablished`], as the
 ///    established rule says.
 ///
@@ -411,9 +461,10 @@ pub enum Verdict {
     /// and it is not judged (D-45).
     NearZero,
     /// A row of a block whose probes drift between the builds' runs (a
-    /// probe row of the block [`meets_rule`]): the machine, not the build,
-    /// differed over the block, and the row is not judged (D-45). The
-    /// remedy is more runs.
+    /// probe row of the block [`meets_rule`]) that the change of the
+    /// machine, or of the GPU's clock, may account for: not judged (D-45).
+    /// Every row of the block when its CPU-loop probe drifts, else those
+    /// that judging by parts leaves (D-166). The remedy is more runs.
     Drift,
     /// A row of a comparison one of whose runs, of either build, has the
     /// flag `traced` ([`crate::trace::session::is_traced`]): reported with
@@ -516,10 +567,19 @@ pub struct CompareRecord {
     pub e_start_share_a: Option<f64>,
     /// Paced rows: build B's.
     pub e_start_share_b: Option<f64>,
+    /// The verdict of the rule before D-166, under which every row of a
+    /// block whose probes drift is `drift`. It decides nothing: it stands
+    /// beside `verdict` so that a reader sees where the two rules differ.
+    /// In a table read from before D-166 it is `verdict` itself, which that
+    /// rule gave.
+    pub verdict_d45: Verdict,
 }
 
-/// The columns of `compare.tsv`, in order.
-pub const COMPARE_COLUMNS: [&str; 23] = [
+/// The columns of `compare.tsv`, in order. `verdict_d45` (D-166) is last,
+/// not beside `verdict`, so that the columns before it keep their places:
+/// scripts take the verdict as the 15th field, in committed tables and new
+/// ones alike.
+pub const COMPARE_COLUMNS: [&str; 24] = [
     "block",
     "row",
     "runs_a",
@@ -543,7 +603,12 @@ pub const COMPARE_COLUMNS: [&str; 23] = [
     "missed_frames_b",
     "e_start_share_a",
     "e_start_share_b",
+    "verdict_d45",
 ];
+
+/// The columns of a `compare.tsv` written before D-166: all but the last.
+/// The committed tables have these, and [`CompareFile::read`] takes both.
+const COLUMNS_BEFORE_D166: usize = COMPARE_COLUMNS.len() - 1;
 
 /// One build's data: its `runs.tsv` records and `samples.tsv` samples.
 #[derive(Clone, Copy, Debug)]
@@ -795,7 +860,7 @@ pub fn is_near_zero(row: &str, median_a: f64, median_b: f64, floor_us: f64) -> b
 /// #     interval_hi_over_lo: None, verdict: Verdict::Probe, slow_share_a: 0.0,
 /// #     slow_share_b: 0.0, fisher_p_b_slower: 1.0, fisher_p_a_slower: 1.0,
 /// #     missed_frames_a: None, missed_frames_b: None, e_start_share_a: None,
-/// #     e_start_share_b: None };
+/// #     e_start_share_b: None, verdict_d45: Verdict::Probe };
 /// let rule = EstablishedRule::default();
 /// assert!(meets_rule(&r, &rule));
 /// assert!(!meets_rule(&CompareRecord { ratio: Some(1.01), ci_lo: Some(1.005), ..r.clone() }, &rule));
@@ -830,6 +895,205 @@ pub fn drifting_blocks<'a>(
     out
 }
 
+/// Whether every one of `probes` (a drifting block's probe rows that meet
+/// the rule) reads the GPU: named `probe_*_gpu_us`, the GPU kernel's GPU
+/// time, or `probe_*_wall_us`, the wall time of the CPU loop and the kernel
+/// together. The block is then judged by parts (D-166). A wall row counts
+/// as the GPU's because the loop has a row of its own: with that one still,
+/// the wall probe moved in its GPU part.
+///
+/// It asks for the names it knows rather than for the absence of
+/// `cpu_loop`, so that a probe added later withholds the whole block until
+/// someone decides what it reads.
+///
+/// ```
+/// use spinext_timing::compare::only_gpu_side;
+/// assert!(only_gpu_side(["probe_after_gpu_us", "probe_before_wall_us"]));
+/// assert!(!only_gpu_side(["probe_after_gpu_us", "probe_after_cpu_loop_us"]));
+/// ```
+pub fn only_gpu_side<'a>(probes: impl IntoIterator<Item = &'a str>) -> bool {
+    probes
+        .into_iter()
+        .all(|p| is_probe_row(p) && (p.ends_with("_gpu_us") || p.ends_with("_wall_us")))
+}
+
+/// What a row's figure is read from ([`ROW_CLOCKS`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowClock {
+    /// The measuring thread's CPU time.
+    ThreadCpu,
+    /// Time elapsed on the host's clock.
+    Wall,
+    /// The GPU's own time stamps.
+    Gpu,
+}
+
+/// Which rows are thread CPU time, wall time and GPU time: the one list
+/// that judging by parts (D-166) goes by.
+///
+/// Names, not suffixes, because the names do not say it: `early_cpu` is
+/// wall time, and judging it as CPU time would let a GPU's delay through as
+/// a build's change. A new row belongs here only once its clock has been
+/// looked up where it is measured; until then it is in no class and stays
+/// `drift` in a moved block, which hides a change but asserts none.
+///
+/// Left out on purpose: `waits` and `in_flight_at_release`, which are
+/// counts, and the rows only paced blocks have, which are never judged.
+pub const ROW_CLOCKS: [(RowClock, &[&str]); 3] = [
+    // Each a difference of two readings of the thread's CPU clock
+    // (`profile::thread_cpu_ns`), which stands still while the thread waits:
+    // a slower GPU makes the wait longer, not this. (Not proof: the study
+    // has one block, `sp1`'s typing step 29, where CPU time followed the
+    // GPU's level; D-66's repeat is the answer to that.)
+    (
+        RowClock::ThreadCpu,
+        &["frame_cpu", "prepare_cpu", "heavy_cpu"],
+    ),
+    // Each spans host clock readings on the measuring thread, inside or
+    // equal to a frame, and may include waiting for the GPU: so the bound
+    // by the frame's GPU time, which holds for a part of a frame as for the
+    // whole. The `early_*` rows are a flush's `flush_queue` call and the
+    // instants around its commit; `heavy_prepare` is `prepare_wall` under
+    // the `first-heavy` blocks' name.
+    (
+        RowClock::Wall,
+        &[
+            "frame_wall",
+            "prepare_wall",
+            "rasterize_wall",
+            "render_wall",
+            "wait_wall",
+            "release_wall",
+            "build_wall",
+            "encode_wall",
+            "blit_wall",
+            "strips_wall",
+            "copy_wall",
+            "heavy_wall",
+            "heavy_prepare",
+            "int_wall",
+            "float_wall",
+            "early_cpu",
+            "early_bubble",
+            "early_window",
+        ],
+    ),
+    // Each a difference, sum or ratio of command buffers' start and end
+    // times or of stage markers: the clock level the probe saw move scales
+    // them directly, so none can be told from the clock. They are listed,
+    // though a row in no class is withheld too, so that the list says
+    // whether a row was looked up.
+    (
+        RowClock::Gpu,
+        &[
+            "gpu_frame",
+            "gpu_cb",
+            "gpu_cb_plain",
+            "gpu_flush",
+            "gpu_fragments",
+            "gpu_effects",
+            "gpu_gap",
+            "place",
+            "sort",
+            "segment",
+            "composite",
+            "span",
+            "cb_outside_span",
+            "tick_ratio",
+            "init",
+            "count",
+            "scan",
+            "emit",
+            "reduce",
+            "sum",
+            "int_gpu",
+            "float_gpu",
+            "int_minus_float_gpu",
+            "heavy_gpu",
+        ],
+    ),
+];
+
+/// What `row` is read from, by [`ROW_CLOCKS`]; `None` for a row in none of
+/// its classes.
+///
+/// ```
+/// use spinext_timing::compare::{RowClock, row_clock};
+/// assert_eq!(row_clock("frame_cpu"), Some(RowClock::ThreadCpu));
+/// assert_eq!(row_clock("early_cpu"), Some(RowClock::Wall));
+/// assert_eq!(row_clock("sort"), Some(RowClock::Gpu));
+/// assert_eq!(row_clock("waits"), None);
+/// ```
+pub fn row_clock(row: &str) -> Option<RowClock> {
+    ROW_CLOCKS
+        .iter()
+        .find(|(_, rows)| rows.contains(&row))
+        .map(|&(clock, _)| clock)
+}
+
+/// The rows that hold a block's GPU time a frame, the first present taken.
+/// `gpu_frame` comes first because it is the whole of it, the flushes in
+/// command buffers of their own included; the others are the render's
+/// command buffer, and all there is in a block without `gpu_frame`.
+pub const FRAME_GPU_ROWS: [&str; 3] = ["gpu_frame", "gpu_cb_plain", "gpu_cb"];
+
+/// The absolute change of `block`'s GPU time a frame between the builds'
+/// medians, from the first of [`FRAME_GPU_ROWS`] it has: what a wall row's
+/// interval is widened by (D-166).
+///
+/// `None`, which keeps the block's wall rows `drift`, when it has none of
+/// them, and also when the one it has could not be judged itself (fewer
+/// than `rule.min_runs` runs in a build, or near zero): its medians are
+/// then no measure of the GPU's part. The next row is not tried instead,
+/// because it would leave out the flushes and bound too little.
+pub fn frame_gpu_change(
+    rows: &[CompareRecord],
+    block: &str,
+    rule: &EstablishedRule,
+) -> Option<f64> {
+    let gpu = FRAME_GPU_ROWS
+        .iter()
+        .find_map(|name| rows.iter().find(|r| r.block == block && r.row == *name))?;
+    let enough = gpu.runs_a as usize >= rule.min_runs && gpu.runs_b as usize >= rule.min_runs;
+    let sound = enough && !is_near_zero(&gpu.row, gpu.median_a, gpu.median_b, NEAR_ZERO_FLOOR_US);
+    sound.then(|| (gpu.median_b - gpu.median_a).abs())
+}
+
+/// Whether row `r` [`meets_rule`] and its interval, widened on both sides
+/// by `change_us` over its median, still lies wholly outside the band
+/// `rule.band_lo` to `rule.band_hi` (D-166, wall rows).
+///
+/// The median is build A's: the ratio is B over A, so a delay of
+/// `change_us` in B moves it by `change_us` over A's median. Both sides are
+/// widened, not only the one the GPU moved to, because either build may
+/// have met the slower clock. The rule itself is asked for too: a
+/// percentile interval need not contain the ratio it is of.
+pub fn clears_the_band(r: &CompareRecord, change_us: f64, rule: &EstablishedRule) -> bool {
+    let w = change_us / r.median_a;
+    let (Some(lo), Some(hi)) = (r.ci_lo, r.ci_hi) else {
+        return false;
+    };
+    meets_rule(r, rule) && (lo - w > rule.band_hi || hi + w < rule.band_lo)
+}
+
+/// The verdict by parts (D-166) of row `r` of a block of which only
+/// GPU-side probes drift ([`only_gpu_side`]), `change_us` being its
+/// [`frame_gpu_change`]. The module's "The drift rule" gives the reasons.
+///
+/// A wall row that does not clear the band is `drift`, not `not
+/// established`: after the widening nothing says that it did not change
+/// either.
+fn verdict_by_parts(r: &CompareRecord, change_us: Option<f64>, rule: &EstablishedRule) -> Verdict {
+    match row_clock(&r.row) {
+        Some(RowClock::ThreadCpu) if meets_rule(r, rule) => Verdict::Established,
+        Some(RowClock::ThreadCpu) => Verdict::NotEstablished,
+        Some(RowClock::Wall) if change_us.is_some_and(|c| clears_the_band(r, c, rule)) => {
+            Verdict::Established
+        }
+        Some(RowClock::Wall | RowClock::Gpu) | None => Verdict::Drift,
+    }
+}
+
 /// The rows of `compare.tsv` for builds `a` and `b`. A pure function.
 ///
 /// Rows are the (block, row) pairs that have at least one sample with a
@@ -853,12 +1117,16 @@ pub fn drifting_blocks<'a>(
 ///   and display-paced blocks write and back-to-back blocks do not); `not
 ///   enough runs` when either build has fewer than `rule.min_runs` run
 ///   medians; `near zero` when [`is_near_zero`] holds with
-///   [`NEAR_ZERO_FLOOR_US`]; `drift` when the row's block is one of
-///   [`drifting_blocks`] (a probe row of the block [`meets_rule`]); else
+///   [`NEAR_ZERO_FLOOR_US`]; when the row's block is one of
+///   [`drifting_blocks`] (a probe row of the block [`meets_rule`]),
+///   `drift`, or, when [`only_gpu_side`] holds of those probe rows, what
+///   judging by parts gives (D-166, the module's "The drift rule"); else
 ///   `established` when the row [`meets_rule`], `not established` when
 ///   not. Only back-to-back rows that pass both guards are judged (D-44,
 ///   D-45): the others keep every figure but are never judged
 ///   established or not;
+/// - `verdict_d45`: the same without judging by parts, `drift` on every
+///   row of a drifting block that gets as far as that guard;
 /// - `interval_hi_over_lo`: `ci_hi / ci_lo`, `None` when there is no
 ///   interval or `ci_lo` is not above 0; roughly the smallest ratio the
 ///   comparison could have told from 1 on the row;
@@ -960,21 +1228,29 @@ pub fn compare_rows(
             missed_frames_b: paced.then(|| missed_frames(b.runs, &key.0)).flatten(),
             e_start_share_a: paced.then(|| e_share(da)).flatten(),
             e_start_share_b: paced.then(|| e_share(db)).flatten(),
+            verdict_d45: verdict,
         });
     }
-    let drifting: BTreeSet<String> = drifting_blocks(&out, rule)
+    // Each drifting block: whether it is judged by parts, and the change of
+    // its GPU time a frame. Both read other rows of the block, so they are
+    // taken before the pass that writes verdicts.
+    let drifting: BTreeMap<String, (bool, Option<f64>)> = drifting_blocks(&out, rule)
         .into_iter()
-        .map(|(b, _)| b.to_string())
+        .map(|(b, probes)| {
+            let parts = only_gpu_side(probes.iter().map(|p| p.row.as_str()));
+            (b.to_string(), (parts, frame_gpu_change(&out, b, rule)))
+        })
         .collect();
     for r in out
         .iter_mut()
         .filter(|r| r.verdict == Verdict::NotEstablished)
     {
-        if drifting.contains(&r.block) {
-            r.verdict = Verdict::Drift;
-        } else if meets_rule(r, rule) {
-            r.verdict = Verdict::Established;
-        }
+        (r.verdict, r.verdict_d45) = match drifting.get(&r.block) {
+            Some(&(true, change)) => (verdict_by_parts(r, change, rule), Verdict::Drift),
+            Some((false, _)) => (Verdict::Drift, Verdict::Drift),
+            None if meets_rule(r, rule) => (Verdict::Established, Verdict::Established),
+            None => (Verdict::NotEstablished, Verdict::NotEstablished),
+        };
     }
     out
 }
@@ -1020,16 +1296,20 @@ impl CompareFile {
                     opt_field(&r.missed_frames_b),
                     opt_field(&r.e_start_share_a),
                     opt_field(&r.e_start_share_b),
+                    field(r.verdict_d45),
                 ]
             })
             .collect();
         write_table(w, &self.header, &COMPARE_COLUMNS, &rows)
     }
 
-    /// Reads a file [`write`](Self::write) wrote.
+    /// Reads a file [`write`](Self::write) wrote, or a table from before
+    /// D-166 (without the last column), whose `verdict_d45` is then its
+    /// `verdict`.
     pub fn read(r: impl BufRead) -> Result<Self, TsvError> {
         let t = read_table(r)?;
-        if t.columns != COMPARE_COLUMNS {
+        let before_d166 = t.columns == COMPARE_COLUMNS[..COLUMNS_BEFORE_D166];
+        if t.columns != COMPARE_COLUMNS && !before_d166 {
             return Err(TsvError {
                 line: 0,
                 message: "compare.tsv's columns differ from COMPARE_COLUMNS".into(),
@@ -1040,7 +1320,12 @@ impl CompareFile {
         for (i, f) in t.rows.iter().enumerate() {
             let n = first + i;
             let c = &COMPARE_COLUMNS;
-            let verdict: String = parse_field(&f[14], n, c[14])?;
+            let verdict_at = |i: usize| -> Result<Verdict, TsvError> {
+                parse_field::<String>(&f[i], n, c[i])?
+                    .parse::<Verdict>()
+                    .map_err(|message| TsvError { line: n, message })
+            };
+            let verdict = verdict_at(14)?;
             rows.push(CompareRecord {
                 block: parse_field(&f[0], n, c[0])?,
                 row: parse_field(&f[1], n, c[1])?,
@@ -1056,10 +1341,7 @@ impl CompareFile {
                 ci_lo: parse_opt(&f[11], n, c[11])?,
                 ci_hi: parse_opt(&f[12], n, c[12])?,
                 interval_hi_over_lo: parse_opt(&f[13], n, c[13])?,
-                verdict: verdict.parse().map_err(|m| TsvError {
-                    line: n,
-                    message: m,
-                })?,
+                verdict,
                 slow_share_a: parse_field(&f[15], n, c[15])?,
                 slow_share_b: parse_field(&f[16], n, c[16])?,
                 fisher_p_b_slower: parse_field(&f[17], n, c[17])?,
@@ -1068,6 +1350,11 @@ impl CompareFile {
                 missed_frames_b: parse_opt(&f[20], n, c[20])?,
                 e_start_share_a: parse_opt(&f[21], n, c[21])?,
                 e_start_share_b: parse_opt(&f[22], n, c[22])?,
+                verdict_d45: if before_d166 {
+                    verdict
+                } else {
+                    verdict_at(COLUMNS_BEFORE_D166)?
+                },
             });
         }
         Ok(CompareFile {
@@ -1098,6 +1385,33 @@ fn distinct(runs: &[RunRecord], key: &str) -> String {
     } else {
         set.into_iter().collect::<Vec<_>>().join(" | ")
     }
+}
+
+/// The header's statement of judging by parts (D-166), its row names from
+/// [`ROW_CLOCKS`] and [`FRAME_GPU_ROWS`], so that a table says by which list
+/// it was judged after the list has changed.
+fn by_parts_text() -> String {
+    let rows = |clock: RowClock| {
+        let of = ROW_CLOCKS.iter().filter(|(c, _)| *c == clock);
+        of.flat_map(|(_, rows)| rows.iter().copied())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    format!(
+        "D-166, amending D-45: when the probe rows of a block that meet the rule are all \
+         GPU-time or wall rows (probe_*_gpu_us, probe_*_wall_us), its GPU-time rows stay drift; \
+         its rows of thread CPU time are judged by the rule; a wall row is established only if \
+         its interval, widened on both sides by the absolute change of the medians of the \
+         block's GPU time a frame (the first it has of {}) over median_a, lies wholly outside \
+         established_band_lo to established_band_hi, and is drift otherwise, also without such \
+         a GPU row; a row in none of these classes stays drift. When a CPU-loop probe row meets \
+         the rule every row of the block stays drift. A slower verdict must repeat before a \
+         step is reverted for it (D-66). Thread CPU time: {}. Wall time: {}. GPU time: {}",
+        FRAME_GPU_ROWS.join(", "),
+        rows(RowClock::ThreadCpu),
+        rows(RowClock::Wall),
+        rows(RowClock::Gpu)
+    )
 }
 
 /// The comparison file of builds `a` and `b`: [`compare_rows`] with the
@@ -1132,11 +1446,18 @@ pub fn compare_file(a: BuildData<'_>, b: BuildData<'_>) -> CompareFile {
              positive (rows named *_share or *_ratio, fractions: only when not positive), its \
              ratio meaningless (D-45); drift when a probe row of the block meets the rule below \
              (the machine, not the build, differed over the block; the remedy is more runs; \
-             D-45); else established when the rule holds, not established when not. The rule: \
+             D-45), except the rows judged_by_parts judges; else established when the rule holds, not established when not. The rule: \
              both builds have at least established_min_runs runs, the bootstrap interval of \
              the ratio of medians of run medians excludes 1 and the ratio is outside \
              established_band_lo to established_band_hi. Only established and not established \
              are judgements"
+                .into(),
+        ),
+        ("judged_by_parts".into(), by_parts_text()),
+        (
+            "verdict_d45".into(),
+            "the last column: the verdict of the rule before D-166, every row of a block whose \
+             probes moved drift; for comparison only, it decides nothing"
                 .into(),
         ),
         (
@@ -1322,12 +1643,11 @@ fn read_build(dir: &Path) -> Result<(RunsFile, SamplesFile), String> {
     Ok((runs, samples))
 }
 
-/// Reads `dir/a` and `dir/b` (each `runs.tsv` and `samples.tsv`), writes
-/// `dir/compare.tsv` as [`compare_file`] makes it with, last in its
-/// header, each build's samples file's SHA-256 and size
-/// (`a_samples_sha256`, `a_samples_bytes`, `b_samples_sha256`,
-/// `b_samples_bytes`; [`crate::checksum`], D-47), and returns it.
-pub fn summarize_dir(dir: &Path) -> Result<CompareFile, String> {
+/// The table of `dir/a` and `dir/b` (each `runs.tsv` and `samples.tsv`):
+/// [`compare_file`]'s with, last in its header, each build's samples file's
+/// SHA-256 and size (`a_samples_sha256`, `a_samples_bytes`,
+/// `b_samples_sha256`, `b_samples_bytes`; [`crate::checksum`], D-47).
+fn table_of_dir(dir: &Path) -> Result<CompareFile, String> {
     let sums = samples_checksums(dir)?;
     let (ra, sa) = read_build(&dir.join("a"))?;
     let (rb, sb) = read_build(&dir.join("b"))?;
@@ -1344,11 +1664,93 @@ pub fn summarize_dir(dir: &Path) -> Result<CompareFile, String> {
     for (side, sum) in [Side::A, Side::B].into_iter().zip(&sums) {
         file.header.extend(sum.header_pairs(&samples_prefix(side)));
     }
+    Ok(file)
+}
+
+fn table_bytes(file: &CompareFile, name: &str) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
-    file.write(&mut bytes)
-        .map_err(|e| format!("compare.tsv: {e}"))?;
+    file.write(&mut bytes).map_err(|e| format!("{name}: {e}"))?;
+    Ok(bytes)
+}
+
+/// Writes `dir/compare.tsv`, the table of `dir/a` and `dir/b`, and returns
+/// it: [`compare_file`]'s, with each build's samples file's SHA-256 and size
+/// last in its header (D-47).
+///
+/// An error, writing nothing, when `dir/compare.tsv` is a table from before
+/// D-166: this rule would replace its verdicts, and no recorded verdict
+/// changes. [`rejudge_dir`] writes beside it instead.
+pub fn summarize_dir(dir: &Path) -> Result<CompareFile, String> {
     let path = dir.join("compare.tsv");
-    std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    match std::fs::File::open(&path) {
+        Ok(f) => {
+            let old = read_table(io::BufReader::new(f))
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            if old.columns == COMPARE_COLUMNS[..COLUMNS_BEFORE_D166] {
+                return Err(format!(
+                    "{} was judged by the rule before D-166 and keeps its verdicts; `compare \
+                     --rejudge` judges the runs again into {REJUDGED} beside it",
+                    path.display()
+                ));
+            }
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    }
+    let file = table_of_dir(dir)?;
+    std::fs::write(&path, table_bytes(&file, "compare.tsv")?)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(file)
+}
+
+/// The file [`rejudge_dir`] writes in a comparison's directory: named for
+/// the decision whose rule it holds, so that it is not taken for the
+/// recorded `compare.tsv`.
+pub const REJUDGED: &str = "compare-d166.tsv";
+
+/// Judges the finished comparison in `dir` again, running nothing: writes
+/// the table [`summarize_dir`] would, with a header item `rejudged` saying
+/// what it is, to `dir/`[`REJUDGED`], and returns it. `compare.tsv` is not
+/// touched.
+///
+/// An error, writing nothing, when `dir` has no `compare.tsv` (the
+/// comparison is still running or was stopped, and `--summarize` is the
+/// command for the runs it completed), or when [`REJUDGED`] is there
+/// already: a table a report may quote is never replaced.
+pub fn rejudge_dir(dir: &Path) -> Result<CompareFile, String> {
+    if !dir.join("compare.tsv").is_file() {
+        return Err(format!(
+            "{} has no compare.tsv: the comparison has not finished (`compare --summarize` \
+             compares the runs completed)",
+            dir.display()
+        ));
+    }
+    let path = dir.join(REJUDGED);
+    let exists = || format!("{} exists; nothing written", path.display());
+    // Asked before the reading, which takes seconds, for the plain case;
+    // `create_new` below is what guarantees it.
+    if path.exists() {
+        return Err(exists());
+    }
+    let mut file = table_of_dir(dir)?;
+    file.header.push((
+        "rejudged".into(),
+        "judged again from the recorded runs by compare --rejudge; compare.tsv beside it keeps \
+         the verdicts it was written with, and for a comparison started before D-166 those are \
+         the ones that count"
+            .into(),
+    ));
+    let bytes = table_bytes(&file, REJUDGED)?;
+    let mut out = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|e| match e.kind() {
+            io::ErrorKind::AlreadyExists => exists(),
+            _ => format!("{}: {e}", path.display()),
+        })?;
+    out.write_all(&bytes)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(file)
 }
 
@@ -1413,6 +1815,11 @@ pub fn is_wall_or_gpu_row(row: &str) -> bool {
 ///   them meeting the rule`, its drifting probe rows as `    probe ratio R
 ///   [LO, HI]  ROW`, and its withheld rows that meet the rule as `
 ///   withheld ratio R [LO, HI]  ROW`;
+/// - only when some row is judged that `verdict_d45` calls `drift`:
+///   `judged by parts (D-166; the rule before it says drift): N rows, E
+///   established`, then one line per such row, `  VERDICT  ratio R [LO,
+///   HI]  BLOCK :: ROW`, a wall row's with ` widened by W` (four decimals,
+///   [`frame_gpu_change`] over its median) after the interval;
 /// - `near zero (D-45; median under F us in either build, or not
 ///   positive; not judged): N rows`, then one line per such row: `  median
 ///   A MA, B MB  BLOCK :: ROW` (six significant decimals);
@@ -1569,6 +1976,7 @@ pub fn report_lines(file: &CompareFile) -> Vec<String> {
         lines.extend(p.iter().map(|r| short("probe", r)));
         lines.extend(meeting.iter().map(|r| short("withheld", r)));
     }
+    lines.extend(by_parts_lines(&file.rows, &rule));
     let near: Vec<&CompareRecord> = file
         .rows
         .iter()
@@ -1605,6 +2013,45 @@ pub fn report_lines(file: &CompareFile) -> Vec<String> {
             r.row
         ));
     }
+    lines
+}
+
+/// [`report_lines`]'s section on judging by parts (D-166): the rows it
+/// judged, none when there are none. The rows it left `drift` are in the
+/// section before, with those of the blocks withheld whole.
+fn by_parts_lines(rows: &[CompareRecord], rule: &EstablishedRule) -> Vec<String> {
+    let judged: Vec<&CompareRecord> = rows
+        .iter()
+        .filter(|r| r.verdict_d45 == Verdict::Drift && r.verdict != Verdict::Drift)
+        .collect();
+    if judged.is_empty() {
+        return Vec::new();
+    }
+    let est = judged
+        .iter()
+        .filter(|r| r.verdict == Verdict::Established)
+        .count();
+    let mut lines = vec![format!(
+        "judged by parts (D-166; the rule before it says drift): {} rows, {est} established",
+        judged.len()
+    )];
+    lines.extend(judged.iter().map(|r| {
+        let widened = match row_clock(&r.row) {
+            Some(RowClock::Wall) => frame_gpu_change(rows, &r.block, rule)
+                .map(|c| format!(" widened by {:.4}", c / r.median_a)),
+            _ => None,
+        };
+        format!(
+            "  {}  ratio {} [{}, {}]{}  {} :: {}",
+            r.verdict,
+            opt(r.ratio),
+            opt(r.ci_lo),
+            opt(r.ci_hi),
+            widened.unwrap_or_default(),
+            r.block,
+            r.row
+        )
+    }));
     lines
 }
 
@@ -2043,6 +2490,13 @@ mod tests {
     }
 
     fn record(row: &str, lo: Option<f64>, hi: Option<f64>, paced: bool) -> CompareRecord {
+        let verdict = if row.starts_with("probe_") {
+            Verdict::Probe
+        } else if paced {
+            Verdict::Paced
+        } else {
+            Verdict::NotEstablished
+        };
         CompareRecord {
             block: "blk".into(),
             row: row.into(),
@@ -2058,13 +2512,7 @@ mod tests {
             ci_lo: lo,
             ci_hi: hi,
             interval_hi_over_lo: lo.zip(hi).filter(|(l, _)| *l > 0.0).map(|(l, h)| h / l),
-            verdict: if row.starts_with("probe_") {
-                Verdict::Probe
-            } else if paced {
-                Verdict::Paced
-            } else {
-                Verdict::NotEstablished
-            },
+            verdict,
             slow_share_a: 0.0,
             slow_share_b: 0.0,
             fisher_p_b_slower: 1.0,
@@ -2073,6 +2521,7 @@ mod tests {
             missed_frames_b: None,
             e_start_share_a: None,
             e_start_share_b: None,
+            verdict_d45: verdict,
         }
     }
 
