@@ -975,9 +975,6 @@ mod tests {
     /// constant of that name is not the one in use
     /// (`spinext_core::layout::PIECE_AREA_BIAS`): the two are equal, and no
     /// kernel's code reads the header's.
-    ///
-    /// Mutation checked: `AREA_BIAS` 2046, and `raster_run_sums()` reading
-    /// `PIECE_AREA_BIAS`, each fail this test.
     #[test]
     fn the_area_bias_is_the_layouts() {
         let raster = include_str!("rasterize.metal");
