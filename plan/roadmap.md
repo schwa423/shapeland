@@ -82,6 +82,9 @@ detail):
   merged; the committed runs and the report (a10) remain.
 - Kernel steps that change no behaviour (D-83 item 1): atomics in the
   count and emit stages, a 32-bit segment walk.
+- [ ] Per-tile rendering and its coverage rule (design/034, approved, D-156):
+  the rule in one merge (r0 to r5), then the path behind a setting (t1 to
+  t10), then one judged comparison (c1).
 - Research: GPU scaling and a per-tile probe (D-92, D-100;
   `research/spinext-gpu-scaling-findings.md`,
   `research/spinext-gpu-scaling-followup.md`); three application
@@ -153,7 +156,7 @@ Goal: make "near-optimal" quantitative.
   (OQ-10). Must compose around the renderer, not inside it (Forma
   constraint).
 - Effects attached to scene-graph nodes (blur, group opacity; OQ-8, OQ-11).
-  Design: design/022 (approved, D-111, amended by D-114); its probes e1
+  Design: design/022 (approved, D-111, amended by D-114 and by design/035, D-155); its probes e1
   and e2 are done. The image item (e3): design/024 (approved, D-116);
   steps i0 to i5 are merged: images on all renderers, the GPU's
   included. Opaque is said per use (D-130). Next: Shapeland's

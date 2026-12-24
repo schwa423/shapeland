@@ -30,7 +30,9 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-tr5` | Tracer slices for the fast CPU renderer (`steps/tr5.md`) | merged | In `spinext` since 2026-12-24; can be cleaned up |
 | `spinext-e6` | Blur in the demo, and shadows made on the GPU (design/022, step e6) | merged | In `spinext` since 2026-12-23; can be cleaned up |
 | `spinext-dmg` | Counts damaged tiles whose pixels do not change (OQ-69) | experiment | Counted; its findings are on `spinext`, the program stays here |
-| `spinext-pt1` | The new coverage rule on the CPU renderers | waiting | Josh's decision on the coverage rule |
+| `spinext-rule` | The new coverage rule in the product (design/034, r0 to r5) | active | merges only after Josh has seen the final file list and the rule's text |
+| `spinext-cost` | Effects report their cost (design/035, D-155) | active | merges when its steps pass |
+| `spinext-pt1` | The new coverage rule on the CPU renderers | waiting | decided (D-151, D-156): the source for `spinext-rule`, not merged itself |
 | `spinext-n4` | Skipping empty rows when drawing | parked | Two GPU failures stopped it; taken up again only if the GPU hang investigation clears it. Both patches are kept, not applied |
 | `spinext-h3` | Flattening curves on extra CPU threads (design/018, h3) | parked | Dropped (D-125): zoom hitches about 10% shorter, steady zooming 3 to 5% slower. The branch stays until the timing of `spinext-sl` is in |
 | `spinext-e1` | Probes for blur and soft shadows (design/022, e1 and e2) | kept as a record | Nothing; results are in the design and its notes |
@@ -46,6 +48,7 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-fr0` | Timing groups for application windows and cards | merged 2026-12-24 | Can be removed |
 | `spinext-gf` | Recovering when the GPU fails (design/030, steps g1 to g4) | active | When its checks pass; design approved (D-148) |
 | `spinext-im` | Images from outside: the bookkeeping (design/028, steps o1 and o2) | merged 2026-12-24 | Can be removed |
+| `spinext-loops` | Skip closed loops that are off screen when a very large shape is clipped (D-150) | active | When timing shows at least 0.8 ms off Paris's deep zoom and nothing slower (approved, D-150) |
 | `probe-paint` | Speed probe for gradients and placed images (design/029, step p0) | active experiment | Never: a probe |
 | `spinext-paint` | Gradients and placed images (design/029, from step p1) | active | When its checks pass and Josh has seen the new rule text (D-144) |
 | `probe-chunks` | Count: working on only the part of a large outline in view (OQ-89) | active experiment | Never: a probe |

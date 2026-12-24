@@ -105,7 +105,8 @@ item when he has gone over it. He may undo any of them.
       written whole, no partial writes; an image a caller wrongly calls
       opaque shows whatever that renderer shows. **To ask:** D-130 says a
       wrong claim gives a defined picture on every renderer. That holds
-      for Spinext's; Vello ignores the word. Is that enough?
+      for Spinext's; Vello ignores the word. Is that enough? **Answered
+      2026-12-24 (D-154): yes, and it is written down as Spinext's only.**
 
 - [ ] **Vello's images are textures of their own** (i6, 2026-12-23), where
       design/024's text says "uploaded into an atlas": Vello's atlas is
@@ -237,8 +238,8 @@ item when he has gone over it. He may undo any of them.
       on it) **design/025**, frames that draw several images first: seven
       questions; the pick is to approve, build only the CPU model now,
       and wait for blur to show the need. Reviewed twice; ready for
-      him. Approved since (D-122), its CPU model is merged; what is
-      owed is the talk he asked for.
+      him. Approved since (D-122), its CPU model is merged. Its three habits
+      were gone over and kept 2026-12-24 (D-154).
 - [x] (gone over 2026-12-23, D-126) **Three small openings for gradients in design/024** (approved):
       one word of its `SPEC.md` text (R37's footprint cut said of "a
       paint of R50's kind"), the paint kind as a switch with spare
@@ -362,6 +363,11 @@ item when he has gone over it. He may undo any of them.
   GitHub's Mac does not report which core type a CPU has, so
   `core_map_against_sysctl` could only fail there. On a real Mac nothing
   changed.
+- [ ] **Gradients, small choices while building (design/029, p1):** a frame
+  with more maps than paints gets the error of the first bad map, not one of
+  its own; the new test file for the rules lies with the images' one
+  (`fixtures-map`), not beside the prototype; the layer's function adds half a
+  unit before rounding down (choice 7 of the one-pager).
 - [ ] **To revisit with Josh (D-148):** design/028's give-back from the CPU;
   design/033, less waiting for the GPU, with its test helper; design/027 and
   032 merged on timing alone, one main row never officially judged.
@@ -414,3 +420,27 @@ item when he has gone over it. He may undo any of them.
       (about 1.5 MB on Paris) removes practically all of its extra
       preparation, from smoke times about 5.3 ms at 1280x800 and 2.2 at
       2048. **Pick: that one; to be decided.**
+- [ ] **Gradients, step p2: a very far gradient keeps its edge colour.**
+      Section 5 of design/029 says that a map with a number past its limit
+      becomes one colour, that of the source's middle. The builder found a
+      better answer for the two offsets (C, F): held at the limit, every
+      pixel on screen still reads the correct edge colour, for example a
+      short gradient scrolled 200,000 pixels away. The other limits work as
+      designed. Taken on the side branch; it is part of what the rule text
+      shows before any merge.
+- [ ] **GPU failure recovery (design/030), two fixes after its code review**
+      (`spinext/reports/review-030-code.md`): the calls that take many shapes
+      set their list's size once again instead of growing it, and no render
+      times are read once the GPU has failed. Merge follows its timing and the
+      full check (approved, D-148).
+- [ ] **Effects report their cost (design/035), small openings settled for
+      step c1** (`spinext/steps/c1.md`, "Rulings"): which limit is named when
+      several do not fit (panels, area, passes, bytes), what "left" means
+      when siblings share, that an embedder's sums cover everything below its
+      viewport, and that the design's "misses by 0.03 of an area" is 0.07 (its
+      table of panels is right). The step also adapts the two crates that use
+      these types, or the tree would not build between c1 and c2.
+- [ ] **One more test line for design/035's step c1** (2026-12-24, branch
+      `spinext-cost`): `spinext-effects/tests/edge_cases/mod.rs` reads an
+      effect's bytes as `charge.bytes()`, or it does not compile. Not in the
+      list D-159 names; what it checks is unchanged.

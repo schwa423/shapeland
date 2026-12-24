@@ -886,7 +886,9 @@ section.
 - **OQ-54 — What an effect's owner may learn:** frame timing against
   kept targets; whether a fallback is reported.
 - **OQ-55 — What a per-tile raster's conformance is:** its coverage
-  bytes, or a raster value recomputed for the test.
+  bytes, or a raster value recomputed for the test. **Resolved: its coverage
+  bytes, against coverage made from `cpu`'s raster value (design/034 section
+  7, D-156).**
 - **OQ-56 — A coverage pool in pages under a 128 MiB binding:** page
   size, how the blend selects a binding, what it costs.
 - **OQ-57 — Slots when a frame issues several renders:** design/024
@@ -1137,3 +1139,42 @@ section.
   there need not be a colour. To settle with OQ-26: how a material names
   several such inputs, their formats, and that shading stays outside the
   renderer boundary. (2026-12-24)
+- **OQ-92 — The rare slow frame of a long pan.** When the view leaves the
+  prepared area, the demo looks at every shape again to find that nearly none
+  has changed: 16 ms on Paris at 1280 x 800 against 4, with any renderer; a
+  zoomed-in pan also prepares what comes into view, not measured
+  (`research/spinext-pan-hitch.md`). The study's pick, keep each shape's
+  result and test only what enters or leaves, is about 200 to 250 lines and
+  mends the demo's own scene code; the part any client would gain from, a
+  commit of the retained layer that keeps shapes not asked for again, is worth
+  2.5 to 2.9 ms of it. First a trace of that frame and a figure for the
+  zoomed-in pan, at a quiet gate. (Josh asked for the cause, 2026-12-24)
+- **OQ-93 — Per-tile's first frames:** what pool growth costs in time, and whether a first size taken
+  from the scene avoids it.
+- **OQ-95 — Measured time on Vulkan:** which devices give it, at what delay, and what is reported without it.
+- **OQ-96 — Which effect goes first under a limit:** the front-most served first, or an order the caller names.
+- **OQ-97 — The device refuses an allocation:** today a panic in the renderer; an error, and what is on screen then, is a renderer design.
+- **OQ-98 — Blurs in batches:** blurs of one nesting depth in one pass and their inputs in one render, as shadows are, so that passes stop growing with the number of nodes.
+- **OQ-99 — Can a false "opaque" show what should stay hidden?** Spinext reads
+  such an image as opaque, so nothing beneath shows. A renderer that skips
+  what lies beneath on the word of the mark, but then blends, could show old
+  or foreign pixels. Matters once clients that do not trust each other share a
+  surface. (Josh, 2026-12-24, D-154)
+- **OQ-100 — More use of the GPU's shared (threadgroup) memory in per-tile:**
+  its sort reserves 16 KB a tile and the deepest tile seen needs 1.3. (a) A
+  smaller sort for short lists, so that more tiles might run at once; (b) sort
+  and blend in one dispatch, the list never written out; (c) a tile's paint
+  rows or gradient stops loaded once for its 256 pixels (the *rows* and
+  *stops* forms of the design/029 probe time this on today's path); (d) keys
+  hidden under an opaque tile dropped before the sort. Limits: it lives only
+  within one dispatch, and on Arm GPUs it is advised to be small. To probe
+  once per-tile's drawing stage exists (after design/034's t3). (Josh,
+  2026-12-24)
+- **OQ-101 — Images: changed parts and see-through parts** (Josh,
+  2026-12-24). (a) A caller that changes part of an image sends the changed
+  rectangles only, for the copy into the renderer's memory and for the damage
+  on the display alike; today it sends all texels and the image's whole place
+  is damaged. Goes with design/028's step o4. (b) While an image is copied in,
+  the renderer could note which of its tiles are wholly transparent, and which
+  wholly opaque, and skip the first and hide what is below the second. An
+  image written by another renderer would need its writer to say so.
