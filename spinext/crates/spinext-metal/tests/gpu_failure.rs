@@ -233,8 +233,17 @@ cases! {
     /// Mutation: the target kept.
     the_callers_target;
     /// Each count of a recovered renderer's calls is a new one's, but for
-    /// the buffers it still has.
+    /// the buffers it still has, whatever the failure left half way: a
+    /// flush not waited for, a compaction due, fills queued.
+    ///
+    /// Mutations: a flush's value, the due compaction or a queue kept.
     counters_after_a_recovery;
+    /// What decides when to flush early, to compact and to grow starts
+    /// again.
+    ///
+    /// Mutations: the open chain, the pool's holes, its live size or its
+    /// ends kept.
+    decisions_after_a_recovery;
     /// The timing probe goes on: what completed before the failure can
     /// still be taken, and after it every render and flush is recorded.
     ///
@@ -374,6 +383,7 @@ mod cases {
             "an_older_token_of_a_lost_target" => an_older_token_of_a_lost_target(),
             "the_callers_target" => the_callers_target(),
             "counters_after_a_recovery" => counters_after_a_recovery(),
+            "decisions_after_a_recovery" => decisions_after_a_recovery(),
             "the_probe_after_a_recovery" => the_probe_after_a_recovery(),
             "panic_texts" => panic_texts(),
             "dirty_memory" => dirty_memory(),
@@ -973,6 +983,7 @@ mod cases {
                 "{what}: {text}"
             );
             assert_eq!(self.r.queued_fills(), 0, "{what}: queued");
+            assert_eq!(self.r.pool_estimated_ends(), (0, 0), "{what}: the pool");
             assert_eq!(self.r.recover(), Ok(()), "{what}: again");
 
             self.old_rasters = self.rasters_seen.iter().copied().collect();
@@ -2505,22 +2516,42 @@ mod cases {
     fn counters_after_a_recovery() {
         let mut new = World::new("a new renderer", fresh(Stages::All));
         let want = counted(&mut new);
-        for before in ["nothing", "a flush", "frames"] {
+        for before in [
+            "nothing",
+            "a flush",
+            "frames",
+            "a flush not waited for",
+            "a compaction due",
+            "fills queued",
+        ] {
             let what = format!("recovered after {before}");
             let mut w = World::new(&what, fresh(Stages::All));
-            if before == "frames" {
-                counted(&mut w);
-                w.draw(&w.all(), None).expect("draws");
+            match before {
+                "nothing" => {
+                    // The first command buffer, a render's.
+                    w.add(&squares(2)).expect("queued");
+                    w.r.fail_commit(1);
+                    assert_eq!(w.render(&[0], None), Err(Error::GpuFailed), "{what}");
+                }
+                "a flush" => {}
+                "frames" => {
+                    counted(&mut w);
+                    w.draw(&w.all(), None).expect("draws");
+                }
+                "a flush not waited for" => {
+                    w.add(&squares(2)).expect("queued");
+                    w.r.fail_commit(1);
+                    let _ = w.flush_unwaited();
+                    until_latched(&what, &w.r);
+                }
+                "a compaction due" => compaction_due(&mut w),
+                _ => fail_with_fills_queued(&mut w),
             }
-            if before == "nothing" {
-                // The first command buffer, a render's.
-                w.add(&squares(2)).expect("queued");
-                w.r.fail_commit(1);
-                assert_eq!(w.render(&[0], None), Err(Error::GpuFailed), "{what}");
+            if w.r.failure().is_none() {
+                fail_a_flush(&mut w);
+            } else {
                 w.refused();
                 w.recover(false);
-            } else {
-                fail_a_flush(&mut w);
             }
             let got = counted(&mut w);
             assert_eq!(got.len(), want.len());
@@ -2534,6 +2565,85 @@ mod cases {
             assert_eq!(got.last().map(|c| c.0), want.last().map(|c| c.0));
             w.finish();
         }
+    }
+
+    /// Fails a renderer that has a compaction due: ten rasters learned,
+    /// nine released, no flush since.
+    fn compaction_due(w: &mut World) {
+        let a = w.add(&tall(10)).expect("queued");
+        w.render(&w.all(), None).expect("draws");
+        w.value(a).expect("learned");
+        w.r.fail_commit(1);
+        let _ = w.draw(&[a + 9], None);
+        until_latched(&w.what, &w.r);
+        for k in a..a + 9 {
+            let (id, _) = w.held[k].take().expect("held");
+            assert_eq!(w.r.release(id), Ok(()), "{}", w.what);
+        }
+    }
+
+    /// Fails a renderer that has fills queued, of both kinds: the pass that
+    /// fails flushes nothing.
+    fn fail_with_fills_queued(w: &mut World) {
+        let k = w
+            .create(desc(4, 4, ImageKind::Color))
+            .expect("an image is made");
+        let flat = w.upload(&flat_square()).expect("uploaded");
+        w.add(&squares(3)).expect("queued");
+        w.place(flat, 1).expect("queued");
+        assert_eq!(w.r.queued_fills(), 4, "{}", w.what);
+        w.r.fail_commit(1);
+        w.pass(k, k).expect("its commit polls nothing");
+        until_latched(&w.what, &w.r);
+        assert_eq!(w.r.queued_fills(), 4, "{}: flushed", w.what);
+    }
+
+    fn decisions_after_a_recovery() {
+        // Early flushes: the open chain is empty again.
+        let mut new = World::new("a new renderer", early_world());
+        let mut w = World::new("early flushes after a recovery", early_world());
+        w.r.set_early(false);
+        fail_with_fills_queued(&mut w);
+        w.refused();
+        w.recover(false);
+        w.r.set_early(true);
+        let logs = [&mut new, &mut w].map(|w| {
+            w.add(&squares(6)).expect("queued");
+            w.render(&w.all(), None).expect("draws");
+            let mut log = w.r.flush_log();
+            log.buffers_created = 0;
+            log
+        });
+        assert_eq!(logs[0].early, 1, "the control: {:?}", logs[0]);
+        assert_eq!(logs[0], logs[1], "early flushes");
+        w.finish();
+
+        // Compactions: due when the holes exceed what is live.
+        let mut new = World::new("a new renderer", fresh(Stages::All));
+        let mut w = World::new("compactions after a recovery", fresh(Stages::All));
+        compaction_due(&mut w);
+        w.refused();
+        w.recover(false);
+        for w in [&mut new, &mut w] {
+            let a = w.add(&tall(6)).expect("queued");
+            w.render(&w.all(), None).expect("draws");
+            w.value(a).expect("learned");
+            for (released, compactions) in [(a..a + 1, 0), (a + 1..a + 5, 1)] {
+                w.release(released).expect("nothing fails");
+                w.add(&squares(1)).expect("queued");
+                w.render(&w.all(), None).expect("draws");
+                assert_eq!(w.compactions(), compactions, "{}", w.what);
+            }
+        }
+        w.finish();
+
+        // Growths: what fitted before fits again.
+        let mut w = World::new("growths after a recovery", small_pool(Stages::All));
+        growth(&mut w).expect("nothing fails yet");
+        fail_a_flush(&mut w);
+        growth(&mut w).expect("nothing fails");
+        assert_eq!(w.grows(), 0, "{}", w.what);
+        w.finish();
     }
 
     /// A script for the probe: two renders in place, a flush apart, a
@@ -2724,6 +2834,8 @@ mod cases {
             for &k in &made {
                 w.paint(cover, k, RED).expect("draws");
             }
+            let copies = w.r.image_log().copy_dispatches;
+            assert_eq!(copies, 0, "{what}: the old pool copied");
             // A part of a coverage image, no word of it whole.
             let part = TexelRect::new(4, 1, 7, 3);
             let i = &w.images[made[2]];
