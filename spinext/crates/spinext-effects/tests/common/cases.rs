@@ -719,8 +719,10 @@ pub fn fallbacks_come_and_go(make: Make) {
     let mut desk = Desk::new(make(), STAGE);
     let mut scene = nested();
     // Both drawn; the outer one alone, which is served first; neither; and
-    // the inner one alone, whose bytes fit where the outer one's do not.
-    let [both, outer, none, inner] = [(16, 1000), (1, 1000), (0, 1000), (16, 1)];
+    // the inner one alone, whose bytes fit where the outer one's do not. The
+    // passes are the root's own limit: the outer one, at sigma 6 and m = 1,
+    // has 4, and the inner one, at sigma 4 and m = 0, has 3.
+    let [both, outer, none, inner] = [(7, 1000), (4, 1000), (0, 1000), (7, 1)];
     let mut met = BTreeMap::new();
     let mut n = 0u8;
     for edit in ["no", "inside", "outside"] {
@@ -733,7 +735,8 @@ pub fn fallbacks_come_and_go(make: Make) {
                 "outside" => scene.mark_mut(1).color = Color::new(250, n, 250, 255),
                 _ => {}
             }
-            (desk.limits.effects, desk.limits.display_areas) = room;
+            desk.limits.passes = Some(room.0);
+            desk.limits.display_areas = room.1;
             let shown = desk.show(&[scene.clone()], &format!("{edit} edit, {room:?}, {n}"));
             *met.entry(format!("{:?}", shown.drawn)).or_insert(0) += 1;
         }

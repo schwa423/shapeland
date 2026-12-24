@@ -5,11 +5,7 @@
 //! not is listed, and each session is told of its own: design/035,
 //! sections 1 to 3 and 5.
 //!
-//! No test asks what the design leaves open: which amount is named when
-//! several do not fit, whether bytes that a name further up holds back are
-//! `Memory` or a `Limit`, what a refusal for depth, size, a transform, a
-//! capture or the renderer says was needed and left, nor what one of
-//! several sessions without a name has left that needs less than its part.
+//! Where the design is open, the rulings in `spinext/steps/c1.md` decide.
 
 mod common;
 mod costs;
@@ -395,6 +391,156 @@ fn what_is_left_under_a_limit_with_room() {
     assert_eq!(left.bytes, 4900);
 }
 
+/// What each of several sessions without a name is told is left, of what
+/// they divide.
+///
+/// By hand, of 12 passes among three, 4 each: the front one needs 1, the
+/// middle one 6 and the back one 20. They take 1, 4 and 4, and 3 are over,
+/// offered from the front. The middle one takes 2 of them, so of 4 + 3 it
+/// has 1 left. The back one is offered the last: of 4 + 1 it has none left.
+/// The front one, which needs less than its part, is told 4 less its 1.
+///
+/// Each can be had by the middle one, with 7, and no more, with 8.
+///
+/// Mutations: what a session is offered told as what it takes; the 3 told to
+/// the back one too; nothing over told to anyone.
+#[test]
+fn what_is_left_of_an_equal_part_and_what_is_over() {
+    let told = |[back, middle, front]: [u64; 3]| {
+        let one = charge(0, 1, 0, 0);
+        let scene = [
+            app(1, NONE, blurs(100, back, one)),
+            app(2, NONE, blurs(200, middle, one)),
+            app(3, NONE, blurs(300, front, one)),
+        ];
+        let limits = Limits {
+            passes: Some(12),
+            ..Limits::DEFAULT
+        };
+        let d = decide(ROOT, &scene, DISPLAY, NORMAL, &limits);
+        [1, 2, 3].map(|session| {
+            let of = used(&d, session);
+            (of.own.passes, of.left.passes.expect("a limit is set"))
+        })
+    };
+    assert_eq!(told([20, 6, 1]), [(5, 0), (6, 1), (1, 3)]);
+    assert_eq!(told([20, 7, 1]), [(4, 0), (7, 0), (1, 3)]);
+    assert_eq!(told([20, 8, 1]), [(4, 0), (7, 0), (1, 3)]);
+}
+
+/// A session with nothing in it and without a name is told the part it would
+/// have if it shared.
+///
+/// By hand, of 12 passes of which the root spends 2: the two siblings share
+/// 10, and with a third there would be 3 each, and 1 over for the front-most.
+/// So 3 are told, and at the back it has those 3 whatever it asks for. The
+/// session inside it, empty too, is told the same 3. Alone it would be told
+/// all 10.
+///
+/// Mutations: an empty session told 0, or all that is left, or the part of
+/// those that share now; an empty one counted among those that share.
+#[test]
+fn what_is_left_for_a_session_with_nothing_in_it() {
+    let one = charge(0, 1, 0, 0);
+    let limits = Limits {
+        passes: Some(12),
+        ..Limits::DEFAULT
+    };
+    let run = |inside: Vec<Entry>, siblings: &[u64]| {
+        let mut scene = blurs(1, 2, one);
+        scene.push(app(1, NONE, vec![app(2, NONE, inside)]));
+        for (id, count) in (3..).zip(siblings) {
+            scene.push(app(id, NONE, blurs(100 * id, *count, one)));
+        }
+        decide(ROOT, &scene, DISPLAY, NORMAL, &limits)
+    };
+    let left = |d: &Decisions, session| used(d, session).left.passes;
+    let own = |d: &Decisions| [2, 3, 4].map(|session| used(d, session).own.passes);
+
+    let d = run(Vec::new(), &[8, 8]);
+    assert_eq!([left(&d, 1), left(&d, 2)], [Some(3); 2]);
+    assert_eq!(own(&d), [0, 5, 5]);
+    for asked in [3, 20] {
+        let d = run(blurs(10, asked, one), &[8, 8]);
+        assert_eq!(own(&d), [3, 3, 4], "{asked} asked for");
+    }
+
+    let d = run(Vec::new(), &[]);
+    assert_eq!([left(&d, 1), left(&d, 2)], [Some(10); 2]);
+    let d = run(blurs(10, 11, one), &[]);
+    assert_eq!(used(&d, 2).own.passes, 10);
+}
+
+/// What a session is told is left it can have: with nothing else changed, one
+/// more node that needs all of it, of every amount at once, is drawn. Over
+/// random scenes and every session in them, empty ones too.
+///
+/// A shadow takes that node's place, for depth leaves none out. Its area and
+/// passes stand for those of an effect.
+///
+/// Mutations: any by which a session is told more than its embedder would
+/// give it: what is over told to all, an empty session told the part of
+/// those that share now, a name told whole that does not fit.
+#[test]
+fn what_is_left_can_be_had() {
+    let mut rng = Rng::new(0xc1_08);
+    let (mut asked, mut empty) = (0, 0);
+    for case in 0..600 {
+        let making = Making {
+            most: charge(500, 6, 500, 800),
+            granted: 1,
+            names: rng.one_in(2),
+            odd: false,
+        };
+        let size = rng.int(1, 40);
+        let scene = random_scene(&mut rng, size, &making);
+        let limits = Limits {
+            area: rng.one_in(2).then(|| rng.int(0, 5000) as u64),
+            passes: rng.one_in(2).then(|| rng.int(0, 60) as u64),
+            ..Limits::DEFAULT
+        };
+        let told = decide(ROOT, &scene, DISPLAY, NORMAL, &limits);
+        let r = Reading::of(&scene);
+        for session in r.children.keys().copied() {
+            let left = used(&told, session).left;
+            let all = charge(
+                left.area.unwrap_or(0),
+                left.passes.unwrap_or(0),
+                left.bytes,
+                0,
+            );
+            let mut more = scene.clone();
+            let node = 1_000_000;
+            if session == ROOT.0 {
+                more.push(shadow(node, all));
+            } else {
+                assert!(add(&mut more, session, &shadow(node, all)));
+            }
+            let d = decide(ROOT, &more, DISPLAY, NORMAL, &limits);
+            let what = format!("{case}: {left:?} of session {session}");
+            assert_eq!(verdicts(&d)[&node], Verdict::Drawn, "{what}");
+            asked += u32::from(all.bytes() > 0);
+            let is_empty = |read: &costs::Read| !r.within(session).contains(&read.session);
+            empty += u32::from(r.nodes.values().all(is_empty));
+        }
+    }
+    assert!(asked > 1_000, "only {asked} sessions have something left");
+    assert!(empty > 200, "only {empty} sessions are empty");
+}
+
+/// Puts `entry` in front of all that is in `session`. Whether it is there.
+fn add(entries: &mut [Entry], session: u64, entry: &Entry) -> bool {
+    entries.iter_mut().any(|e| match e {
+        Entry::Viewport(v) if v.session.0 == session => {
+            v.inside.push(entry.clone());
+            true
+        }
+        Entry::Viewport(v) => add(&mut v.inside, session, entry),
+        Entry::Effect(e) => add(&mut e.inside, session, entry),
+        Entry::Shadow(_) => false,
+    })
+}
+
 /// Every reason that is not an amount, each listed with the node and its
 /// session. What is inside an effect that falls back is still drawn, and a
 /// shadow too large for an image is listed like an effect.
@@ -517,6 +663,7 @@ fn no_fallback_is_quiet() {
             let listed = refusal(&d, *node);
             assert_eq!(listed.reason, reason, "{what}");
             assert_eq!(listed.session.0, read.session, "{what}");
+            assert_eq!(listed.short.is_some(), amount(reason).is_some(), "{what}");
             match reason {
                 Reason::Depth => assert!(read.depth > 4, "{what}"),
                 Reason::Transform => assert!(!read.honoured, "{what}"),
@@ -526,6 +673,7 @@ fn no_fallback_is_quiet() {
                 }
                 Reason::Renderer => assert!(!conditions.image_item, "{what}"),
                 Reason::Memory | Reason::Limit(_) => {
+                    let named = r.named.get(&read.session).and_then(|n| n.bytes);
                     let a = amount(reason).expect("an amount");
                     let figures = listed.short.expect("what was needed and left");
                     let Charge {
@@ -545,7 +693,7 @@ fn no_fallback_is_quiet() {
                     let last = room(used(&d, read.session).left, a);
                     let last = last.expect("an amount that was spent has a limit");
                     assert!(figures.left >= last, "{what}: {figures:?}, {last}");
-                    if a == Amount::Bytes && read.session == ROOT.0 {
+                    if a == Amount::Bytes && named.is_none() {
                         assert_eq!(reason, Reason::Memory, "{what}");
                     }
                 }
@@ -640,6 +788,14 @@ fn a_list_as_recounted_by_hand() {
             let listed = refusal(&d, node);
             assert_eq!(verdict, Verdict::FallsBack(listed.reason), "{case}: {node}");
             let a = amount(listed.reason).expect("only amounts refuse here");
+            let order = [
+                Amount::Backdrops,
+                Amount::Area,
+                Amount::Passes,
+                Amount::Bytes,
+            ];
+            let first = order.into_iter().find(|a| short.contains_key(a));
+            assert_eq!(first, Some(a), "{case}: {node}, {short:?}");
             let figures = listed.short.map(|s| [s.needed, s.left]);
             let what = format!("{case}: {node}, {:?} of {short:?}", listed.reason);
             assert_eq!(figures, short.get(&a).copied(), "{what}");

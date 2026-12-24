@@ -13,7 +13,7 @@ mod cards_common;
 
 use cards_common::{Desk, Random, is_within, meet, node, plan};
 use shapeland_effects::{
-    Conditions, Entry, Limits, NodeId, SessionId, ShadowEntry, Verdict, decide,
+    Charge, Conditions, Entry, Limits, NodeId, SessionId, ShadowEntry, Verdict, decide,
 };
 use spinext_core::{Color, Rect, SurfaceSize};
 use spinext_timing::cards::shadow::{Plan, ShadowNode};
@@ -323,7 +323,11 @@ fn verdicts(nodes: &[ShadowNode], size: SurfaceSize, limits: &Limits) -> Vec<boo
         .map(|n| {
             Entry::Shadow(ShadowEntry {
                 node: n.node,
-                bytes: plan(n).bytes(),
+                within_size: true,
+                charge: Charge {
+                    images: plan(n).bytes(),
+                    ..Charge::default()
+                },
             })
         })
         .collect();
