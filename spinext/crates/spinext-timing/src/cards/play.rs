@@ -443,7 +443,7 @@ impl Player {
     /// The scene with its panel and with the glass panel ([`Cards::glass`])
     /// in front of both. The calls are those of a player with a panel. The
     /// cards' shadows, the blur and the backdrop share one allowance, by one
-    /// `decide`, whose limits are the one place that limits backdrops.
+    /// `decide`.
     pub fn with_glass(on: &mut dyn Passes, size: SurfaceSize) -> Result<Self, String> {
         let mut player = Self::with_panel(on, size)?;
         player.glass = Some(Glazed {

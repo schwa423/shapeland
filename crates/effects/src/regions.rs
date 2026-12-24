@@ -67,7 +67,24 @@ impl EffectFrame {
 /// second reads: those of the halved input. Empty regions are charged
 /// nothing, and a charge past `u64::MAX` is `u64::MAX`.
 pub fn blur_charge(regions: &Regions, level: u32) -> Charge {
-    todo!("design/035, step c1")
+    if regions.input.is_empty() {
+        return Charge::default();
+    }
+    let input = regions.input.area();
+    let output = regions.output.0;
+    // Each halving has a quarter of the texels of the one before.
+    let halvings: u64 = (1..=level).map(|i| input >> (2 * i)).sum();
+    // The rows are whole texels, and neither side is negative.
+    let rows = regions.input.height() >> level;
+    let first = (output.width() as u64).saturating_mul(rows as u64);
+    // A sigma without limit makes regions without limit: a charge that
+    // wrapped around would seem to fit.
+    Charge {
+        area: input,
+        passes: u64::from(level) + 3,
+        images: input.saturating_add(output.area()).saturating_mul(4),
+        scratch: first.saturating_add(halvings).saturating_mul(8),
+    }
 }
 
 /// The bounds of a `ShapeShadow`, in pixels of the target drawn into: the

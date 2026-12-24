@@ -32,7 +32,7 @@ impl Charge {
     /// The bytes it is charged alone: its images and all of its scratch. A
     /// sum past `u64::MAX` is `u64::MAX`.
     pub fn bytes(&self) -> u64 {
-        todo!("design/035, step c1")
+        self.images.saturating_add(self.scratch)
     }
 }
 
@@ -222,5 +222,105 @@ pub fn tell(
     decisions: &Decisions,
     frames: &[FrameCost],
 ) -> Vec<SessionReport> {
-    todo!("design/035, step c1")
+    let mut reports: BTreeMap<SessionId, SessionReport> = BTreeMap::new();
+    for used in &decisions.sessions {
+        let is_root = used.session == root;
+        let report = SessionReport {
+            session: used.session,
+            charges: Vec::new(),
+            refusals: Vec::new(),
+            left: used.left,
+            viewports: Vec::new(),
+            frames: if is_root { frames.to_vec() } else { Vec::new() },
+        };
+        reports.insert(used.session, report);
+    }
+    for cost in &decisions.charges {
+        if let Some(report) = reports.get_mut(&cost.session) {
+            report.charges.push(*cost);
+        }
+    }
+    for refusal in &decisions.refusals {
+        if let Some(report) = reports.get_mut(&refusal.session) {
+            report.refusals.push(*refusal);
+        }
+    }
+    tell_embedders(root, scene, &mut reports);
+    reports.into_values().collect()
+}
+
+/// Adds to the report of `session`, whose content is `inside`, and to those
+/// of all that is embedded in it the viewports each embeds itself. Gives the
+/// sums of `session` with all of it, as its own embedder is told.
+fn tell_embedders(
+    session: SessionId,
+    inside: &[Entry],
+    reports: &mut BTreeMap<SessionId, SessionReport>,
+) -> ViewportCost {
+    let mut own = Own::default();
+    own.read(inside, reports);
+    let Own {
+        spent: mut charged,
+        scratch,
+        viewports,
+    } = own;
+    charged.bytes = charged.bytes.saturating_add(scratch);
+    let mut refused: BTreeMap<Reason, u32> = BTreeMap::new();
+    for viewport in &viewports {
+        charged = charged.plus(viewport.charged);
+        for (reason, count) in &viewport.refused {
+            *refused.entry(*reason).or_insert(0) += count;
+        }
+    }
+    if let Some(report) = reports.get_mut(&session) {
+        for refusal in &report.refusals {
+            *refused.entry(refusal.reason).or_insert(0) += 1;
+        }
+        report.viewports = viewports;
+    }
+    ViewportCost {
+        session,
+        charged,
+        refused,
+    }
+}
+
+/// What a session has in it, not what it embeds.
+#[derive(Default)]
+struct Own {
+    /// The charges of its effects and shadows, but for the scratch.
+    spent: Spent,
+    /// The largest scratch.
+    scratch: u64,
+    /// Its viewports, back to front.
+    viewports: Vec<ViewportCost>,
+}
+
+impl Own {
+    /// Adds the entries of the session, those inside its effects included.
+    fn read(&mut self, entries: &[Entry], reports: &mut BTreeMap<SessionId, SessionReport>) {
+        for entry in entries {
+            match entry {
+                Entry::Effect(e) => {
+                    self.charge(e.charge, e.backdrop);
+                    self.read(&e.inside, reports);
+                }
+                Entry::Shadow(s) => self.charge(s.charge, false),
+                Entry::Viewport(v) => {
+                    let below = tell_embedders(v.session, &v.inside, reports);
+                    self.viewports.push(below);
+                }
+            }
+        }
+    }
+
+    fn charge(&mut self, charge: Charge, backdrop: bool) {
+        self.spent = self.spent.plus(Spent {
+            area: charge.area,
+            passes: charge.passes,
+            backdrops: backdrop.into(),
+            bytes: charge.images,
+        });
+        self.scratch = self.scratch.max(charge.scratch);
+    }
 }
