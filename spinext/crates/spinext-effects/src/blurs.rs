@@ -1066,3 +1066,94 @@ pub(crate) fn pixels(r: Rect) -> PixelRect {
 pub(crate) fn rect(r: PixelRect) -> Rect {
     Rect::new(r.x0, r.y0, r.x1, r.y1)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use spinext_core::{Renderer, Target, TileSize};
+    use spinext_cpu::CpuRenderer;
+
+    /// A frame moved has the same pixels elsewhere: instances, a group's
+    /// clip and an enlarged image, each at a place of its own. What lands
+    /// outside is left out, and the paints stay with their instances.
+    ///
+    /// Catches: a group's clip or a paint that stays where it was; a paint
+    /// on the instance that took the place of one left out.
+    #[test]
+    fn a_moved_frame_has_the_same_pixels() {
+        let mut r = CpuRenderer::new();
+        // A triangle, so that a clip has pixels covered in part.
+        let mut path = Path::new();
+        path.move_to(0.0, 0.0).line_to(40.0, 0.0).line_to(0.0, 30.0);
+        path.close();
+        let fill = Fill {
+            path,
+            rule: FillRule::NonZero,
+            transform: Transform::IDENTITY,
+        };
+        let raster = r.rasterize(&prepare(&fill).unwrap()).unwrap();
+        let desc = ImageDesc {
+            width: 8,
+            height: 8,
+            kind: ImageKind::Color,
+        };
+        let image = r.create_image(desc).unwrap();
+        let texels = TexelRect::new(0, 0, 8, 8);
+        let shades = (0..64u8).flat_map(|i| [3 * i, 255 - 3 * i, i, 255]);
+        let shades: Vec<u8> = shades.collect();
+        r.write_image(image, texels, &shades).unwrap();
+
+        let all = Rect::new(-500, -500, 500, 500);
+        let instance = |[dx, dy]: [i32; 2], clip, group| Instance {
+            raster,
+            dx,
+            dy,
+            color: Color::new(40, 90, 10, 200),
+            opacity: 220,
+            clip,
+            group,
+        };
+        let paint = |instance, ax, ay| Paint {
+            instance,
+            image,
+            source: texels,
+            ax,
+            ay,
+            m: 2,
+            opaque: false,
+        };
+        let mut frame = Frame::new(SurfaceSize::new(120, 90), Color::new(9, 60, 120, 255));
+        frame.groups.push(Group {
+            parent: 0,
+            opacity: 180,
+            clip: Some(GroupClip {
+                raster,
+                dx: 44,
+                dy: 32,
+            }),
+        });
+        frame.instances = vec![
+            // Two outside of the part, one by its clip and one by its paint.
+            instance([0, 0], Rect::new(0, 0, 20, 20), 0),
+            instance([0, 0], all, 0),
+            instance([30, 22], all, 0),
+            instance([48, 30], all, 0),
+            instance([40, 28], all, 1),
+        ];
+        frame.paints = vec![paint(1, -20, -20), paint(3, 50, 34), paint(4, 46, 36)];
+
+        let (at, size) = ([-32, -24], SurfaceSize::new(48, 40));
+        let part = moved_frame(&frame, at, size);
+        assert_eq!((part.instances.len(), part.paints.len()), (3, 2));
+        let mut render = |frame: &Frame| {
+            let mut target = Target::new(frame.size);
+            r.render(frame, TileSize::T16, &mut target).unwrap();
+            target
+        };
+        let (whole, part) = (render(&frame), render(&part));
+        for (x, y) in (0..size.height).flat_map(|y| (0..size.width).map(move |x| (x, y))) {
+            let there = whole.pixel(x + 32, y + 24);
+            assert_eq!(part.pixel(x, y), there, "pixel ({x}, {y})");
+        }
+    }
+}
