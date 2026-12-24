@@ -236,9 +236,8 @@ struct Seen {
     released: usize,
 }
 
-/// Whether a random update may give one paint two values. Off while
-/// `the_last_value_in_an_update_counts` fails and is ignored: the first then
-/// has an effect after a refusal. On, it finds that fault and no other.
+/// Whether a random update may give one paint two values, of which only the
+/// last counts (`the_last_value_in_an_update_counts` is the smallest case).
 const REPEATED_KEYS: bool = true;
 
 /// A latch, the producers behind it, the renderer in front of it and what
