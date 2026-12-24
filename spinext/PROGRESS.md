@@ -1303,3 +1303,4 @@ them are in the log below (search for "S2").
 - 2026-12-24 12:48 PST: Josh unplugged at 12:47; quiet run 9 stopped in run0 (its first item is valid), and the time goes to compiling: gradients (p2), effects cost (c1), loop skipping, rule I. r2's `cpu` is written; the fixtures come from r1's prototype.
 - 2026-12-24 12:54 PST: r1 done: the full numeric run holds (6,000 polygons, 669,309 pixels; one wrong condition in the new R35 check found and mended). Worst pixel of the old set 9.84 levels, 9.03 under today's rule; the bound there 38.1.
 - 2026-12-24 12:58 PST: loop skipping's fast tier passes with the GPU (842 tests of `spinext-timing`); its reviewer starts. The full check of GPU failure recovery runs.
+- 2026-12-24 13:01 PST: design/035's step c1 passes its fast tier (104 tests of `shapeland-effects`, 746 of the other two crates); 116 of 118 mutations caught, two small tests to come. Full tier next, after the one of `spinext-gf`.
