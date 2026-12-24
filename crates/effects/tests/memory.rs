@@ -242,6 +242,31 @@ fn a_named_limit_has_one_scratch() {
     assert_eq!(refusal(&d, 1).short, short(500, 499));
 }
 
+/// A name past what the embedder has left is not what stops a session: the
+/// display's memory is, and the refusal says so.
+///
+/// By hand: the root spends 4500 of 6000. Under a name of 2000 the session
+/// has the 1500 that are left: the front one takes 1000, and 500 are left
+/// where 1000 are needed. Under a name of 1500, which is all of what is
+/// left, it is the same, and there it is the name.
+///
+/// Mutation: `Limit` wherever bytes are named.
+#[test]
+fn a_name_past_what_is_left_is_not_the_reason() {
+    for (name, reason) in [(2000, Reason::Memory), (1500, Reason::Limit(Amount::Bytes))] {
+        let limits = CostLimits {
+            bytes: Some(name),
+            ..NONE
+        };
+        let mut scene = blurs(1, 1, charge(0, 1, 4500, 0));
+        scene.push(app(1, limits, blurs(2, 2, charge(0, 1, 1000, 0))));
+        let d = run(&scene);
+        assert_eq!(drawn(&d), [1, 3], "a name of {name}");
+        assert_eq!(refusal(&d, 2).reason, reason, "a name of {name}");
+        assert_eq!(refusal(&d, 2).short, short(1000, 500), "a name of {name}");
+    }
+}
+
 /// A session's large effect costs only itself. Whatever else is in the
 /// scene, its own small effects and its sibling's are drawn.
 ///

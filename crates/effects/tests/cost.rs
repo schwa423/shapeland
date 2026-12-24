@@ -900,6 +900,27 @@ fn figures_past_all_numbers_stay_the_largest() {
     assert_eq!(viewport.charged, charged);
 }
 
+/// The sums of images that an embedder is told do not wrap either, with no
+/// scratch beside them that would fill them up again: not within a session,
+/// nor from one session to the one that embeds it.
+///
+/// Mutation: the bytes of two sums added in wrapping integers, which gives
+/// one less than the largest number.
+#[test]
+fn images_past_all_numbers_stay_the_largest() {
+    let most = u64::MAX;
+    let one = charge(0, 1, most, 0);
+    let nested = vec![blur(1, one, Vec::new()), app(2, NONE, blurs(2, 1, one))];
+    for inside in [blurs(1, 2, one), nested] {
+        let scene = [app(1, NONE, inside)];
+        let told = tell(ROOT, &scene, &run(&scene), &[]);
+        let bytes: Vec<u64> = (report(&told, 0).viewports.iter())
+            .map(|v| v.charged.bytes)
+            .collect();
+        assert_eq!(bytes, [most]);
+    }
+}
+
 /// Who is told what, by example: the scene of
 /// `a_session_under_a_limited_one_is_limited`.
 ///

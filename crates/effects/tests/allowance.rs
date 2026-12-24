@@ -244,8 +244,7 @@ fn the_embedder_is_served_first() {
 
 /// One full-screen app in a shell that blurs nothing has all there is.
 ///
-/// Mutation: a fixed part a child (Q5 (b)); sessions without effects
-/// counted among the children.
+/// Mutation: a fixed part a child (Q5 (b)).
 #[test]
 fn one_app_has_all_of_it() {
     let scene = [
