@@ -1479,6 +1479,32 @@ mod tests {
         }
     }
 
+    /// A scene that plays by itself met by a failure while it is made is
+    /// made again. GPU, only with `SPINEXT_REQUIRE_METAL=1`.
+    ///
+    /// Catches: the scene given up as one that cannot be made.
+    #[test]
+    fn gpu_a_failure_before_the_scene_is_made() {
+        for name in ["meadow", "cards"] {
+            let Some(mut s) = demo(name) else {
+                return;
+            };
+            fail(&mut s, 1);
+            let DemoRenderer::Metal(r) = s.stage.renderer() else {
+                unreachable!("fail found metal's");
+            };
+            let frame = Frame::new(SurfaceSize::new(640, 400), spinext_core::Color::WHITE);
+            let damage = [spinext_core::Rect::new(0, 0, 640, 400)];
+            let token = r.render_in_place(&frame, TILE, &damage).expect("a render");
+            assert!(token.try_wait().is_err());
+
+            let now = Instant::now();
+            assert_eq!(update(&mut s, 10.0, now), None, "{name}");
+            let next = update(&mut s, 10.5, now).expect("a frame after a failure");
+            assert!(next == anew(name, &s, now), "{name}");
+        }
+    }
+
     /// After a second failure within a second nothing is drawn, however the
     /// scene moves, until a renderer key; that starts from the beginning.
     /// GPU, only with `SPINEXT_REQUIRE_METAL=1`.

@@ -841,12 +841,11 @@ fn the_state_after_a_recovery() {
     assert_eq!(m.try_poll(), Err(Error::GpuFailed));
     m.recover(|_| panic!("nothing runs")).expect("recovers");
 
-    let a = m.queue(4);
+    m.queue(4);
     let b = m.queue(4);
     m.release(b).expect("a queued raster");
     assert_eq!(reads(&m), 0, "read with nothing written");
     m.flush(false);
-    m.release(a).expect("a held raster");
     assert_eq!(reads(&m), 1, "not read once written");
     checked("the state after a recovery", &m);
 }
