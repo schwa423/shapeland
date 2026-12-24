@@ -1312,8 +1312,9 @@ pub(crate) fn cut_flat_chains(
     chains
 }
 
-/// A staging set's flat counts rows not yet read ("Reporting"): the `rc`
-/// buffer the flush wrote them into, each row's byte offset in it, and
+/// A staging set's counts rows not yet read ("Reporting"), those of its
+/// flat chains or those of its prepared ones: the `rc` buffer the flush
+/// wrote them into, each row's byte offset in it, and
 /// the value of the command buffer holding the chains, once committed.
 pub(crate) struct UnreadWords {
     pub(crate) rc: Retained<Buffer>,

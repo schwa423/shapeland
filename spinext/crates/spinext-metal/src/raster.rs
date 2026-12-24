@@ -719,7 +719,7 @@ pub(crate) fn rasterize_guarded(
     );
     let reserved = keys.reserved(bound);
     GuardedRun {
-        rc: read_at(&out.counts[0], 0, RC_WORDS)
+        rc: read_at::<u32>(&out.counts[0], 0, RC_WORDS)
             .try_into()
             .expect("RC_WORDS words"),
         reserved,
