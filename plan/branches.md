@@ -15,7 +15,7 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 
 | Branch | What it is | Status | What happens next |
 |---|---|---|---|
-| `spinext-sl` | Straight-edged paths shared across zoom levels, sorted by the caller (design/027) | waiting | A timing run on mains power. This form is never merged: if it gains, an automatic form is designed and must be no slower (D-121) |
+| `spinext-sl` | Straight-edged paths shared across zoom levels: as built (design/027), then automatic (design/032) | being built | The repeat timing of design/027, then the automatic form built and judged no slower (D-121, D-138) |
 | `spinext-pt0` | Per-tile rendering, panning and zooming (design/023) | experiment | Trimmed and timed: faster on all 12 zoom rows or level (`spinext/reports/per-tile-zoom-trimmed.md`). A memory count, a repeat of one row and a pan timing come before Josh decides |
 | `spinext-vk` | Whether independent GPU steps run faster side by side, on Metal (design/026, m1) | experiment | Measured and reported; the rest of the port waits for the per-tile decision (D-128) |
 | `probe-pad` | What one more dispatch costs in a real frame | throwaway measurement, never merged | `spinext/steps/pad.md` |

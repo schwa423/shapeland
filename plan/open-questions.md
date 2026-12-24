@@ -1041,3 +1041,12 @@ section.
   everything the GPU wrote is dropped and remade once by a full frame; a
   second failure soon after is the app's error. Status: **Open**, seven
   questions for Josh.
+- **OQ-78 — When the demo's stages share levels by default (design/032).**
+  The bench's crossing tables stop being comparable with older ones, and
+  tests that pin counts change. Status: **Open**; after the merge.
+- **OQ-79 — Whether a file may bring flattened paths marked on trust
+  (design/032).** Josh's idea that a file knows a path is straight-edged;
+  the design leaves room for a lines-only source and trusts no claim.
+  Status: **Open**; when a file format is designed. Related: OQ-63.
+- **OQ-80 — The cap on shared levels (design/032).** 16 MB is provisional;
+  should it follow the view's size? Status: **Open**; blocks nothing.

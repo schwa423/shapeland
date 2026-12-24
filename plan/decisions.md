@@ -2000,3 +2000,16 @@ whose design he has not approved, the per-tile and coverage-rule decision,
 protected files beyond what a design names, goldens and fixtures, the
 meaning of a rule in `SPEC.md` or `COUNTERS.md`, downloads, installs, and
 anything sent outside this repository.
+
+## D-138 — design/032 is built on its side branch; D-137 goes on (2026-12-23)
+
+Josh approved building design/032 (paths without curves are found by the
+flattener and shared by all detail levels, with nothing asked of the
+caller), with its picks, on `spinext-sl`. As the question put to him said,
+it is merged only if both timings hold: the repeat of design/027's rows,
+and the automatic form judged no slower than the form as built (D-121).
+He is told both results before the merge.
+
+He also confirmed the way of working of D-119 and D-137: picks that keep
+the work moving are made without asking, inside the same limits, and every
+one is entered in `plan/walkthrough.md` and gone over with him.
