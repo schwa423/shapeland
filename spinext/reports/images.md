@@ -158,7 +158,7 @@ program with itself (`spinext/PROGRESS.md`, 12:33).
   bytes are read: the 4-byte error word of each earlier render whose slot
   is taken again, as before images. Ruled so in `steps/i5.md`.
 
-### 7. Waits in a steady stream: wrong at one image, back to back
+### 7. Waits in a steady stream: wrong back to back
 
 - **Measured:** with one image a frame, issued as fast as the CPU can, the
   median frame waited twice in 5 runs of 5, without validation, on battery
@@ -171,14 +171,27 @@ program with itself (`spinext/PROGRESS.md`, 12:33).
   the last one's images, the median is at least 1 and at most k, at k = 1
   and k = 2. `prediction_7_streams` now asserts this, and k + 1 for the
   stream issued back to back.
-- **Not covered:** two images back to back. The prediction says at most 2,
-  the test allows 3, and the figure seen is not recorded. Also missing is
-  the report the prediction asks for: `waits_made` and `frame_wall` beside
-  the same stream with images made by a pass.
-- **To close it:** the test prints each frame's waits; record them at
-  k = 2 without validation. The times need the "image stream", a workload
-  that design/025's step f3 describes and nobody has built; it says about
-  10 minutes. It should gain a side whose images come from a pass.
+- **Two images back to back** (`prediction_7_streams`, 5 runs of 40 frames
+  a build, without validation, mains power, 2026-12-24): optimized, the
+  median frame waited twice in 4 runs and three times in 1; with debug
+  checks, once in 5 of 5. So the prediction's "at most 2" does not hold
+  every time, and the test's bound of k + 1 is the right one.
+- **Beside the same stream with images made by a pass**
+  (`prediction_7_passes`, optimized, 5 runs, medians of a frame's wall time):
+
+  | Images a frame | issued | by renders: waits, time | by passes: waits, time |
+  |---|---|---|---|
+  | 1 | after the last frame's images | 1, 20.1 to 21.8 ms | 0, 0.64 to 0.67 ms |
+  | 1 | back to back | 2, 20.6 to 21.9 ms | 1, 19.3 to 21.1 ms |
+  | 2 | after the last frame's images | 1, 12.1 to 13.0 ms | 0, 0.71 to 0.76 ms |
+  | 2 | back to back | 2, 12.5 ms | 1, 11.3 to 11.4 ms |
+
+  When the program keeps to a pace, an image made by a render still blocks
+  the CPU once a frame, for nearly the whole of the GPU's work, and one made
+  by a pass does not block. The stream's frames are made heavy on purpose,
+  so the times show the wait, not a real frame's cost. Slots for more than
+  one frame in flight (design/025) are the cure; its step f2 waits for Josh
+  (D-122), and this is evidence for it.
 
 ### 8. A group replaced by an image: held
 

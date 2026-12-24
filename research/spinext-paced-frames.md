@@ -17,6 +17,9 @@ raw ones under `target/timing-data/`), **[R]** read in this repository,
 - **The CPU half**: 92 to 96% of paced frames start on an efficiency
   core, against none back to back; CPU time is 5.8 to 7.1 times [M].
   D-35 asks that this never happen; the paced rows do not meet it.
+  **The cause is the sleep before the frame** [M, second test]: when the
+  thread spins up to the slot, no frame starts on an efficiency core and
+  CPU time is as back to back (1.02 to 1.05).
 - macOS documents no way to ask for a GPU clock and none that fixes the
   core type; Android documents both kinds of hint [C].
 - No decision is shown wrong. Trades of CPU time against GPU time on
@@ -100,10 +103,32 @@ errors, in every run. Side by side, 4 runs each:
 | 4K, 8.33 ms | 91% | 96% | 5.9 | 5.0 |
 
 The rule asked for at most 5% and 3. Frame times did not differ steadily
-either (0.96 to 1.03). So paced rows stay under v1, and nothing found so
-far keeps a paced frame's thread on a performance core. Not tried: a fixed
-priority (`SCHED_RR`, section 3), and spinning up to the slot, which tells
-whether the harness's own sleep is the cause.
+either (0.96 to 1.03). So paced rows stay under v1, and nothing found
+there keeps a paced frame's thread on a performance core.
+
+**Second test (2026-12-24, 02:36 to 02:40; `data/paced2-spin`,
+`data/paced2-rr`, branch `probe-paced`): sleeping is the cause.** The meadow
+at 1080p, 4 runs a side; *spin* loops on the clock up to the slot instead of
+sleeping, *rr* gives the thread a fixed priority (`runs.tsv` holds what the system
+answered). The rule, fixed before:
+at most 5% of starts on an efficiency core and `frame_cpu` at most 3 times
+back to back.
+
+| Meadow 1080p | Starts on an efficiency core | `frame_cpu` over back to back | `gpu_frame` over back to back | `frame_wall` |
+|---|---|---|---|---|
+| sleep, 16.7 ms | 90% | 5.8 | 2.0 | 6.2 ms |
+| **spin, 16.7 ms** | **0%** | **1.05** | 1.6 | 4.3 ms |
+| sleep, 8.33 ms | 90% | 5.7 | 2.3 | 6.8 ms |
+| **spin, 8.33 ms** | **0%** | **1.02** | 1.05 | 3.1 ms |
+| fixed priority, 16.7 ms | 93% | 5.8 | 2.2 | 6.5 ms |
+| fixed priority, 8.33 ms | 97% | 5.6 | 2.8 | 7.5 ms |
+
+*Spin* meets the rule and *rr* does not. A thread that sleeps until its slot
+wakes on a slow core; a fixed priority does not change that. The GPU runs
+near its full speed too at 120 Hz while a CPU core is kept busy [M]; why, is
+not known here. At 120 Hz the sleeping runs missed 34 to 72 slots a run and
+the spinning ones none. Spinning burns a whole core, so it is no proposal.
+Not tried: sleeping most of the way and spinning only the last part.
 
 ### 3. What a program could do
 
@@ -112,7 +137,11 @@ whether the harness's own sleep is the cause.
 - **A fixed priority for the render thread** (`SCHED_RR`): Apple's talk
   recommends it only for "consistent, periodic, and high-priority work",
   says priority "hints" at the core type, and that a raw priority opts a
-  thread out of quality of service for good [C3]. Not tried here.
+  thread out of quality of service for good [C3]. Tried: no help, 93 and
+  97% of starts still on an efficiency core [M].
+- **Not sleeping before the frame** works and costs a whole core [M]. What
+  a program could afford, sleeping most of the way and staying awake for
+  the last part, is the next test (`spinext/steps/paced3.md`).
 - **Time-constraint policy and workgroup interval**: the interval is
   documented for audio only (design/009) [R].
 - **Game Mode** gives a full-screen game "more CPU time"; nothing is

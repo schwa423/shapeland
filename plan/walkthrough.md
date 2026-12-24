@@ -313,3 +313,10 @@ item when he has gone over it. He may undo any of them.
   behind; then stop building a second table each frame, which changes an order
   nothing visible depends on and edits a frozen test builder. The first is
   written on a side branch meanwhile (D-83 item 3).
+- [ ] **Build the renderer's part of design/025 (step f2)?** D-122 waits for
+  evidence of the wait. There is some now (`spinext/reports/images.md`,
+  prediction 7): in a test stream that keeps to a pace, a frame that also draws
+  an image blocks the CPU once, for nearly the whole of the GPU's work (12 to
+  22 ms on frames made heavy for the test); the same image made by a pass
+  blocks nothing. No real scene has shown it yet: blur is the first candidate.
+  To be gone over with Josh first, as he asked.
