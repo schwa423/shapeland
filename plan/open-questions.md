@@ -1091,3 +1091,11 @@ section.
   the renderer.
 - **OQ-88 — Which further paint kinds come first** (design/029): sweep, and
   the others left out.
+- **OQ-89 — Working on only the part of a large outline in view.** Raised by
+  the owner (2026-12-24): cut an outline before it is flattened. Studied in
+  `research/spinext-outline-chunks-findings.md`: exact when each run of curves
+  out of view is replaced by the straight line between its ends (6,000 random
+  cases, no difference); survives zoom and rotation; matters for one outline
+  far larger than the view (a coast, a long road), hardly for the scenes held
+  today. It would feed the grid of pieces (D-142) in place of an index. Next:
+  the count `chunks0`, with a coast made in code.
