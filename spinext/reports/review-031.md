@@ -298,3 +298,101 @@ That gives about 300 lines.
   4.26 only.
 - How the allocator behaves with a second busy thread, and where a thread at utility class runs.
 - The full text of design/013 and design/015; I searched both for threads only.
+
+# Second look (the revision at `60db0cd`)
+
+Only what changed since `ffed522`, 353 lines now. Same limits: read and computed, nothing run.
+
+**Verdict: much better, and short enough for one sitting. M1, M2, M4 and M6 are closed; M3 is closed for
+results on the heap but not for the uploaded map; M5 is closed. Three new must-fix items (N1 to N3), each
+a rule of a few lines; none moves the picks. With them in, it is ready for the owner once `ahead0` and
+design/027's verdict are in.**
+
+| Item | State |
+|---|---|
+| M1 late-frame rule | closed: the budget follows the frame's own time, with a test at 25 ms on 8.3 ms |
+| M2 lead time | closed: a table by zoom speed, a sized slice, `through` carries the stop. N1 and N2 are its new edges |
+| M3 wrong level or path | closed in `make`, given P1; **open for the uploaded map** (N3) |
+| M4 cost on the frame | closed for submit, poll and cancel; one release is misplaced (P2) |
+| M5 memory | closed: lasting and peak are now told apart, and both are right (below) |
+| M6 design/027 | closed: three regimes, D-121's form, unseen curve-free paths included |
+
+## New must-fix
+
+**N1. The job is culled to a view guessed a whole octave early, and nothing renews it** (section 1,
+"The predicted view", "Nothing starts for a level already held"; first row of the motion table). At the
+start the edge's view is half as wide as the present one, about a centre taken from two frames. A pinch
+that drifts, or a pan between two zooms, ends elsewhere. The level then counts as held, so no second job
+starts and the crossing misses what was not made: up to today's long frame. The same after a cancel
+half way: the level is held in part, and the text does not say whether a second swing completes it
+("costs nothing more" and "nothing starts" suggest it does not). My S7 asked for the cull without
+seeing this at a full octave.
+*Fix.* "Held" means held for the predicted view. Keep the rectangle a job was culled to; when the
+predicted view leaves it, or the job was cut short, submit another job at the same level, and let the
+lender skip what it has already made. Inward, make the predicted view first and then the rest of the
+present view, as the budget allows. Add to `through` a zoom that drifts, and "zoom in a little, pan,
+zoom in".
+
+**N2. Both starts meet at −1, with nothing between them** (section 1, "Start", "Cancel"). Inward starts
+above −1, outward below it, and a changed target cancels. A pinch that hovers at −1 therefore starts a
+whole level's work at each turn; "a tremble of ±3% starts one job" fails there. −1 is not a rare
+place: Paris's home view is at −0.91 [C]. (After an inward crossing it is harmless: the outward target is
+the kept level.) The same meeting point loses the upload: "a second target in the same band is flattened
+ahead but not uploaded" (section 5), so a nudge in from home, then a zoom out, crosses with the copy and
+inserts still in the frame, about 49 ms and not 29 without design/027 [C, section 6's rows]. Neither the
+Summary nor the motion table says so.
+*Fix.* Once a target is chosen, change it only after half an octave the other way (the cancel rule
+already has that distance: drop "or the target changes" inside it). Put the second-target case in the
+motion table with its figure, and either accept it openly or release the first level in slices by
+`drop_ahead` and upload the second, at the price of the peak in section 5. Test the tremble at −1.
+
+**N3. The uploaded map has no test for a changed scene, and none for a path already held**
+(sections 2, 3, 5).
+- The handover tests protect `make`. A path in the ahead map is a *hit*, so `make` is not called. A fill
+  replaced in place under its id (which `Resolved` is written to notice [R, `demo/frame.rs` 335-342])
+  shows its old outline after the crossing; today a new level flattens it afresh. The sentence that made
+  this the caller's contract is gone from the revision.
+- `upload_ahead` does not say what it does with a path the target map or the shared map holds already.
+  The lender's mirror can lag behind a commit, and N1's second job repeats paths. An insert over an entry
+  loses the old flat's id: its words are never released.
+*Fix.* When the resolved table's address changes, cancel the job and drop the ahead map, before any
+slice. `upload_ahead` skips a path already held, uploading nothing. One test for each.
+
+With those two lines the mirror itself is safe when stale: thinking a path shared that is not (after the
+cap retired it, a clear, or a switch of renderer) gives an ordinary miss; the reverse wastes lender time.
+Say that a clear or a switch empties it, or every curve-free path is missed at the next crossing.
+
+## Points
+
+- **P1. Comparing by address** is safe only while something keeps the old table alive. The lender's
+  pointer goes when the job is done, and a rebuilt table can then get the same address under the same job
+  number. Say that the *results* hold the shared pointer until the frame has let go of them.
+- **P2. "Retiring an ahead level falls on a cold crossing"** (section 5): also on a return to the kept
+  level, which changes the level too. From level 4 with 2 kept, a nudge in makes 8; zooming out then
+  returns to 2, a short frame today, and releases all of 8 in it: several ms [I]. Release by `drop_ahead`
+  over the next frames, and let `wrong` time that return.
+- **P3. "Until the embedder calls `drop_ahead`"**: say when the window calls it. If at rest, each drop and
+  remake appends a level again, which is the old M5; if never, a third level is held while idle.
+- **P4. The budget's base.** The last frame's time includes its own slice, and after a long crossing it is
+  72 ms, so 7 ms are allowed next. Use the median of a few frames, less their slices.
+- **P5. In the Summary**, say that 72.8 is the bench's jump between norms 4.26 and 1.065, not an edge a
+  zoom crosses (now said only under "Predictions"), and that the table is for outward only.
+
+## The questions asked
+
+- **Always inside an approach?** Inward, yes, all the time; outward, half the time. *Work:* a continued
+  zoom does the flattening it does today, earlier, plus paths never reached. Only turns waste it: 24 ms
+  of one core and up to 20 ms of slices a level; with N2 fixed, once per half octave of travel. The design
+  should say this of power in one line. *Steady frames:* 0.3 to 2.5 ms each while bytes are left, honestly
+  stated. *Memory:* a third level is the normal state of a zooming window; Q2 says so.
+- **Lasting memory:** the claim holds. 27.3 MB is inside 33.5, a second swing adds nothing, and a zoom
+  through several edges appends levels in the order and number it does today, so its capacity is today's.
+  The fourth level at a jump, 37.9 MB and 64 MiB, is right, as are 24.7 MB with design/027 and "at most
+  one doubling" [C]. It rests on N1's answer: a second job must not append paths twice.
+- **The table:** every share, slice and crossing figure follows from the appendix's rule and section 6's
+  rows [C, recomputed]; the three "today" figures follow from design/027's. The basis is still one old
+  profile, and the text says so.
+- **The two that were declined.** *A check per path:* accepted. The whole table by address is coarser
+  but safe with P1 and N3, and a rebuild costs today's frame. Its price should be named: a scene in which
+  any one fill or anchor changes every frame never gains. *The tail moves back:* accepted. Keeping the
+  level removes the case it was for, and it would need a new call in the renderer's interface.
