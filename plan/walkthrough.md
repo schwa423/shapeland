@@ -470,3 +470,8 @@ item when he has gone over it. He may undo any of them.
   step s1 is compared with kurbo only on gentler curves; (b) the rule for
   corners beside curves lost area in 7 of 4,200 model paths and got four more
   conditions; it then mends fewer such corners, about 15 to 55% in the model.
+- [ ] **The demo's cost readout** (2026-12-24, design/035's step c3, branch
+  `spinext-cost2`). Shown in the title only when asked for (`--costs`), with
+  `--limit-area` and `--limit-passes`; all three are refused for scenes other
+  than `cards`. A frame that fails to release its shapes now counts as a failed
+  frame, so the next one is drawn whole.

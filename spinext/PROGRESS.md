@@ -1341,3 +1341,4 @@ them are in the log below (search for "S2").
 - 2026-12-24 15:21 PST: the stroking probes are written on `probe-stroke` (predictions stated beforehand), not compiled; P4 and the counts run in this evening's compiling window, the times in a quiet one.
 - 2026-12-24 15:22 PST: Josh: merge loop skipping on loops-1 (D-165); judge by parts from now on (D-166), brief dg1. Comparisons begun before 15:22 keep the old rule.
 - 2026-12-24 15:23 PST: `spinext-int3`: loop skipping, c1 and GPU failure recovery merged on a side branch without conflicts, for one full check instead of three; GPU failure recovery is the last merge, so it can be left out if its timing says no.
+- 2026-12-24 15:23 PST: c3 (the demo shows what effects cost) written on `spinext-cost2` (`49baca12`), not compiled; the second agent reads it and c2's fixes.
