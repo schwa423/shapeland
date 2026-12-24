@@ -444,3 +444,9 @@ item when he has gone over it. He may undo any of them.
       `spinext-cost`): `spinext-effects/tests/edge_cases/mod.rs` reads an
       effect's bytes as `charge.bytes()`, or it does not compile. Not in the
       list D-159 names; what it checks is unchanged.
+- [ ] **Three details of per-tile's CPU model** (design/034, t1; 2026-12-24).
+  The builder found them open or wrong in the design; I ruled: a very long
+  list starts at the clip that belongs to the topmost covering shape, as a short
+  list does (the design's sentence would skip that clip); the parts of a shape
+  split for size share one stretch of memory; and shapes are split by the tiles
+  they touch as well as by their edges. A second reader checks all three.
