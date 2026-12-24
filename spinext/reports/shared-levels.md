@@ -62,8 +62,11 @@ timed frame (`_T`); the timed frames themselves have no count.
   The prediction took CPU time for frame time. In `out-cold` the GPU waits for
   the CPU (`gpu_gap` 5.4 and 5.1 ms; not judged, drift), and there nearly the
   whole CPU saving shows.
-- **Not shown.** Why the GPU's time rises: its work is the same by count
-  (`candidates`, `chains`, `segments_placed_T`). How the 15.4 ms splits between
+- **The GPU's rise** is studied in
+  [spinext-shared-levels-gpu.md](../../research/spinext-shared-levels-gpu.md):
+  the same work at a lower clock level, which follows when the frame's first
+  commit falls, not where shared data lies. Why is not decided.
+- **Not shown.** How the 15.4 ms splits between
   flattening, checking, uploading and inserting. Whether the arena compacted:
   design/027 asks for `arena_log`, and no file has it. `early_cpu`, which
   would include a compaction, is 0.80 and 0.83 ms, so none is seen to be saved.
