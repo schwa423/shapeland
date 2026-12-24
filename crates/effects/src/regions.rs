@@ -1,13 +1,14 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The regions an effect is needed over and the bytes it is charged
-//! (design/022, "Bounds" in section 1 and "Memory" in section 4).
+//! The regions an effect is needed over and what it is charged
+//! (design/022, "Bounds" in section 1 and "Memory" in section 4;
+//! design/035, "Terms").
 
 use shapeland_damage::PixelRect;
 
 use crate::rects::{grown, rounded_out};
-use crate::{EffectFrame, Grid, Reads, TexelRect, reach, working_level};
+use crate::{Charge, EffectFrame, Grid, Reads, TexelRect, reach, working_level};
 
 /// The regions of an effect in one frame. All are empty where the visible
 /// output is.
@@ -57,24 +58,16 @@ impl EffectFrame {
     }
 }
 
-/// The bytes an effect of m = `level` is charged, as if everything missed:
-/// the input at full size and the output at four bytes a texel; the
-/// `level` halvings of the input and the first blur direction at eight. The
+/// What a `Blur` or a `BackdropBlur` of m = `level` is charged, as if
+/// everything missed. Its area is the input's. Its passes are m + 3: the
+/// render of the input, m halvings and two directions. Its images are the
+/// input at full size and the output, at four bytes a texel; its scratch the
+/// `level` halvings of the input and the first blur direction, at eight. The
 /// first direction, along x, has the output's columns and the rows that the
-/// second reads: those of the halved input.
-pub fn blur_charge(regions: &Regions, level: u32) -> u64 {
-    let input = regions.input.area();
-    let output = regions.output.0;
-    // Each halving has a quarter of the texels of the one before.
-    let halvings: u64 = (1..=level).map(|i| input >> (2 * i)).sum();
-    // The rows are whole texels, and neither side is negative.
-    let rows = regions.input.height() >> level;
-    let first = (output.width() as u64).saturating_mul(rows as u64);
-    // A sigma without limit makes regions without limit: a charge that
-    // wrapped around would seem to fit.
-    let kept = input.saturating_add(output.area()).saturating_mul(4);
-    let scratch = first.saturating_add(halvings).saturating_mul(8);
-    kept.saturating_add(scratch)
+/// second reads: those of the halved input. Empty regions are charged
+/// nothing, and a charge past `u64::MAX` is `u64::MAX`.
+pub fn blur_charge(regions: &Regions, level: u32) -> Charge {
+    todo!("design/035, step c1")
 }
 
 /// The bounds of a `ShapeShadow`, in pixels of the target drawn into: the

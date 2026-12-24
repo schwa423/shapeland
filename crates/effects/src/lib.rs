@@ -8,7 +8,8 @@
 //! nothing here knows a renderer. A caller goes through a frame so:
 //!
 //! 1. [`decide`] says, from the scene alone, which effects and shadows are
-//!    drawn and which fall back.
+//!    drawn and which fall back, what each is charged and why one is not
+//!    drawn; [`tell`] says which session is told what of it (design/035).
 //! 2. [`EffectFrame::regions`], from the outermost effect in, gives the
 //!    region each level is needed over; an inner effect is cut to its
 //!    enclosing effect's [`Regions::input`].
@@ -25,6 +26,7 @@
 
 mod allowance;
 mod backdrop;
+mod cost;
 mod grid;
 mod limits;
 mod projected;
@@ -33,10 +35,14 @@ mod regions;
 mod retention;
 
 pub use allowance::{
-    Allowance, Conditions, Decisions, EffectEntry, Entry, Reason, SessionUse, ShadowEntry, Share,
+    Allowance, Conditions, Decisions, EffectEntry, Entry, Reason, SessionUse, ShadowEntry, Spent,
     Verdict, ViewportEntry, decide,
 };
 pub use backdrop::{Ancestor, SessionEdge, backdrop_root};
+pub use cost::{
+    Amount, Charge, CostLimits, FrameCost, NodeCost, NodeWork, PassSeconds, Refusal, SessionReport,
+    Short, Timed, Times, ViewportCost, tell,
+};
 pub use grid::{Grid, Grown, Kernel, TexelRect, draws_input, grow_damage, reach, working_level};
 pub use limits::Limits;
 pub use projected::{Cast, Light, Projection, Receiver, projected_damage};
