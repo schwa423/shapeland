@@ -1189,4 +1189,7 @@ section.
   Judge edges against the exact area, and keep resvg for what the exact area
   cannot tell: that a file was read, stroked, filled and stacked as others
   read it. (b) The inner corners of the corpus files' 1-pixel frame, where we
-  give 255 and the exact value is 191: find the cause. (D-162)
+  give 255 and the exact value is 191. Cause (known since the corpus study of
+  2026-12-12): kurbo's stroke outline overlaps itself at every inner join, and
+  R32 sums the overlap inside a pixel before it clamps. Josh, 2026-12-24: this
+  is the important one; design/036 is drafted. (D-162)
