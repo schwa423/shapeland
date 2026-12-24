@@ -1,0 +1,79 @@
+# : spinext-timing run: per block row, over the runs in this directory (design/009)
+# runs: 16
+# single_run: a row with runs = 1 is one run's value, not a reported figure
+# units: microseconds; rows named *_share are fractions
+# slow_row_threshold: 1.25
+# slow_chain_threshold: 1.4
+# established_min_runs: 16
+# established_confidence: 0.95
+# established_resamples: 10000
+# established_seed: 1
+# established_band_lo: 0.98
+# established_band_hi: 1.02
+# samples_sha256: c0fc530dcd542535492f40330be9cae5039f5f460877e73c6c445aa5a6ec686f
+# samples_bytes: 4025673
+block	row	runs	median_us	q1_us	q3_us	pooled_median_us	slow_share	e_start_share	p_cpu_share
+shared-levels/paris-1280x800/in-cold; metal in place; b2b warm; no markers	gpu_cb_plain	16	1620.500348508358	1602.2082418203354	1642.5419598817825	1610.62553524971	0	-	-
+shared-levels/paris-1280x800/in-cold; metal in place; b2b warm; no markers	frame_wall	16	42442.583	42038.625	42523.5	42213.5	0	-	-
+shared-levels/paris-1280x800/in-cold; metal in place; b2b warm; no markers	frame_cpu	16	38497.875	38062.542	38575.833	38363.041	0	-	-
+shared-levels/paris-1280x800/in-cold; metal in place; b2b warm; no markers	prepare_wall	16	37605.375	37192.5	37712.666	37499.708	0	-	-
+shared-levels/paris-1280x800/in-cold; metal in place; b2b warm; no markers	early_cpu	16	821.749	802.875	829.5840000000001	814.376	0	-	-
+shared-levels/paris-1280x800/in-cold; metal in place; b2b warm; no markers	gpu_flush	16	10512.707754969597	10465.08364379406	10539.333336055279	10520.500130951405	0	-	-
+shared-levels/paris-1280x800/in-cold; metal in place; b2b warm; no markers	gpu_frame	16	12117.541395127773	12076.124548912048	12206.376530230045	12134.750373661518	0	-	-
+shared-levels/paris-1280x800/in-cold; metal in place; b2b warm; no markers	early_bubble	16	27727.917	27411.708	27852.25	27686.125	0	-	-
+shared-levels/paris-1280x800/in-cold; metal in place; b2b warm; no markers	early_window	16	9125	9060.375	9165.042	9116.792	0	-	-
+shared-levels/paris-1280x800/in-cold; metal in place; b2b warm; no markers	gpu_gap	16	50.50003528594971	48.62528294324875	51.00015550851822	50.166621804237366	0	-	-
+shared-levels/paris-1280x800/in-cold; metal in place; b2b warm; no markers	probe_before_cpu_loop_us	16	99	93.166	99	99	0	-	-
+shared-levels/paris-1280x800/in-cold; metal in place; b2b warm; no markers	probe_before_gpu_us	16	847.1254259347916	846.9996973872185	850.5005389451981	847.1254259347916	0	-	-
+shared-levels/paris-1280x800/in-cold; metal in place; b2b warm; no markers	probe_before_wall_us	16	2434.458	2410.666	2489.416	2434.458	0	-	-
+shared-levels/paris-1280x800/in-cold; metal in place; b2b warm; no markers	probe_after_cpu_loop_us	16	94.875	93.166	97.375	94.875	0	-	-
+shared-levels/paris-1280x800/in-cold; metal in place; b2b warm; no markers	probe_after_gpu_us	16	339.374877512455	259.04178619384766	343.37490797042847	339.374877512455	0.1875	-	-
+shared-levels/paris-1280x800/in-cold; metal in place; b2b warm; no markers	probe_after_wall_us	16	1220.5	1169.666	1656.791	1220.5	0.25	-	-
+shared-levels/paris-1280x800/out-cold; metal in place; b2b warm; no markers	gpu_cb_plain	16	3849.9580696225166	3773.8746032118797	3912.375308573246	3834.7505033016205	0	-	-
+shared-levels/paris-1280x800/out-cold; metal in place; b2b warm; no markers	frame_wall	16	74337.792	73984.708	74646.292	74288.167	0	-	-
+shared-levels/paris-1280x800/out-cold; metal in place; b2b warm; no markers	frame_cpu	16	69700.958	69332.833	70101.166	69728.333	0	-	-
+shared-levels/paris-1280x800/out-cold; metal in place; b2b warm; no markers	prepare_wall	16	68300.417	67840.874	68721.416	68330.292	0	-	-
+shared-levels/paris-1280x800/out-cold; metal in place; b2b warm; no markers	early_cpu	16	1900.4159999999997	1869.042	1913.0000000000002	1893	0	-	-
+shared-levels/paris-1280x800/out-cold; metal in place; b2b warm; no markers	gpu_flush	16	10241.08286947012	9780.040942132473	10498.707182705402	10098.958387970924	0	-	-
+shared-levels/paris-1280x800/out-cold; metal in place; b2b warm; no markers	gpu_frame	16	14069.500379264355	13380.33378124237	14316.958375275135	13835.5428352952	0	-	-
+shared-levels/paris-1280x800/out-cold; metal in place; b2b warm; no markers	early_bubble	16	52265.583	51902.875	52538.083999999995	52227.375	0	-	-
+shared-levels/paris-1280x800/out-cold; metal in place; b2b warm; no markers	early_window	16	16080.875000000002	15956.958	16266.625	15999.334	0	-	-
+shared-levels/paris-1280x800/out-cold; metal in place; b2b warm; no markers	gpu_gap	16	5703.125149011612	5420.541390776634	6523.37446808815	5894.375033676624	0	-	-
+shared-levels/paris-1280x800/out-cold; metal in place; b2b warm; no markers	probe_before_cpu_loop_us	16	95.917	93.292	98.417	95.917	0	-	-
+shared-levels/paris-1280x800/out-cold; metal in place; b2b warm; no markers	probe_before_gpu_us	16	431.625172495842	427.50034481287	511.3333463668823	431.625172495842	0	-	-
+shared-levels/paris-1280x800/out-cold; metal in place; b2b warm; no markers	probe_before_wall_us	16	1486.208	1432.375	1586.958	1486.208	0.0625	-	-
+shared-levels/paris-1280x800/out-cold; metal in place; b2b warm; no markers	probe_after_cpu_loop_us	16	94.875	93.083	99	94.875	0	-	-
+shared-levels/paris-1280x800/out-cold; metal in place; b2b warm; no markers	probe_after_gpu_us	16	424.874946475029	343.2082012295723	428.45867574214935	424.874946475029	0	-	-
+shared-levels/paris-1280x800/out-cold; metal in place; b2b warm; no markers	probe_after_wall_us	16	1305.625	1272.833	1397.5	1305.625	0	-	-
+shared-levels/paris-1280x800/out-seen; metal in place; b2b warm; no markers	gpu_cb_plain	16	3773.166798055172	3729.749470949173	3832.249902188778	3781.5840914845467	0	-	-
+shared-levels/paris-1280x800/out-seen; metal in place; b2b warm; no markers	frame_wall	16	73516.083	73061.709	73862.375	73299.917	0	-	-
+shared-levels/paris-1280x800/out-seen; metal in place; b2b warm; no markers	frame_cpu	16	69073.5	68725.667	69277.292	68815.166	0	-	-
+shared-levels/paris-1280x800/out-seen; metal in place; b2b warm; no markers	prepare_wall	16	67760.791	67390.084	67885.33300000001	67482.333	0	-	-
+shared-levels/paris-1280x800/out-seen; metal in place; b2b warm; no markers	early_cpu	16	1869.083	1849.8329999999999	1891.6250000000002	1869.083	0	-	-
+shared-levels/paris-1280x800/out-seen; metal in place; b2b warm; no markers	gpu_flush	16	9985.66672205925	9376.208297908306	10169.457644224167	9795.249439775944	0	-	-
+shared-levels/paris-1280x800/out-seen; metal in place; b2b warm; no markers	gpu_frame	16	13682.249933481216	12893.833220005035	13985.749334096909	13403.041288256645	0	-	-
+shared-levels/paris-1280x800/out-seen; metal in place; b2b warm; no markers	early_bubble	16	52770.416	52666.167	53078.833	52718.792	0	-	-
+shared-levels/paris-1280x800/out-seen; metal in place; b2b warm; no markers	early_window	16	15854.75	15800.999999999998	15989.041999999998	15821.792000000001	0	-	-
+shared-levels/paris-1280x800/out-seen; metal in place; b2b warm; no markers	gpu_gap	16	6293.87516528368	5769.125185906887	6419.958546757698	6038.125604391098	0	-	-
+shared-levels/paris-1280x800/out-seen; metal in place; b2b warm; no markers	probe_before_cpu_loop_us	16	95.958	93.291	99	95.958	0	-	-
+shared-levels/paris-1280x800/out-seen; metal in place; b2b warm; no markers	probe_before_gpu_us	16	427.6251420378685	427.45843529701233	511.0418424010277	427.6251420378685	0.125	-	-
+shared-levels/paris-1280x800/out-seen; metal in place; b2b warm; no markers	probe_before_wall_us	16	1446.833	1427.666	1700.75	1446.833	0.125	-	-
+shared-levels/paris-1280x800/out-seen; metal in place; b2b warm; no markers	probe_after_cpu_loop_us	16	95.916	94.833	98.958	95.916	0	-	-
+shared-levels/paris-1280x800/out-seen; metal in place; b2b warm; no markers	probe_after_gpu_us	16	383.1256181001663	342.87478774785995	424.7501492500305	383.1256181001663	0	-	-
+shared-levels/paris-1280x800/out-seen; metal in place; b2b warm; no markers	probe_after_wall_us	16	1203	1186.625	1247.875	1203	0	-	-
+shared-levels/paris-1280x800/zoom; metal in place; b2b warm; no markers	gpu_cb_plain	16	3480.0004214048386	3452.7499228715897	3808.2078099250793	3478.08375954628	0	-	-
+shared-levels/paris-1280x800/zoom; metal in place; b2b warm; no markers	frame_wall	16	25865.75	25360.417	26325.041	25829.084	0	-	-
+shared-levels/paris-1280x800/zoom; metal in place; b2b warm; no markers	frame_cpu	16	20778.042	20675.75	21045.167	20780.208	0	-	-
+shared-levels/paris-1280x800/zoom; metal in place; b2b warm; no markers	prepare_wall	16	19382.916	19315.709	19673.541999999998	19404.208	0	-	-
+shared-levels/paris-1280x800/zoom; metal in place; b2b warm; no markers	early_cpu	16	2777.4990000000003	2761.2500000000005	2798.4999999999995	2760.709	0	-	-
+shared-levels/paris-1280x800/zoom; metal in place; b2b warm; no markers	gpu_flush	16	7159.958593547344	6893.29206943512	7526.5830382704735	7159.958593547344	0	-	-
+shared-levels/paris-1280x800/zoom; metal in place; b2b warm; no markers	gpu_frame	16	10872.291401028633	10530.457831919193	11272.250674664974	10809.333994984627	0	-	-
+shared-levels/paris-1280x800/zoom; metal in place; b2b warm; no markers	early_bubble	16	13627.542	13593.25	13745.709	13658.542	0	-	-
+shared-levels/paris-1280x800/zoom; metal in place; b2b warm; no markers	early_window	16	6594.1669999999995	6564.833	6737.209	6604.458	0	-	-
+shared-levels/paris-1280x800/zoom; metal in place; b2b warm; no markers	gpu_gap	16	46.12468183040619	45.87508738040924	47.04110324382782	46.04179412126541	0	-	-
+shared-levels/paris-1280x800/zoom; metal in place; b2b warm; no markers	probe_before_cpu_loop_us	16	95.084	93.292	96.083	95.084	0	-	-
+shared-levels/paris-1280x800/zoom; metal in place; b2b warm; no markers	probe_before_gpu_us	16	847.4579080939293	847.1254259347916	847.875140607357	847.4579080939293	0	-	-
+shared-levels/paris-1280x800/zoom; metal in place; b2b warm; no markers	probe_before_wall_us	16	2590	2513.083	2618.375	2590	0	-	-
+shared-levels/paris-1280x800/zoom; metal in place; b2b warm; no markers	probe_after_cpu_loop_us	16	95.917	94.875	98.958	95.917	0	-	-
+shared-levels/paris-1280x800/zoom; metal in place; b2b warm; no markers	probe_after_gpu_us	16	339.62540328502655	259.16658341884613	343.1253135204315	339.62540328502655	0.1875	-	-
+shared-levels/paris-1280x800/zoom; metal in place; b2b warm; no markers	probe_after_wall_us	16	1167.291	1111.958	1265.708	1167.291	0	-	-

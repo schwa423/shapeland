@@ -38,7 +38,7 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-sort` | Its work is merged; one progress note is not | kept as a record | Can be removed |
 | `spinext-cpu2` | More small CPU savings (D-83 item 1, `steps/cpu2.md`) | being built | Written while a timing run holds the machine; each part timed alone before it is merged |
 | `spinext-fc` | design/033's first item: shapes reach the GPU while the frame is still being laid out (`steps/fc.md`) | being built | Merged only after Josh approves the design and its timing holds |
-| `probe-clk` | Whether the time of a frame's first commit sets the GPU's clock (`steps/clk.md`) | experiment | Never merged |
+| `probe-clk` | Whether the time of a frame's first commit sets the GPU's clock (`steps/clk.md`) | parked | Never merged |
 
 ## Folders without a branch
 

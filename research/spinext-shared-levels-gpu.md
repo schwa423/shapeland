@@ -157,4 +157,5 @@ analysis on both runs; 496 samples a build]:
   and the first run's 1.8 ms is not a fixed cost of sharing.
 - **The probe** (`spinext/steps/clk.md`, about seven minutes) reads its
   predictions only if its own control runs show the first run's pattern. It is
-  worth running only if the third timing (`sl3-bench-3`) shows it.
+  worth running only if a third timing shows it. It does not
+  (`sl3-bench-3`: 1.019, 12.1 to 12.4 ms), so the probe is not run.

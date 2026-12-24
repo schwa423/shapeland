@@ -40,6 +40,30 @@ Tables: `data/sl3-bench`.
   the first time. By the design's rule the row is still timed again
   (`sl3-bench-3`). `research/spinext-drift-guard.md` studies such cases.
 
+## The third run (`sl3-bench-3`, 2026-12-24, 03:20 to 03:38 PST)
+
+The four Paris rows at 1280 x 800 once more, the same builds, 16 runs a side.
+
+| Row, `frame_wall` | ms before | after | ratio | verdict | all three runs |
+|---|---|---|---|---|---|
+| `out-seen` | 73.5 | 43.5 | 0.591 | **drift** | 0.593 drift, 0.578 drift, 0.591 drift |
+| `out-cold` | 74.3 | 60.9 | 0.819 | drift | 0.817 drift, 0.817 established, 0.819 drift |
+| `in-cold` | 42.4 | 31.4 | 0.739 | drift | 0.773 established, 0.759 established, 0.739 drift |
+| `zoom` | 25.9 | 25.6 | 0.989 | not established | 0.976 not established, 0.965 established, 0.989 not established |
+
+- **`out-seen` has never been judged.** The three ratios lie within 0.015 of
+  each other. Before that row the GPU probe reads 0.43 to 0.51 ms without
+  sharing and 0.26 to 0.43 with it, in all three runs: the build with sharing
+  seems to leave the GPU at another clock level, and the rule of design/009
+  then discards the row. The probes that trip it are the GPU's and the wall
+  time's before the block; the CPU probe's intervals include no change.
+- No past verdict is changed by the rule proposed in
+  `research/spinext-drift-guard.md`. Whether the straight-edged paths are
+  accepted with this row unjudged is Josh's decision.
+- The GPU time of `in-cold` is 1.019 (12.1 to 12.4 ms) here, against 1.148
+  and 1.050: the first run's rise does not come back, so the clock probe
+  (`spinext/steps/clk.md`) is not run.
+
 ## Memory
 
 Counts are items of `runs.tsv`, the same in all 16 runs of a side. They are
