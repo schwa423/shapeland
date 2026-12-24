@@ -14,6 +14,11 @@
 //! [`MARGIN_PX`] can therefore be left out before the clipper
 //! ([`super::clip`]) walks it, and every pixel of G stays as it is.
 //!
+//! One outcome differs from the whole path's: a loop beside G that is
+//! walked puts segments on G's border, so a fill that R21 refuses for its
+//! number of segments may be within the limit, and drawn, without them.
+//! Every other error is the same.
+//!
 //! [`Loops`] is made when a fill is first clipped, for a path of
 //! [`MIN_COMMANDS`] commands or more with at least two loops, and holds
 //! path units, so it serves every view. [`LoopCache`] keeps it while the
@@ -21,6 +26,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::ops::Range;
 
 use spinext_core::limits::SUBPIXELS_PER_PIXEL;
 use spinext_core::{Path, PathCommand, Point, validate_path};
@@ -30,8 +36,15 @@ use spinext_testkit::scene::FillId;
 use super::clip::{MAX_CLIP_SUBPIXELS, Region, transform};
 
 /// A path of fewer commands has no boxes: walking it costs less than
-/// keeping them.
+/// keeping them. `frame_oracle.rs` counts segments against a builder that
+/// clips the whole path, so no shape it clips may lose a loop: Tiger's
+/// clipped shapes of several loops are below this.
 pub const MIN_COMMANDS: usize = 256;
+
+/// The least part of a path's commands, one in this many, that is worth
+/// leaving out: the other loops are copied, 56 bytes a command, which
+/// costs less than walking them but not nothing.
+pub const LEAST_SHARE: usize = 4;
 
 /// How far beyond G a loop's box must lie to be left out, px. One pixel
 /// covers R20's rounding of the vertices to subpixels.
@@ -89,7 +102,8 @@ impl Loops {
 
     /// `path`, which these are the loops of, without the loops that miss
     /// `region`'s G, as [`super::clip::clip_fill`] places it with `l`,
-    /// `shift` and `region`. Borrowed when no loop misses G.
+    /// `shift` and `region`; `path` itself when they have less than one in
+    /// [`LEAST_SHARE`] of its commands.
     pub fn near<'a>(
         &self,
         path: &'a Path,
@@ -97,26 +111,36 @@ impl Loops {
         shift: [f64; 2],
         region: &Region,
     ) -> Cow<'a, Path> {
-        let mut kept = Path::new();
-        // The loops from `run` on, up to the one looked at, all stay.
-        let mut run = 0;
+        // The commands that stay, in runs, and how many they are.
+        let mut runs: Vec<Range<usize>> = Vec::new();
+        let mut stay = 0;
+        // The loops from `from` on, up to the one looked at, all stay.
+        let mut from = 0;
         let start = |i: usize| match self.first.get(i) {
             Some(&c) => c as usize,
             None => path.commands.len(),
         };
+        let mut close = |run: Range<usize>| {
+            if !run.is_empty() {
+                stay += run.len();
+                runs.push(run);
+            }
+        };
         for (i, b) in self.boxes.iter().enumerate() {
             if misses(*b, l, shift, region) {
-                kept.commands
-                    .extend_from_slice(&path.commands[start(run)..start(i)]);
-                run = i + 1;
+                close(start(from)..start(i));
+                from = i + 1;
             }
         }
-        if run == 0 {
+        close(start(from)..path.commands.len());
+        if (path.commands.len() - stay) * LEAST_SHARE < path.commands.len() {
             return Cow::Borrowed(path);
         }
-        kept.commands
-            .extend_from_slice(&path.commands[start(run)..]);
-        Cow::Owned(kept)
+        let mut commands = Vec::with_capacity(stay);
+        for run in runs {
+            commands.extend_from_slice(&path.commands[run]);
+        }
+        Cow::Owned(Path { commands })
     }
 }
 

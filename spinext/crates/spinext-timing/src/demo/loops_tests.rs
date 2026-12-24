@@ -24,8 +24,8 @@ use super::{Loops, MIN_COMMANDS, misses};
 use crate::demo::Preparation;
 use crate::demo::clip::{Clipped, Region, clip_fill};
 use crate::demo::frame::{
-    Built, DemoScene, RasterCache, Stage, build_frame, build_frame_guarded, build_frame_second,
-    load_scene,
+    Built, DemoRenderer, DemoScene, RasterCache, Stage, build_frame, build_frame_guarded,
+    build_frame_second, load_scene,
 };
 use crate::demo::scenes::{Home, PARIS, stroke_level};
 use crate::demo::view::{Guard, RendererKind, View, place};
@@ -354,7 +354,7 @@ fn same(what: &str, path: &Path, rule: FillRule, to: &At) -> (usize, bool) {
 /// Every path by hand under every view and both rules draws the same
 /// pixels; at the identity exactly the loops the table names are walked.
 ///
-/// Mutations: a loop off G stays in the run after it (`run = i`); a
+/// Mutations: a loop off G stays in the run after it (`from = i`); a
 /// box of two opposite corners only; a quadratic's or cubic's control
 /// points left out of the box; one side's test dropped; the margin
 /// dropped.
@@ -488,23 +488,66 @@ fn paths_without_loops() {
     }
 }
 
-/// A loop beyond the vertices the clipper takes is walked, so the fill is
-/// refused with the same error as without the boxes.
+/// A loop beyond the vertices the clipper takes, 2^52 subpixels or about
+/// 1.407e14 px, is walked, so the fill is refused with the same error as
+/// without the boxes: a loop too far from its anchor, and one within that
+/// range of its anchor but not of O, d being 1e13 px.
 ///
-/// Mutation: the range test dropped.
+/// Mutations: the range test dropped; its half from O dropped.
 #[test]
 fn a_loop_out_of_range_is_still_refused() {
-    let mut path = path_of(&padding(), &IDENTITY);
-    path.move_to(1e15, 0.0)
-        .line_to(1e15, 9.0)
-        .line_to(1.1e15, 4.0);
-    let near =
-        Loops::of(&path)
+    let far = At {
+        d: [10_000_000_000_000, 0],
+        ..IDENTITY
+    };
+    for (x, to) in [(1e15, IDENTITY), (1.4e14, far)] {
+        let mut path = path_of(&padding(), &IDENTITY);
+        path.move_to(x, 0.0).line_to(x, 9.0).line_to(x + 9.0, 4.0);
+        let near = Loops::of(&path)
             .unwrap()
-            .near(&path, IDENTITY.l, IDENTITY.shift, &IDENTITY.region());
-    assert_eq!(near.commands.len(), 3);
-    let want = clip(&path, FillRule::NonZero, &IDENTITY).unwrap_err();
-    assert_eq!(clip(&near, FillRule::NonZero, &IDENTITY).unwrap_err(), want);
+            .near(&path, to.l, to.shift, &to.region());
+        assert_eq!(near.commands.len(), 3, "{x}");
+        let want = clip(&path, FillRule::NonZero, &to).unwrap_err();
+        assert_eq!(clip(&near, FillRule::NonZero, &to).unwrap_err(), want);
+    }
+}
+
+/// The path is copied only when a quarter of its commands or more goes. A
+/// coast of 2^20 points across G, one loop, with an islet off it: nothing
+/// is copied. 300 commands near and 100 off: 100 of 400 go; with one more
+/// near, none.
+///
+/// Mutations: no least share; the share a half.
+#[test]
+fn a_small_share_is_not_copied() {
+    let near = |path: &Path| match Loops::of(path).unwrap().near(
+        path,
+        IDENTITY.l,
+        IDENTITY.shift,
+        &IDENTITY.region(),
+    ) {
+        Cow::Borrowed(p) => {
+            assert!(std::ptr::eq(p, path));
+            None
+        }
+        Cow::Owned(p) => Some(p.commands.len()),
+    };
+    let mut coast = Path::new();
+    coast.move_to(-500.0, 10.0);
+    for i in 1..1 << 20 {
+        let t = f64::from(i) / f64::from(1 << 20);
+        coast.line_to(-500.0 + 1000.0 * t, 10.0 + f64::from(i % 5));
+    }
+    coast.close();
+    Square(-90.0, 0.0, -60.0, 40.0).add(&IDENTITY, &mut coast);
+    assert_eq!(coast.commands.len(), (1 << 20) + 1 + 5);
+    assert_eq!(near(&coast), None);
+
+    let mut loops = vec![Square(5.0, 5.0, 40.0, 30.0); 60];
+    loops.extend(vec![Square(120.0, 3.0, 150.0, 44.0); 20]);
+    assert_eq!(near(&path_of(&loops, &IDENTITY)), Some(300));
+    loops.push(Alone(6.0, 6.0));
+    assert_eq!(near(&path_of(&loops, &IDENTITY)), None);
 }
 
 /// The box test by hand, one side at a time, G's edge plus and minus the
@@ -604,7 +647,8 @@ fn walk(home: View) -> Vec<View> {
     out
 }
 
-/// One frame of `scene`, its pixels, and its stale rasters released.
+/// One frame of `scene` at [`SMALL`], its pixels, and its stale rasters
+/// released.
 fn frame(
     scene: &DemoScene,
     view: &View,
@@ -612,10 +656,21 @@ fn frame(
     r: &mut CpuRenderer,
     cache: &mut RasterCache,
 ) -> (Built, Vec<u8>) {
+    frame_at(scene, view, p, SMALL, r, cache)
+}
+
+fn frame_at(
+    scene: &DemoScene,
+    view: &View,
+    p: Preparation,
+    size: SurfaceSize,
+    r: &mut CpuRenderer,
+    cache: &mut RasterCache,
+) -> (Built, Vec<u8>) {
     let b = match p {
-        Preparation::First => build_frame_guarded(scene, view, SMALL, scene.background, r, cache),
+        Preparation::First => build_frame_guarded(scene, view, size, scene.background, r, cache),
         Preparation::Second => {
-            build_frame_second(scene, view, SMALL, scene.background, r, cache).map(|b| b.0)
+            build_frame_second(scene, view, size, scene.background, r, cache).map(|b| b.0)
         }
     }
     .unwrap();
@@ -718,8 +773,18 @@ fn frames_equal_unclipped() {
 /// 50.35 and y = 39.6 and 40.1 lie in it, their neighbours 20 or 40 px
 /// off it, so the fill has 6 squares' 24 segments of the grid's 326.
 /// 40 px to the left and 240 up, the last pan far enough to make G again,
-/// G is (49.3, 40.1) to (50.9, 41.1): x = 48.85's square is 60 px off,
-/// 50.85's reaches in, and y = 40.1 and 40.6 lie in it (39.6's 80 px off).
+/// G is (49.3, 40.1) to (50.9, 41.1). The squares at x = 48.85 are 60 px
+/// off it and those at y = 39.6 80 px; the others near, by row:
+///
+/// - y = 40.1, tops on G's edge: three with 4 segments each; the one at x
+///   = 50.85, cut by G's right edge, has its bottom and left side, and
+///   three on the border back to its bottom's start: 5.
+/// - y = 40.6: three with 4; the one at 50.85 has its top, bottom and left
+///   side and three to go round along the border: 6.
+/// - y = 41.1, tops on G's lower edge, so near but with nothing kept: four
+///   projections, a line there and back: 2 each.
+///
+/// 12 + 5 + 12 + 6 + 8 = 43.
 ///
 /// Mutations: no loop ever misses G; one side's test dropped.
 #[test]
@@ -736,9 +801,7 @@ fn only_the_loops_near_are_walked() {
         let (fill, f) = scene.desc.fills.iter().next().unwrap();
         let loops = cache.loops.of[fill].as_ref().unwrap();
         assert_eq!((loops.boxes.len(), f.path.commands.len()), (82, 408));
-        // Three squares and the one that reaches in, twice; a square
-        // wholly in G is 4 segments, a clipped one a few more.
-        assert!((32..=48).contains(&b.segments), "{p:?}: {}", b.segments);
+        assert_eq!(b.segments, 43, "{p:?}");
     }
 }
 
@@ -834,22 +897,19 @@ fn scene_with_ids_of(a: &DemoScene) -> DemoScene {
     b
 }
 
-/// Paris's deep zoom at 1280 × 800, the bench's two views, with the loops
-/// and without: the same frames, pixels and counters, and of the more than
-/// 60,000 commands of the fills with loops less than a twentieth walked. Skipped with a line when the file (not in
-/// git) is missing.
-#[test]
-fn paris_deep_zoom_is_the_same() {
+/// Paris loaded as the bench loads it, and its home view, at `size`;
+/// `None`, with a skip line naming `test`, when the file (not in git) is
+/// missing.
+fn paris(test: &str, size: SurfaceSize) -> Option<(DemoScene, View)> {
     let var = std::env::var_os("SPINEXT_BENCH_SCENES");
     let bytes = match read_bench(&PARIS, var.as_deref()) {
         Ok((b, _)) => b,
         Err(e) => {
-            println!("SKIPPED: paris_deep_zoom_is_the_same: {e}");
-            return;
+            println!("SKIPPED: {test}: {e}");
+            return None;
         }
     };
     let text = String::from_utf8(bytes).unwrap();
-    let size = SurfaceSize::new(1280, 800);
     let first = load_scene(PARIS.name, &text, PARIS.home, 0).unwrap();
     let home = View::home(first.home, (size.width, size.height)).unwrap();
     let scene = match stroke_level(home.scale) {
@@ -857,6 +917,18 @@ fn paris_deep_zoom_is_the_same() {
             load_scene(PARIS.name, &text, PARIS.home, level).unwrap()
         }
         _ => first,
+    };
+    Some((scene, home))
+}
+
+/// Paris's deep zoom at 1280 × 800, the bench's two views, with the loops
+/// and without: the same frames, pixels and counters, and of the more than
+/// 60,000 commands of the fills with loops less than a twentieth walked.
+#[test]
+fn paris_deep_zoom_is_the_same() {
+    let size = SurfaceSize::new(1280, 800);
+    let Some((scene, home)) = paris("paris_deep_zoom_is_the_same", size) else {
+        return;
     };
     let views = scripted_views(BenchKind::DeepZoom, home, (size.width, size.height)).unwrap();
     let mut with = (CpuRenderer::new(), RasterCache::new());
@@ -914,5 +986,107 @@ fn paris_deep_zoom_is_the_same() {
             x.clipped, x.segments, y.segments
         );
         assert!(all > 60_000 && walked * 20 < all, "{walked} of {all}");
+    }
+}
+
+/// A shape and a group's clip, both the grid, over a rectangle, with a
+/// rectangle in the group.
+fn emptied_scene() -> DemoScene {
+    let d = grid(false);
+    scene(
+        "emptied",
+        &format!(
+            r##"<clipPath id="a"><path d="{d}"/></clipPath>
+  <rect x="-300" y="-300" width="700" height="700" fill="#e0e0f0"/>
+  <path d="{d}" fill="#2050c0"/>
+  <g clip-path="url(#a)" opacity="0.7">
+    <rect x="-100" y="-100" width="300" height="300" fill="#c03020"/>
+  </g>"##
+        ),
+    )
+}
+
+/// One frame of `scene` on `stage`: what it built and its pixels, in place
+/// on `metal`.
+fn on_stage(stage: &mut Stage, scene: &DemoScene, v: &View, size: SurfaceSize) -> (Built, Vec<u8>) {
+    let b = stage.build(scene, v, size, scene.background).unwrap();
+    let out = match stage.renderer() {
+        DemoRenderer::Metal(m) => {
+            let token = m
+                .render_in_place(&b.frame, TileSize::T16, &b.frame.damage)
+                .unwrap();
+            token.pixels()
+        }
+        r => {
+            let mut target = Target::new(size);
+            r.renderer()
+                .render(&b.frame, TileSize::T16, &mut target)
+                .unwrap();
+            target.into_bytes()
+        }
+    };
+    stage.release(&b.stale).unwrap();
+    (b, out)
+}
+
+/// Frames with loops left out on `cpu`, `simd` and `metal` have the bytes
+/// of `cpu` with every loop walked: the grid scenes, one view of them in a
+/// gap beside a row of squares, 0.2 units or 1,600 px wide, where a shape and
+/// a group's clip that G meets are left with no segment at all (the two
+/// rectangles, all round G, have 4 each); and Paris's deep zoom.
+///
+/// Mutation: loops up to 100 px inside G's edges left out.
+#[test]
+fn gpu_skipped_loops_on_every_renderer() {
+    let test = "gpu_skipped_loops_on_every_renderer";
+    let mut kinds = vec![RendererKind::Cpu, RendererKind::Simd];
+    if std::env::var_os("SPINEXT_REQUIRE_METAL").is_some() {
+        kinds.push(RendererKind::Metal);
+    } else {
+        println!("SKIPPED: {test} (metal part): SPINEXT_REQUIRE_METAL is not set");
+    }
+    let gap = View::new(
+        8000.0,
+        0.0,
+        [160.0 - 8000.0 * 49.75, 100.0 - 8000.0 * 40.25],
+    )
+    .unwrap();
+    let mut cases = vec![
+        ("emptied", emptied_scene(), SMALL, vec![deep(400.0), gap]),
+        ("mixed", mixed_scene(), SMALL, {
+            let scene = mixed_scene();
+            walk(home(&scene)).split_off(1)
+        }),
+    ];
+    let large = SurfaceSize::new(1280, 800);
+    if let Some((scene, home)) = paris(test, large) {
+        let views = scripted_views(BenchKind::DeepZoom, home, (1280, 800)).unwrap();
+        cases.push(("paris", scene, large, views.to_vec()));
+    }
+    for (name, scene, size, views) in &cases {
+        for p in [Preparation::First, Preparation::Second] {
+            let mut stages: Vec<Stage> = kinds
+                .iter()
+                .map(|&k| Stage::with_preparation(k, p).unwrap())
+                .collect();
+            let mut whole = (CpuRenderer::new(), RasterCache::new());
+            // Its cache knows the scene from the first frame on.
+            frame_at(scene, &views[1], p, *size, &mut whole.0, &mut whole.1);
+            for &id in scene.desc.fills.keys() {
+                whole.1.loops.of.insert(id, None);
+            }
+            for (n, v) in views.iter().enumerate() {
+                let what = format!("{name}, {p:?}, view {n}");
+                let (w, want) = frame_at(scene, v, p, *size, &mut whole.0, &mut whole.1);
+                for s in &mut stages {
+                    let (b, got) = on_stage(s, scene, v, *size);
+                    assert!(got == want, "{what}: {:?} differs", s.kind());
+                    assert!(b.segments < w.segments, "{what}: no loop left out");
+                    if *name == "emptied" && n == 1 {
+                        assert_eq!((b.clipped, b.segments), (4, 8), "{what}");
+                    }
+                }
+            }
+        }
     }
 }
