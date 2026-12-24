@@ -39,14 +39,26 @@
 //! group its first render call closes may compact, early flushes
 //! included. A render outside a begun frame is a frame of one.
 //!
+//! And design/030's failure of a command buffer: the first one a poll or
+//! a wait sees is latched ([`Timeline::failure`]). While it is, completed
+//! is frozen, every value above it is lost ([`Timeline::is_lost`]) and
+//! each operation returns [`Error::GpuFailed`] without a read of memory
+//! the GPU wrote; [`Model::recover`] waits, with a limit, until every
+//! command buffer in flight has finished ([`Timeline::wait_finished`]),
+//! then empties the timeline ([`Timeline::reset`]) and the renderer's
+//! state. The operations named as before panic at a failure; their `try_`
+//! twins return it.
+//!
 //! The invariants I1 to I8 of design/014 ("Per-buffer state") are
 //! functions on [`Model`] ([`Model::check_i1`] to [`Model::check_i8`],
 //! all of them [`Model::check`]), for a test to call after every
 //! operation. The ones about an access (a write, a read, a wait) are
 //! checked against the [`Event`]s the last operation recorded; the ones
-//! about state against the state.
+//! about state against the state. design/030's F1 to F4
+//! ([`Model::check_f1`] to [`Model::check_f4`]) are among them.
 
 use std::collections::VecDeque;
+use std::time::Duration;
 
 pub use spinext_core::TimelineValue;
 use spinext_core::{Error, RasterId};
@@ -126,15 +138,33 @@ const POLL_FAILED: &str =
 
 /// The panic text of a wait that sees a failed command buffer
 /// (`wait_each`'s, `renderer.rs`).
-const WAIT_FAILED: &str = "internal error: a render's command buffer did not complete";
+pub(crate) const WAIT_FAILED: &str = "internal error: a render's command buffer did not complete";
+
+/// How long a recovery waits for the command buffers in flight to finish
+/// (design/030, section 3): chosen, not measured.
+pub const RECOVER_LIMIT: Duration = Duration::from_secs(2);
+
+/// The first failure a timeline saw (design/030, section 1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failure {
+    /// The failed command buffer's value; `None` for one committed and
+    /// waited for within a call, which has none.
+    pub value: Option<TimelineValue>,
+    /// The error's text.
+    pub error: String,
+}
 
 /// One counter: the values issued, the completed prefix, the command
 /// buffers in flight, and the waits made.
 ///
 /// Invariant (I1): `completed` ≤ `issued`; `completed` never decreases;
-/// every value up to `completed` has been seen finished (by a poll or a
-/// wait); `in_flight` holds exactly the values above `completed`, in
-/// commit order.
+/// every value up to `completed` has been seen finished (by a poll, a
+/// wait or a reset); `in_flight` holds exactly the values above
+/// `completed`, in commit order.
+///
+/// The first command buffer seen ended in error is latched (`failed`),
+/// until [`Self::reset`]: `completed` does not move meanwhile, and every
+/// value above it is lost, those committed later included.
 pub struct Timeline<C: Completion> {
     source: C,
     issued: TimelineValue,
@@ -145,6 +175,11 @@ pub struct Timeline<C: Completion> {
     waits: u64,
     /// Calls of [`Self::wait_until`] that blocked.
     blocked: u64,
+    /// The first failure since the last reset.
+    failed: Option<Failure>,
+    /// The values lost at each reset, oldest first: above the first of a
+    /// pair, up to the second.
+    lost: Vec<(TimelineValue, TimelineValue)>,
 }
 
 impl<C: Completion + Clone> Clone for Timeline<C>
@@ -159,6 +194,8 @@ where
             in_flight: self.in_flight.clone(),
             waits: self.waits,
             blocked: self.blocked,
+            failed: self.failed.clone(),
+            lost: self.lost.clone(),
         }
     }
 }
@@ -175,6 +212,8 @@ where
             .field("in_flight", &self.in_flight)
             .field("waits", &self.waits)
             .field("blocked", &self.blocked)
+            .field("failed", &self.failed)
+            .field("lost", &self.lost)
             .finish()
     }
 }
@@ -189,6 +228,8 @@ impl<C: Completion> Timeline<C> {
             in_flight: VecDeque::new(),
             waits: 0,
             blocked: 0,
+            failed: None,
+            lost: Vec::new(),
         }
     }
 
@@ -224,13 +265,48 @@ impl<C: Completion> Timeline<C> {
         self.in_flight.iter().map(|&(v, _)| v)
     }
 
+    /// The failure latched, if any.
+    pub fn failure(&self) -> Option<&Failure> {
+        self.failed.as_ref()
+    }
+
+    /// [`Error::GpuFailed`] while a failure is latched. Never polls.
+    pub fn check(&self) -> Result<(), Error> {
+        match self.failed {
+            Some(_) => Err(Error::GpuFailed),
+            None => Ok(()),
+        }
+    }
+
+    /// Latches the failure of the command buffer of `value` (`None` for
+    /// one that has none) with its error's text, unless one is latched
+    /// already; returns the error to pass up.
+    pub fn latch(&mut self, value: Option<TimelineValue>, error: String) -> Error {
+        self.failed.get_or_insert(Failure { value, error });
+        Error::GpuFailed
+    }
+
+    /// Whether the work of `value` is lost: issued, and above completed
+    /// while a failure is latched or at a reset. A value lost is lost for
+    /// good, though completed passes it at the reset.
+    pub fn is_lost(&self, value: TimelineValue) -> bool {
+        let failed = self.failed.is_some() && value > self.completed && value <= self.issued;
+        failed
+            || self
+                .lost
+                .iter()
+                .any(|&(completed, issued)| value > completed && value <= issued)
+    }
+
     /// Polls the in-flight command buffers from the oldest, stopping at
     /// the first not finished, and returns completed. Never blocks.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// At a command buffer that finished in error (design/014 Q4 (a)).
-    pub fn poll(&mut self) -> TimelineValue {
+    /// [`Error::GpuFailed`] at a command buffer that finished in error,
+    /// which it latches, and while a failure is latched, without a poll.
+    pub fn try_poll(&mut self) -> Result<TimelineValue, Error> {
+        self.check()?;
         while let Some((value, buffer)) = self.in_flight.front() {
             match self.source.status(buffer) {
                 Status::Running => break,
@@ -238,10 +314,30 @@ impl<C: Completion> Timeline<C> {
                     self.completed = *value;
                     self.in_flight.pop_front();
                 }
-                Status::Failed(e) => panic!("{POLL_FAILED}: {e}"),
+                Status::Failed(e) => {
+                    let value = *value;
+                    return Err(self.latch(Some(value), e));
+                }
             }
         }
-        self.completed
+        Ok(self.completed)
+    }
+
+    /// [`Self::try_poll`]'s value.
+    ///
+    /// # Panics
+    ///
+    /// Where that fails (design/014 Q4 (a)).
+    pub fn poll(&mut self) -> TimelineValue {
+        match self.try_poll() {
+            Ok(completed) => completed,
+            Err(_) => panic!("{POLL_FAILED}: {}", self.failure_text()),
+        }
+    }
+
+    /// The latched failure's text.
+    fn failure_text(&self) -> &str {
+        self.failed.as_ref().map_or("", |f| &f.error)
     }
 
     /// Returns once `value` is complete, counting one `Tally` wait;
@@ -249,35 +345,115 @@ impl<C: Completion> Timeline<C> {
     /// as `!is_finished` decides today). Blocks on each in-flight command
     /// buffer up to `value`, oldest first, then polls.
     ///
+    /// # Errors
+    ///
+    /// As [`Self::try_poll`]; while a failure is latched it neither waits
+    /// nor counts a wait.
+    ///
     /// # Panics
     ///
-    /// If `value` is above issued (it would never complete), or at a
-    /// command buffer that finished in error.
-    pub fn wait_until(&mut self, value: TimelineValue) -> bool {
+    /// If `value` is above issued (it would never complete).
+    pub fn try_wait_until(&mut self, value: TimelineValue) -> Result<bool, Error> {
         assert!(
             value <= self.issued,
             "internal error: waiting for value {} above issued {}",
             value.get(),
             self.issued.get()
         );
+        self.check()?;
         self.waits += 1;
-        if value <= self.poll() {
-            return false;
+        if value <= self.try_poll()? {
+            return Ok(false);
         }
         self.blocked += 1;
         while let Some((v, buffer)) = self.in_flight.front() {
             if *v > value {
                 break;
             }
+            let v = *v;
             if let Err(e) = self.source.wait(buffer) {
-                panic!("{WAIT_FAILED}: {e}");
+                return Err(self.latch(Some(v), e));
             }
             // A wait that returned without error saw it finished.
-            self.completed = *v;
+            self.completed = v;
             self.in_flight.pop_front();
         }
-        self.poll();
-        true
+        self.try_poll()?;
+        Ok(true)
+    }
+
+    /// [`Self::try_wait_until`]'s answer.
+    ///
+    /// # Panics
+    ///
+    /// If `value` is above issued, and where that fails.
+    pub fn wait_until(&mut self, value: TimelineValue) -> bool {
+        match self.try_wait_until(value) {
+            Ok(blocked) => blocked,
+            Err(_) => panic!("{WAIT_FAILED}: {}", self.failure_text()),
+        }
+    }
+
+    /// Whether every command buffer in flight has finished, completed or
+    /// not. Changes nothing.
+    fn all_finished(&mut self) -> bool {
+        let Self {
+            source, in_flight, ..
+        } = self;
+        in_flight
+            .iter()
+            .all(|(_, buffer)| source.status(buffer) != Status::Running)
+    }
+
+    /// Returns once every command buffer in flight has finished, completed
+    /// or not (design/030, section 3, step 1), looking at their statuses
+    /// between calls of `clock`. A call of `clock` lets time pass (the
+    /// renderer's sleeps, a test's may finish work of the source) and
+    /// returns the time since the wait began. Counts no wait and changes
+    /// nothing else.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::GpuFailed`] when one still runs once `clock` has returned
+    /// `limit` or more; it may be called again.
+    pub fn wait_finished(
+        &mut self,
+        limit: Duration,
+        mut clock: impl FnMut(&mut C) -> Duration,
+    ) -> Result<(), Error> {
+        let mut elapsed = Duration::ZERO;
+        while !self.all_finished() {
+            if elapsed >= limit {
+                return Err(Error::GpuFailed);
+            }
+            elapsed = clock(&mut self.source);
+        }
+        Ok(())
+    }
+
+    /// Ends a failure (design/030, section 3, step 2): the values above
+    /// completed are recorded as lost, completed becomes issued, nothing
+    /// is in flight and nothing is latched. Without a failure it does
+    /// nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::GpuFailed`] if a command buffer in flight still runs;
+    /// nothing is changed.
+    pub fn reset(&mut self) -> Result<(), Error> {
+        if self.failed.is_none() {
+            return Ok(());
+        }
+        if !self.all_finished() {
+            return Err(Error::GpuFailed);
+        }
+        if self.completed < self.issued {
+            self.lost.push((self.completed, self.issued));
+        }
+        self.completed = self.issued;
+        self.in_flight.clear();
+        self.failed = None;
+        Ok(())
     }
 
     /// The `Tally` waits counted: one per [`Self::wait_until`].
@@ -544,11 +720,11 @@ pub enum Event {
     },
 }
 
-/// An invariant that does not hold: its number in design/014 and what
-/// was seen.
+/// An invariant that does not hold: its number in design/014, or
+/// design/030's, and what was seen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Violation {
-    /// 1 to 8 (I1 to I8).
+    /// 1 to 8 (I1 to I8); 101 to 104 (F1 to F4, which `what` names too).
     pub invariant: u8,
     /// What was seen.
     pub what: String,
@@ -556,6 +732,23 @@ pub struct Violation {
 
 fn violation(invariant: u8, what: String) -> Result<(), Violation> {
     Err(Violation { invariant, what })
+}
+
+/// A recovery made ([`Model::recover`]; design/030, section 3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResetRecord {
+    /// Completed before it, frozen since the failure: the values above it
+    /// are lost, up to `issued`.
+    pub completed: TimelineValue,
+    /// The value of the last commit before it.
+    pub issued: TimelineValue,
+    /// The command buffers not finished when the timeline was reset, by
+    /// the queue's own statuses (F2: none).
+    pub running: Vec<TimelineValue>,
+    /// Completed after it (F2: `issued`).
+    pub after: TimelineValue,
+    /// The raster ids issued before it (F3: none of them held after it).
+    pub ids: u32,
 }
 
 /// What a flush encoded, applied once its command buffer has a value.
@@ -580,6 +773,14 @@ struct Encoded {
 /// [`Self::poll`], and a test's completions ([`Self::finish`],
 /// [`Self::fail`]). Every one is total: a misuse is an `Err` (an unknown
 /// raster) or a documented panic.
+///
+/// A failed command buffer (design/030) is latched by the operation that
+/// first sees it. That operation and each later one until
+/// [`Self::recover`] fails with [`Error::GpuFailed`]: returned by
+/// [`Self::raster_value`], [`Self::ready_at`] and the `try_` operations, a
+/// panic of the operation without `try_` in its name. Only
+/// [`Self::release`] goes on, on the CPU's record alone. An operation left
+/// half way is not repaired; the recovery drops what it left.
 ///
 /// Sizes: a fill is queued with the size (entries plus row words) its
 /// flush will write, which stands for what the GPU writes; the CPU knows
@@ -651,6 +852,14 @@ pub struct Model {
     set_writes: Vec<SetWrite>,
     set_reuses: Vec<SetReuse>,
     frame_waits: FrameWaits,
+    /// Completed when the latched failure was first seen (F1).
+    frozen: Option<TimelineValue>,
+    /// While a failure is latched, the events of the last operation before
+    /// it was: none of the later ones reads the pool (F1).
+    before_failure: Option<usize>,
+    /// The raster ids issued since the model was made (F3).
+    ids: u32,
+    resets: Vec<ResetRecord>,
 }
 
 impl Default for Model {
@@ -698,6 +907,10 @@ impl Model {
             set_writes: Vec::new(),
             set_reuses: Vec::new(),
             frame_waits: FrameWaits::default(),
+            frozen: None,
+            before_failure: None,
+            ids: 0,
+            resets: Vec::new(),
         }
     }
 
@@ -719,8 +932,10 @@ impl Model {
     }
 
     /// The value after which `raster` can be read: `None` while its fill
-    /// is queued (design/014, "The public surface").
+    /// is queued (design/014, "The public surface"). While a failure is
+    /// latched, [`Error::GpuFailed`].
     pub fn ready_at(&self, raster: RasterId) -> Result<Option<TimelineValue>, Error> {
+        self.timeline.check()?;
         match self.slots[self.slot_of(raster)? as usize] {
             SlotState::Queued { .. } => Ok(None),
             SlotState::Held { ready_at, .. } => Ok(Some(ready_at)),
@@ -810,6 +1025,21 @@ impl Model {
         self.target
     }
 
+    /// The failure latched, if any.
+    pub fn failure(&self) -> Option<&Failure> {
+        self.timeline.failure()
+    }
+
+    /// Whether the work of `value` is lost ([`Timeline::is_lost`]).
+    pub fn is_lost(&self, value: TimelineValue) -> bool {
+        self.timeline.is_lost(value)
+    }
+
+    /// The recoveries made, oldest first.
+    pub fn resets(&self) -> &[ResetRecord] {
+        &self.resets
+    }
+
     /// The events of the last operation.
     pub fn events(&self) -> &[Event] {
         &self.events
@@ -825,7 +1055,7 @@ impl Model {
     }
 
     /// Makes the command buffer of `value` finished in error; the next
-    /// poll or wait that reaches it panics (Q4 (a)).
+    /// poll or wait that reaches it latches the failure (design/030).
     pub fn fail(&mut self, value: TimelineValue, error: &str) -> Result<(), QueueError> {
         self.begin();
         self.timeline.source_mut().fail(value.get(), error)
@@ -844,29 +1074,66 @@ impl Model {
     // ---- Operations ----
 
     /// Polls; never blocks.
+    pub fn try_poll(&mut self) -> Result<TimelineValue, Error> {
+        self.begin();
+        self.poll_logged()
+    }
+
+    /// As [`Self::try_poll`].
     ///
     /// # Panics
     ///
     /// At a command buffer that finished in error.
     pub fn poll(&mut self) -> TimelineValue {
-        self.begin();
-        self.poll_logged()
+        match self.try_poll() {
+            Ok(completed) => completed,
+            Err(_) => panic!("{POLL_FAILED}: {}", self.timeline.failure_text()),
+        }
+    }
+
+    /// The value of an operation that panics where its twin fails.
+    fn or_panic<T>(&self, result: Result<T, Error>) -> T {
+        match result {
+            Ok(value) => value,
+            Err(_) => panic!("{WAIT_FAILED}: {}", self.timeline.failure_text()),
+        }
     }
 
     /// The one blocking call; returns whether it blocked.
     ///
     /// # Panics
     ///
-    /// Above issued, or at a command buffer that finished in error.
-    pub fn wait_until(&mut self, value: TimelineValue) -> bool {
+    /// Above issued.
+    pub fn try_wait_until(&mut self, value: TimelineValue) -> Result<bool, Error> {
         self.begin();
         self.wait_logged(value)
     }
 
-    /// Queues a fill whose raster will be `size` entries plus row words;
-    /// its slot is the last freed, else a new one.
+    /// As [`Self::try_wait_until`].
+    ///
+    /// # Panics
+    ///
+    /// Above issued, or at a command buffer that finished in error.
+    pub fn wait_until(&mut self, value: TimelineValue) -> bool {
+        let waited = self.try_wait_until(value);
+        self.or_panic(waited)
+    }
+
+    /// As [`Self::try_queue`].
+    ///
+    /// # Panics
+    ///
+    /// While a failure is latched.
     pub fn queue(&mut self, size: u64) -> RasterId {
+        let queued = self.try_queue(size);
+        self.or_panic(queued)
+    }
+
+    /// Queues a fill whose raster will be `size` entries plus row words;
+    /// its slot is the last freed, else a new one. Never polls.
+    pub fn try_queue(&mut self, size: u64) -> Result<RasterId, Error> {
         self.begin();
+        self.timeline.check()?;
         let state = SlotState::Queued { size };
         let slot = match self.free.pop() {
             Some(slot) => {
@@ -882,7 +1149,8 @@ impl Model {
         };
         self.queue.push(slot);
         self.rasters.push(Some(slot));
-        RasterId((self.rasters.len() - 1) as u32)
+        self.ids += 1;
+        Ok(RasterId((self.rasters.len() - 1) as u32))
     }
 
     /// A render: a frame slot taken (the first free, else the oldest
@@ -916,15 +1184,22 @@ impl Model {
     ///
     /// At a command buffer that finished in error.
     pub fn flush(&mut self, grow: bool) -> Option<TimelineValue> {
+        let flushed = self.try_flush(grow);
+        self.or_panic(flushed)
+    }
+
+    /// [`Self::flush`], a failed command buffer an error.
+    pub fn try_flush(&mut self, grow: bool) -> Result<Option<TimelineValue>, Error> {
         self.begin();
-        let value = self.flush_apart(grow);
+        self.timeline.check()?;
+        let value = self.flush_apart(grow)?;
         let last = value.unwrap_or(self.last_writer);
         if last > self.timeline.completed() {
-            self.wait_logged(last);
+            self.wait_logged(last)?;
         }
-        self.learn_complete();
+        self.learn_complete()?;
         self.fold_pending();
-        value
+        Ok(value)
     }
 
     /// Releases `raster` without waiting and without committing
@@ -933,19 +1208,17 @@ impl Model {
     /// pending releases that can be folded are; then a queued fill is
     /// dropped from the queue (Q1 (b): nothing of it is flushed, its slot
     /// goes on the free list last, without a fold), a learned raster is
-    /// folded, and an unlearned one is recorded pending.
-    ///
-    /// # Panics
-    ///
-    /// At a command buffer that finished in error.
+    /// folded, and an unlearned one is recorded pending. A failed command
+    /// buffer, seen here or before, fails nothing: nothing is learned.
     pub fn release(&mut self, raster: RasterId) -> Result<(), Error> {
         self.begin();
         let slot = self.slot_of(raster)?;
         let (tally, blocked) = (self.timeline.waits(), self.timeline.blocking_waits());
         self.rasters[raster.0 as usize] = None;
         self.released[slot as usize] += 1;
-        self.learn_complete();
-        self.fold_pending();
+        if self.learn_complete().is_ok() {
+            self.fold_pending();
+        }
         match self.slots[slot as usize] {
             SlotState::Queued { .. } => {
                 let at = self
@@ -996,21 +1269,18 @@ impl Model {
     /// layout value, the pool learned as far as complete, the raster's
     /// entries read, and pending releases folded. Returns the raster's
     /// size, standing for its value.
-    ///
-    /// # Panics
-    ///
-    /// At a command buffer that finished in error.
     pub fn raster_value(&mut self, raster: RasterId) -> Result<u64, Error> {
         self.begin();
+        self.timeline.check()?;
         let slot = self.slot_of(raster)?;
         if matches!(self.slots[slot as usize], SlotState::Queued { .. }) {
-            self.flush_apart(false);
+            self.flush_apart(false)?;
         }
         let SlotState::Held { ready_at, .. } = self.slots[slot as usize] else {
             unreachable!("internal error: a flushed raster is not held");
         };
-        self.wait_logged(ready_at.max(self.layout_at));
-        self.learn_complete();
+        self.wait_logged(ready_at.max(self.layout_at))?;
+        self.learn_complete()?;
         let SlotState::Held { size, .. } = self.slots[slot as usize] else {
             unreachable!("internal error: a known raster is not held");
         };
@@ -1024,54 +1294,129 @@ impl Model {
         Ok(size)
     }
 
+    /// The renderer made as new after a failure (design/030, section 3):
+    /// once every command buffer in flight has finished
+    /// ([`Timeline::wait_finished`] with [`RECOVER_LIMIT`] and `clock`),
+    /// the timeline is reset, every raster id released, the pool emptied,
+    /// and what an operation left half way dropped: the queue, the open
+    /// group, the open frame. Ids and values go on, and each frame slot's
+    /// and staging set's busy-until stays, being complete. Without a
+    /// failure latched it does nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::GpuFailed`] when work still runs at the limit: nothing is
+    /// changed, and it may be called again.
+    pub fn recover(
+        &mut self,
+        clock: impl FnMut(&mut ScriptedQueue) -> Duration,
+    ) -> Result<(), Error> {
+        self.begin();
+        if self.timeline.failure().is_none() {
+            return Ok(());
+        }
+        self.timeline.wait_finished(RECOVER_LIMIT, clock)?;
+        let (completed, issued) = (self.completed(), self.issued());
+        let running = self.unfinished();
+        self.timeline.reset()?;
+        self.resets.push(ResetRecord {
+            completed,
+            issued,
+            running,
+            after: self.completed(),
+            ids: self.ids,
+        });
+        self.frozen = None;
+        self.before_failure = None;
+
+        self.rasters.fill(None);
+        self.slots.clear();
+        self.released.clear();
+        self.freed.clear();
+        self.free.clear();
+        self.pending.clear();
+        self.live = 0;
+        self.holes_log.clear();
+        self.holes = 0;
+        self.compact_pending = false;
+        self.layout_at = TimelineValue::ZERO;
+        self.last_writer = TimelineValue::ZERO;
+        self.exact = true;
+        self.table = None;
+        self.target = TimelineValue::ZERO;
+        self.queue.clear();
+        self.close_group();
+        self.open = None;
+        Ok(())
+    }
+
     // ---- The parts ----
 
     fn begin(&mut self) {
         self.events.clear();
         self.start = self.timeline.completed();
+        self.before_failure = self.timeline.failure().map(|_| 0);
     }
 
-    fn poll_logged(&mut self) -> TimelineValue {
-        let completed = self.timeline.poll();
+    /// Notes when the timeline first latched a failure, after a poll or a
+    /// wait of it.
+    fn note_failure(&mut self) {
+        if self.timeline.failure().is_some() && self.before_failure.is_none() {
+            self.before_failure = Some(self.events.len());
+            self.frozen = Some(self.timeline.completed());
+        }
+    }
+
+    fn poll_logged(&mut self) -> Result<TimelineValue, Error> {
+        let polled = self.timeline.try_poll();
+        self.note_failure();
+        let completed = polled?;
         self.events.push(Event::Poll { completed });
-        completed
+        Ok(completed)
     }
 
-    fn wait_logged(&mut self, value: TimelineValue) -> bool {
+    fn wait_logged(&mut self, value: TimelineValue) -> Result<bool, Error> {
         let tally = self.timeline.waits();
-        let blocked = self.timeline.wait_until(value);
+        let waited = self.timeline.try_wait_until(value);
+        self.note_failure();
+        let blocked = waited?;
         self.events.push(Event::Wait {
             value,
             blocked,
             completed: self.timeline.completed(),
             tally: self.timeline.waits() - tally,
         });
-        blocked
+        Ok(blocked)
     }
 
     /// Frees a set of frame slot `slot` for the CPU: a wait until
     /// `busy_until`, if there is one (one `Tally` wait, as `reclaim`
     /// makes), then the write. Returns whether it blocked.
-    fn reclaim(&mut self, slot: usize, busy_until: Option<TimelineValue>) -> bool {
-        let blocked = busy_until.is_some_and(|b| self.wait_logged(b));
+    fn reclaim(&mut self, slot: usize, busy_until: Option<TimelineValue>) -> Result<bool, Error> {
+        let blocked = match busy_until {
+            Some(b) => self.wait_logged(b)?,
+            None => false,
+        };
         self.events.push(Event::Write {
             what: Guarded::Frame(slot),
             busy_until,
             completed: self.timeline.completed(),
         });
-        blocked
+        Ok(blocked)
     }
 
     /// Waits for every frame slot that holds a busy-until, oldest first,
     /// and frees it.
-    fn wait_slots(&mut self) {
+    fn wait_slots(&mut self) -> Result<(), Error> {
         let mut order: Vec<usize> = (0..FRAME_SLOTS).collect();
         order.sort_by_key(|&i| self.frames[i]);
         for i in order {
-            if let Some(b) = self.frames[i].take() {
-                self.wait_logged(b);
+            if let Some(b) = self.frames[i] {
+                self.wait_logged(b)?;
+                self.frames[i] = None;
             }
         }
+        Ok(())
     }
 
     /// Commits the next command buffer and applies what was encoded into
@@ -1119,22 +1464,22 @@ impl Model {
 
     /// The flush of `flush()` and `raster_value`: [`Self::flush_alone`],
     /// which may compact in any group of a begun frame.
-    fn flush_apart(&mut self, grow: bool) -> Option<TimelineValue> {
+    fn flush_apart(&mut self, grow: bool) -> Result<Option<TimelineValue>, Error> {
         self.flush_alone(grow, self.may_compact())
     }
 
     /// A flush in a command buffer of its own, committed and not waited
     /// for; its value, if anything was flushed. It closes the group, also
     /// when it commits nothing (design/019, section 7).
-    fn flush_alone(&mut self, grow: bool, compact: bool) -> Option<TimelineValue> {
+    fn flush_alone(&mut self, grow: bool, compact: bool) -> Result<Option<TimelineValue>, Error> {
         let value = if self.queue.is_empty() && !compact {
             None
         } else {
-            let encoded = self.encode_flush(grow, compact);
+            let encoded = self.encode_flush(grow, compact)?;
             Some(self.commit(encoded))
         };
         self.close_group();
-        value
+        Ok(value)
     }
 
     /// Whether this flush, if a compaction is allowed in its group, is to
@@ -1162,16 +1507,16 @@ impl Model {
     /// Encodes a flush that is not early: the due compaction if `compact`
     /// (Q2 (a) as design/019 and design/025 amend it), then the queued
     /// fills into a staging set (Q3 (a)).
-    fn encode_flush(&mut self, grow: bool, compact: bool) -> Encoded {
+    fn encode_flush(&mut self, grow: bool, compact: bool) -> Result<Encoded, Error> {
         let mut encoded = Encoded::default();
         if compact {
-            encoded.compacts = self.encode_compaction();
+            encoded.compacts = self.encode_compaction()?;
         }
         if !self.queue.is_empty() {
-            encoded.set = Some(self.choose_set());
+            encoded.set = Some(self.choose_set()?);
             encoded.grows = grow;
         }
-        encoded
+        Ok(encoded)
     }
 
     /// Q2 (a) with the pending releases settled: learns what is complete;
@@ -1180,8 +1525,8 @@ impl Model {
     /// releases, and learns again; folds every pending release, oldest
     /// first; then compacts if the holes still exceed the live size, now
     /// exact, waiting for the table if busy. Returns whether it compacts.
-    fn encode_compaction(&mut self) -> bool {
-        self.learn_complete();
+    fn encode_compaction(&mut self) -> Result<bool, Error> {
+        self.learn_complete()?;
         let layout_at = self.layout_at;
         let held = self.slots.iter().filter_map(|s| match *s {
             SlotState::Held {
@@ -1196,8 +1541,8 @@ impl Model {
         if let Some(need) = need
             && need > self.timeline.completed()
         {
-            self.wait_logged(need);
-            self.learn_complete();
+            self.wait_logged(need)?;
+            self.learn_complete()?;
         }
         self.fold_pending();
         debug_assert!(
@@ -1206,12 +1551,12 @@ impl Model {
         );
         if self.holes <= self.live {
             self.compact_pending = false;
-            return false;
+            return Ok(false);
         }
         if let Some(b) = self.table
             && b > self.timeline.completed()
         {
-            self.wait_logged(b);
+            self.wait_logged(b)?;
         }
         self.events.push(Event::Write {
             what: Guarded::Table,
@@ -1228,13 +1573,13 @@ impl Model {
         self.holes_log.clear();
         self.compact_pending = false;
         self.compactions += 1;
-        true
+        Ok(true)
     }
 
     /// Q3 (a): the first free staging set by index; if both are busy, a
     /// wait for the older. Records the choice and the write.
-    fn choose_set(&mut self) -> usize {
-        let completed = self.poll_logged();
+    fn choose_set(&mut self) -> Result<usize, Error> {
+        let completed = self.poll_logged()?;
         let busy = self.staging;
         let blocked = self.timeline.blocking_waits();
         let chosen = match (0..STAGING_SETS).find(|&i| busy[i].is_none_or(|b| b <= completed)) {
@@ -1243,7 +1588,7 @@ impl Model {
                 let older = (0..STAGING_SETS)
                     .min_by_key(|&i| busy[i])
                     .expect("at least one staging set");
-                self.wait_logged(busy[older].expect("a busy set"));
+                self.wait_logged(busy[older].expect("a busy set"))?;
                 older
             }
         };
@@ -1259,14 +1604,14 @@ impl Model {
             completed: self.timeline.completed(),
         });
         self.grown[chosen] = true;
-        chosen
+        Ok(chosen)
     }
 
     /// Polls, then learns every unlearned slot (held or pending) whose
     /// ready-at and the layout value are complete, and the `PoolState`
     /// if its last writer is. Never waits.
-    fn learn_complete(&mut self) {
-        let completed = self.poll_logged();
+    fn learn_complete(&mut self) -> Result<(), Error> {
+        let completed = self.poll_logged()?;
         let layout_at = self.layout_at;
         for slot in 0..self.slots.len() {
             let (size, ready_at, held) = match &mut self.slots[slot] {
@@ -1307,6 +1652,7 @@ impl Model {
             });
             self.exact = true;
         }
+        Ok(())
     }
 
     /// Folds every pending release that is learned and whose ready-at
@@ -1343,7 +1689,7 @@ impl Model {
 
     // ---- Invariants ----
 
-    /// Every invariant, I1 to I8, in order.
+    /// Every invariant, I1 to I8 and F1 to F4, in order.
     pub fn check(&self) -> Result<(), Violation> {
         self.check_i1()?;
         self.check_i2()?;
@@ -1352,7 +1698,11 @@ impl Model {
         self.check_i5()?;
         self.check_i6()?;
         self.check_i7()?;
-        self.check_i8()
+        self.check_i8()?;
+        self.check_f1()?;
+        self.check_f2()?;
+        self.check_f3()?;
+        self.check_f4()
     }
 
     /// I1: completed never decreases (over the last operation's events),
@@ -1596,6 +1946,88 @@ impl Model {
     }
 }
 
+// ---- A failed command buffer (design/030, step g1) ----
+
+/// F`n` does not hold.
+fn violation_f(n: u8, what: String) -> Result<(), Violation> {
+    violation(100 + n, format!("F{n}: {what}"))
+}
+
+impl Model {
+    /// F1: while a failure is latched, completed does not move and no
+    /// event reads the pool.
+    pub fn check_f1(&self) -> Result<(), Violation> {
+        if self.failure().is_none() {
+            return Ok(());
+        }
+        let completed = self.completed();
+        if self.frozen != Some(completed) {
+            return violation_f(
+                1,
+                format!("completed {completed:?}, frozen at {:?}", self.frozen),
+            );
+        }
+        let after = self.before_failure.unwrap_or(0);
+        for e in &self.events[after..] {
+            if let Event::Read { what, .. } = e {
+                return violation_f(1, format!("{what:?} read after a failure was seen"));
+            }
+        }
+        Ok(())
+    }
+
+    /// F2: a reset is made only with every command buffer in flight
+    /// finished, and leaves completed at issued.
+    pub fn check_f2(&self) -> Result<(), Violation> {
+        for r in &self.resets {
+            if !r.running.is_empty() || r.after != r.issued {
+                return violation_f(
+                    2,
+                    format!(
+                        "a reset at issued {:?} left completed {:?}, with {:?} running",
+                        r.issued, r.after, r.running
+                    ),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// F3: after a reset no earlier raster id is held, and no id is issued
+    /// twice.
+    pub fn check_f3(&self) -> Result<(), Violation> {
+        if self.rasters.len() != self.ids as usize {
+            return violation_f(
+                3,
+                format!(
+                    "{} ids issued, the next is {}",
+                    self.ids,
+                    self.rasters.len()
+                ),
+            );
+        }
+        let before = self.resets.last().map_or(0, |r| r.ids as usize);
+        if let Some(id) = self.rasters[..before].iter().position(Option::is_some) {
+            return violation_f(3, format!("raster {id} held after a reset"));
+        }
+        Ok(())
+    }
+
+    /// F4: a value is lost from the failure on, and stays so after a
+    /// reset.
+    pub fn check_f4(&self) -> Result<(), Violation> {
+        let failed = self.frozen.map(|completed| (completed, self.issued()));
+        let resets = self.resets.iter().map(|r| (r.completed, r.issued));
+        for (completed, issued) in resets.chain(failed) {
+            let mut lost = (completed.get() + 1..=issued.get()).map(TimelineValue::new);
+            if let Some(v) = lost.find(|&v| !self.is_lost(v)) {
+                return violation_f(4, format!("{v:?} not lost, of {completed:?} to {issued:?}"));
+            }
+        }
+        Ok(())
+    }
+}
+
 // ---- Early flushes (design/019, step f1) ----
 
 impl Model {
@@ -1622,13 +2054,23 @@ impl Model {
     ///
     /// On an empty queue, or at a command buffer that finished in error.
     pub fn early_flush(&mut self) -> Early {
+        let flushed = self.try_early_flush();
+        self.or_panic(flushed)
+    }
+
+    /// [`Self::early_flush`], a failed command buffer an error.
+    ///
+    /// # Panics
+    ///
+    /// On an empty queue.
+    pub fn try_early_flush(&mut self) -> Result<Early, Error> {
         assert!(
             !self.queue.is_empty(),
             "internal error: an early flush with nothing queued"
         );
         self.begin();
         let tally = self.timeline.waits();
-        let completed = self.poll_logged();
+        let completed = self.poll_logged()?;
         let k = self.group_made;
         let set_free = k < EARLY_SETS
             && !self.early_held[k]
@@ -1636,14 +2078,14 @@ impl Model {
         let compact = self.render_may_compact();
         if self.group_deferred || !set_free || (compact && self.compaction_would_wait(completed)) {
             self.group_deferred = true;
-            return Early::Deferred;
+            return Ok(Early::Deferred);
         }
         let mut encoded = Encoded {
             early: Some(k),
             ..Encoded::default()
         };
         if compact {
-            encoded.compacts = self.encode_compaction();
+            encoded.compacts = self.encode_compaction()?;
         }
         self.events.push(Event::Write {
             what: Guarded::Staging(STAGING_SETS + k),
@@ -1657,7 +2099,7 @@ impl Model {
             value,
             tally_waits: self.timeline.waits() - tally,
         });
-        Early::Made(value)
+        Ok(Early::Made(value))
     }
 
     /// Whether a compaction is due and encoding it now would wait, at
@@ -1857,13 +2299,24 @@ impl Model {
     ///
     /// At a command buffer that finished in error.
     pub fn render_as(&mut self, kind: RenderKind, damaged: bool, grow: bool) -> Rendered {
+        let rendered = self.try_render_as(kind, damaged, grow);
+        self.or_panic(rendered)
+    }
+
+    /// [`Self::render_as`], a failed command buffer an error.
+    pub fn try_render_as(
+        &mut self,
+        kind: RenderKind,
+        damaged: bool,
+        grow: bool,
+    ) -> Result<Rendered, Error> {
         self.begin();
         let blocking = self.timeline.blocking_waits();
-        let completed = self.poll_logged();
+        let completed = self.poll_logged()?;
         let compact = self.render_may_compact();
-        let taken = damaged.then(|| self.take_set(completed));
+        let taken = damaged.then(|| self.take_set(completed)).transpose()?;
         let value = if let Some(taken) = taken {
-            let encoded = self.encode_flush(grow, compact);
+            let encoded = self.encode_flush(grow, compact)?;
             let value = self.commit(encoded);
             self.close_group();
             self.record_set(taken, value);
@@ -1872,11 +2325,11 @@ impl Model {
                 self.target = value;
             }
             if kind == RenderKind::Waited {
-                self.wait_slots();
+                self.wait_slots()?;
             }
             Some(value)
         } else {
-            self.flush_alone(grow, compact);
+            self.flush_alone(grow, compact)?;
             None
         };
 
@@ -1911,7 +2364,7 @@ impl Model {
             .filter(|&b| b > completed)
             .collect();
         earlier.sort_unstable();
-        Rendered { value, earlier }
+        Ok(Rendered { value, earlier })
     }
 
     /// Frees the set the next render with a damaged tile writes, at
@@ -1920,13 +2373,13 @@ impl Model {
     /// waiting for it. A later one takes the next set of the frame's
     /// slot, which that reclaim freed, or past [`FRAME_SETS`] renders the
     /// frame's own oldest set, after waiting for the render that wrote it.
-    fn take_set(&mut self, completed: TimelineValue) -> TakenSet {
+    fn take_set(&mut self, completed: TimelineValue) -> Result<TakenSet, Error> {
         let open = self.open.unwrap_or_default();
         let (slot, set, reused, blocked) = match open.slot {
             Some(slot) => {
                 let set = open.renders % FRAME_SETS;
                 let reused = (open.renders >= FRAME_SETS).then(|| self.sets[slot][set]);
-                (slot, set, reused, self.reclaim(slot, reused))
+                (slot, set, reused, self.reclaim(slot, reused)?)
             }
             None => {
                 let slot = (0..FRAME_SLOTS)
@@ -1936,17 +2389,18 @@ impl Model {
                             .min_by_key(|&i| self.frames[i])
                             .expect("at least one frame slot")
                     });
-                let busy_until = self.frames[slot].take();
-                (slot, 0, None, self.reclaim(slot, busy_until))
+                let blocked = self.reclaim(slot, self.frames[slot])?;
+                self.frames[slot] = None;
+                (slot, 0, None, blocked)
             }
         };
-        TakenSet {
+        Ok(TakenSet {
             slot,
             set,
             reused,
             blocked,
             completed: self.timeline.completed(),
-        }
+        })
     }
 
     /// Records the write of `taken` by the render of `value`, and its
@@ -1991,8 +2445,15 @@ impl Model {
     ///
     /// At a command buffer that finished in error.
     pub fn wait_all(&mut self) {
+        let waited = self.try_wait_all();
+        self.or_panic(waited);
+    }
+
+    /// [`Self::wait_all`], a failed command buffer an error.
+    pub fn try_wait_all(&mut self) -> Result<(), Error> {
         self.begin();
-        self.wait_slots();
+        self.timeline.check()?;
+        self.wait_slots()
     }
 
     /// The log of the last frame begun: readable after its close, until
@@ -2206,5 +2667,202 @@ mod tests {
         assert_eq!((m.issued(), m.timeline().waits()), (v(2), 0));
         assert_eq!(m.frames(), [Some(v(2)), None]);
         m.check().unwrap();
+    }
+
+    /// A clock that finishes nothing: `step` passes at each call.
+    fn idle(step: Duration) -> impl FnMut(&mut ScriptedQueue) -> Duration {
+        let mut now = Duration::ZERO;
+        move |_| {
+            now += step;
+            now
+        }
+    }
+
+    /// The first failure stays latched: polls and waits after it look at
+    /// nothing, completed stays, and a value committed later is lost too.
+    /// After the reset completed is issued, the lost values stay lost, and
+    /// a later value is not.
+    ///
+    /// Wrong models caught: completed advanced past the failed command
+    /// buffer; a second failure replacing the first; the lost ranges
+    /// forgotten at the reset; a value of a later commit taken for lost.
+    #[test]
+    fn a_failure_is_latched_until_a_reset() {
+        let mut t = Timeline::new(ScriptedQueue::new());
+        let commit = |t: &mut Timeline<ScriptedQueue>| {
+            let ticket = t.source_mut().ticket();
+            t.commit(ticket)
+        };
+        for _ in 0..3 {
+            commit(&mut t);
+        }
+        t.source_mut().finish(1).unwrap();
+        t.source_mut().fail(2, "boom").unwrap();
+        t.source_mut().fail(3, "bang").unwrap();
+        assert_eq!(t.failure(), None);
+        assert_eq!(t.try_poll(), Err(Error::GpuFailed));
+        let failure = Failure {
+            value: Some(v(2)),
+            error: "boom".to_owned(),
+        };
+        assert_eq!(t.failure(), Some(&failure));
+        assert_eq!(t.try_wait_until(v(1)), Err(Error::GpuFailed));
+        assert_eq!((t.completed(), t.waits()), (v(1), 0));
+        assert_eq!(commit(&mut t), v(4));
+        let lost =
+            |t: &Timeline<ScriptedQueue>| (1..=5).map(|n| t.is_lost(v(n))).collect::<Vec<_>>();
+        assert_eq!(lost(&t), [false, true, true, true, false]);
+
+        assert_eq!(t.reset(), Err(Error::GpuFailed), "4 still runs");
+        assert_eq!(t.failure(), Some(&failure));
+        t.source_mut().finish(4).unwrap();
+        assert_eq!(t.reset(), Ok(()));
+        assert_eq!((t.failure(), t.completed()), (None, v(4)));
+        assert_eq!(t.in_flight().count(), 0);
+        assert_eq!(commit(&mut t), v(5));
+        assert_eq!(lost(&t), [false, true, true, true, false]);
+        assert!(t.try_wait_until(v(5)).unwrap());
+        assert_eq!(t.reset(), Ok(()), "nothing latched");
+        assert!(!t.is_lost(v(5)));
+    }
+
+    /// A failure of a command buffer without a value loses what is above
+    /// completed, which may be nothing.
+    #[test]
+    fn a_failure_without_a_value_is_latched_too() {
+        let mut t = Timeline::new(ScriptedQueue::new());
+        assert_eq!(t.latch(None, "boom".to_owned()), Error::GpuFailed);
+        assert_eq!(t.failure().and_then(|f| f.value), None);
+        assert_eq!(t.try_poll(), Err(Error::GpuFailed));
+        assert_eq!(t.reset(), Ok(()));
+        assert_eq!((t.try_poll(), t.is_lost(v(0))), (Ok(v(0)), false));
+    }
+
+    /// The wait for the work in flight returns once it has finished, in
+    /// error or not, looks once more at the limit, and past it changes
+    /// nothing, so that a second call can succeed.
+    ///
+    /// Wrong models caught: the wait ending at the first command buffer
+    /// that finished; no look after the last sleep.
+    #[test]
+    fn a_recovery_waits_up_to_the_limit() {
+        let mut m = Model::new();
+        m.queue(1);
+        let a = m.render(true, false);
+        let b = m.render(true, false);
+        m.fail(a, "boom").unwrap();
+        assert_eq!(m.try_poll(), Err(Error::GpuFailed));
+        let before = m.clone();
+        let half = RECOVER_LIMIT / 2;
+        assert_eq!(m.recover(idle(half)), Err(Error::GpuFailed));
+        m.check().unwrap();
+        assert_eq!(format!("{m:?}"), format!("{before:?}"));
+
+        let mut now = Duration::ZERO;
+        let finishing = |q: &mut ScriptedQueue| {
+            now += half;
+            if now >= RECOVER_LIMIT {
+                q.finish(b.get()).unwrap();
+            }
+            now
+        };
+        assert_eq!(m.recover(finishing), Ok(()));
+        m.check().unwrap();
+        assert_eq!((m.completed(), m.failure()), (b, None));
+        assert_eq!(m.recover(|_| unreachable!("nothing to wait for")), Ok(()));
+        assert_eq!(m.resets().len(), 1);
+    }
+
+    /// Every operation met by a failure reports it and reads nothing; a
+    /// release goes on. After the recovery the ids held are unknown, the
+    /// next id is a new one, and the renderer renders.
+    ///
+    /// Wrong models caught: a pool learned after the failure; the ids
+    /// starting again; a raster still held after the reset; the queue or
+    /// the open frame kept.
+    #[test]
+    fn a_failed_model_reports_and_recovers() {
+        let mut m = Model::new();
+        let a = m.queue(10);
+        let b = m.queue(4);
+        let first = m.render(true, false);
+        let c = m.queue(3);
+        m.begin_frame();
+        m.fail(first, "boom").unwrap();
+        assert_eq!(m.release(a), Ok(()), "the failure seen here");
+        m.check().unwrap();
+        assert!(m.failure().is_some());
+        assert_eq!(m.release(c), Ok(()), "a queued fill");
+        let failed = Err(Error::GpuFailed);
+        assert_eq!(m.raster_value(b), failed);
+        assert_eq!(m.ready_at(b).map(|_| 0), failed);
+        assert_eq!(m.try_queue(1).map(|_| 0), failed);
+        assert_eq!(m.try_flush(false).map(|_| 0), failed);
+        assert_eq!(m.try_wait_all().map(|()| 0), failed);
+        for kind in [RenderKind::Image, RenderKind::InPlace, RenderKind::Waited] {
+            for damaged in [true, false] {
+                let rendered = m.try_render_as(kind, damaged, false);
+                assert_eq!(rendered.map(|_| 0), failed, "{kind:?}");
+                m.check().unwrap();
+            }
+        }
+        assert_eq!(m.issued(), first, "nothing committed");
+
+        m.recover(idle(RECOVER_LIMIT)).unwrap();
+        m.check().unwrap();
+        assert!(m.is_lost(first) && !m.frame_open());
+        assert_eq!((m.queued_fills(), m.slots().len()), (0, 0));
+        assert!(matches!(
+            m.release(b),
+            Err(Error::UnknownRaster { raster, .. }) if raster == b
+        ));
+        let d = m.queue(5);
+        assert_eq!(d, RasterId(c.0 + 1));
+        let next = m.render(false, false);
+        assert_eq!(m.raster_value(d), Ok(5));
+        assert!(next > first && !m.is_lost(next));
+        m.check().unwrap();
+    }
+
+    /// A failure first seen at each place an operation waits, with a
+    /// staging set, a compaction or a frame slot half taken, leaves a
+    /// model that recovers.
+    #[test]
+    fn a_failure_at_any_value_recovers() {
+        for failing in 1..=6 {
+            let mut m = Model::new();
+            let mut held = Vec::new();
+            for n in 0..8u64 {
+                if let Ok(id) = m.try_queue(n + 1) {
+                    held.push(id);
+                }
+                if m.issued().get() >= failing {
+                    // Refused once finished, by the operation before.
+                    let _ = m.fail(v(failing), "boom");
+                }
+                let kind = match n % 3 {
+                    0 => RenderKind::InPlace,
+                    1 => RenderKind::Image,
+                    _ => RenderKind::Waited,
+                };
+                let _ = m.try_render_as(kind, true, n == 4);
+                m.check().unwrap();
+                if n % 2 == 1
+                    && let Some(id) = held.pop()
+                {
+                    m.release(id).unwrap();
+                    m.check().unwrap();
+                }
+            }
+            assert_eq!(m.try_flush(false).is_err(), m.failure().is_some());
+            for value in m.unfinished() {
+                m.finish(value).unwrap();
+            }
+            m.recover(idle(RECOVER_LIMIT)).unwrap();
+            m.check().unwrap();
+            let id = m.queue(7);
+            assert_eq!(m.raster_value(id), Ok(7));
+            m.check().unwrap();
+        }
     }
 }

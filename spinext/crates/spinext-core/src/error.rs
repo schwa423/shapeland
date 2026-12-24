@@ -53,9 +53,10 @@ pub enum Refusal {
     Budget,
 }
 
-/// Every error the specification defines. An error in preparing or
-/// rasterizing a fill fails that fill; an error in a frame fails the whole
-/// frame and leaves the target unchanged (R7).
+/// Every error the specification defines, and [`Error::GpuFailed`], which
+/// it does not. An error in preparing or rasterizing a fill fails that
+/// fill; an error in a frame fails the whole frame and leaves the target
+/// unchanged (R7).
 ///
 /// Indices name positions in the input: `command` in a path's command
 /// list, `instance` in a frame's instance list, `index` in its damage
@@ -335,6 +336,11 @@ pub enum Error {
         /// The image.
         image: ImageId,
     },
+    /// design/030: a batch of the renderer's work on the GPU ended in
+    /// error, in this call or before it. The call that meets the failure
+    /// and every later one that would commit work or read what the GPU
+    /// wrote return this, and no byte the GPU wrote is read.
+    GpuFailed,
 }
 
 impl fmt::Display for PathGrammarError {
@@ -503,6 +509,9 @@ impl fmt::Display for Error {
                 "paint {paint} refers to image {}, which the render writes (R7)",
                 image.0
             ),
+            Self::GpuFailed => {
+                f.write_str("the GPU ended the renderer's work in error (design/030)")
+            }
         }
     }
 }
