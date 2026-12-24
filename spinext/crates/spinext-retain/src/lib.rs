@@ -20,6 +20,7 @@
 //! [`Preparer`]: spinext_core::Preparer
 //! [`Renderer::rasterize_all`]: spinext_core::Renderer::rasterize_all
 
+mod flat_map;
 mod hasher;
 mod layer;
 

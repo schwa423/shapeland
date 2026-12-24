@@ -17,6 +17,7 @@ use spinext_core::{
 };
 
 use crate::WordBuild;
+use crate::flat_map::FlatMap;
 
 /// A request's result: the index of its key in the frame's list of
 /// distinct keys, resolved to a [`RasterId`] at [`Layer::commit`].
@@ -44,15 +45,12 @@ pub enum Make {
     PlacedChecked(FlatRef, CheckedPlaced),
 }
 
-/// The flat paths a layer holds, keyed by (path, the level's bits).
-type FlatMap = BTreeMap<(u64, u64), (FlatId, FlatFigures)>;
-
 /// design/017: the layer's flat map and the frame's pending uploads,
 /// lent to a miss closure of [`Layer::request_with`].
 pub struct Flats<'a> {
     /// The flats the layer holds at the frame's level: the kept level's
     /// map when the frame returns to it, else the current level's.
-    held: &'a FlatMap,
+    held: &'a mut FlatMap,
     /// The frame's pending uploads in request order: the caller's path
     /// and the validated path with its figures.
     uploads: &'a mut Vec<(u64, CheckedFlat)>,
@@ -117,7 +115,7 @@ impl Flats<'_> {
     /// Panics in a frame without [`Layer::begin_frame`].
     fn find(&mut self, path: u64) -> Option<(FlatRef, FlatFigures)> {
         let level = self.level();
-        if let Some(&(id, figures)) = self.held.get(&(path, level.to_bits())) {
+        if let Some((id, figures)) = self.held.find((path, level.to_bits())) {
             return Some(self.give(FlatRef::Held(id), figures));
         }
         if let Some(&i) = self.upload_index.get(&path) {
@@ -302,8 +300,8 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
             upload_index: HashMap::with_hasher(WordBuild),
             pending_level: None,
             retirees: Vec::new(),
-            flats: BTreeMap::new(),
-            kept_flats: BTreeMap::new(),
+            flats: FlatMap::default(),
+            kept_flats: FlatMap::default(),
             flat_segments: BTreeMap::new(),
             flat_bytes: Ok(0),
             kept_bytes: Ok(0),
@@ -441,17 +439,15 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
                 self.kept_bytes = mem::replace(&mut self.flat_bytes, Ok(0));
                 self.kept_level = self.level;
             } else {
-                self.flat_retirees.extend(
-                    mem::take(&mut self.flats)
-                        .into_values()
-                        .map(|(id, _)| (id, tag)),
-                );
+                self.flat_retirees
+                    .extend(mem::take(&mut self.flats).into_ids().map(|id| (id, tag)));
                 self.flat_segments.clear();
                 self.flat_bytes = Ok(0);
             }
             self.level = Some(level);
         }
         if let Some(level) = self.pending_level {
+            self.flats.reserve(uploaded.len());
             for ((path, checked), &id) in self.uploads.iter().zip(uploaded) {
                 let (path, figures) = (*path, *checked.figures());
                 self.flats.insert((path, level.to_bits()), (id, figures));
@@ -466,7 +462,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
     /// the last issued value, and leaves no kept level.
     fn retire_kept(&mut self) {
         let tag = self.issued;
-        for (id, _) in mem::take(&mut self.kept_flats).into_values() {
+        for id in mem::take(&mut self.kept_flats).into_ids() {
             self.flat_segments.remove(&id);
             self.flat_retirees.push((id, tag));
         }
@@ -554,8 +550,8 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
                     Some(&(id, v)) => Source::Held(id, v),
                     None => {
                         let held = match self.kept_level {
-                            Some(k) if self.pending_level == Some(k) => &self.kept_flats,
-                            _ => &self.flats,
+                            Some(k) if self.pending_level == Some(k) => &mut self.kept_flats,
+                            _ => &mut self.flats,
                         };
                         let mut flats = Flats {
                             held,
@@ -766,15 +762,8 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
     /// level becomes `None` and there is no kept level. Levels kept stays
     /// as set.
     pub fn take_all_flats(&mut self) -> Vec<FlatId> {
-        let mut out: Vec<FlatId> = mem::take(&mut self.flats)
-            .into_values()
-            .map(|(id, _)| id)
-            .collect();
-        out.extend(
-            mem::take(&mut self.kept_flats)
-                .into_values()
-                .map(|(id, _)| id),
-        );
+        let mut out: Vec<FlatId> = mem::take(&mut self.flats).into_ids().collect();
+        out.extend(mem::take(&mut self.kept_flats).into_ids());
         out.extend(self.flat_retirees.drain(..).map(|(id, _)| id));
         self.flat_segments.clear();
         self.flat_bytes = Ok(0);
@@ -1629,5 +1618,71 @@ mod kept_level_tests {
             }
         }
         assert!(swaps > 50, "{swaps} swaps");
+    }
+
+    /// Asks for `paths` in a frame at `norm`, each under a raster key not
+    /// held, and returns the searches of the flat maps that took. The
+    /// frame is left open.
+    fn searches_of(layer: &mut Layer<u32>, key: &mut u32, norm: f64, paths: &[u64]) -> usize {
+        let before = layer.flats.searches + layer.kept_flats.searches;
+        layer.begin_frame(norm);
+        for &path in paths {
+            *key += 1;
+            layer
+                .request_with(*key, |_, flats| {
+                    let (f, _) = flats.request_flat(path, |level| {
+                        flatten(&path_of(path), FillRule::NonZero, level)
+                    })?;
+                    Ok::<_, Error>((Make::Placed(f, UNIT), ()))
+                })
+                .expect("the request succeeds");
+        }
+        layer.flats.searches + layer.kept_flats.searches - before
+    }
+
+    /// The order a level's flats were last asked for in outlasts a time as
+    /// the kept level, frames whose requests all miss it included; and an
+    /// abandoned frame costs the next one two searches, where it began
+    /// and where the abandoned one stopped, and the one after none.
+    #[test]
+    fn the_order_outlasts_a_swap_and_an_abandoned_frame() {
+        const PATHS: [u64; 6] = [3, 0, 5, 1, 4, 2];
+        let mut r = Stub::default();
+        let mut layer: Layer<u32> = Layer::new();
+        layer.set_levels_kept(2);
+        let mut key = 0;
+        // (norm, searches): a cold level searches for every path; the
+        // next frame there for its first path, which follows nothing; the
+        // one after for its first path, which follows the last entry.
+        for (step, (norm, want)) in [
+            (1.0, 6),
+            (1.0, 1),
+            (1.0, 1),
+            (1.0, 0),
+            // A cold level, asked for in the map of the level left.
+            (8.0, 6),
+            (8.0, 1),
+            // Back to the first level, then to the second.
+            (1.0, 0),
+            (1.0, 0),
+            (8.0, 1),
+            (8.0, 0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let got = searches_of(&mut layer, &mut key, norm, &PATHS);
+            assert_eq!(got, want, "step {step}");
+            layer.commit_flat(&mut r).expect("commits");
+            assert_eq!(layer.level(), Some(norm), "step {step}");
+            check(&layer, &r, &format!("step {step}"));
+        }
+        assert_eq!(searches_of(&mut layer, &mut key, 8.0, &PATHS[..3]), 0);
+        layer.abandon();
+        check(&layer, &r, "abandoned");
+        for want in [2, 0] {
+            assert_eq!(searches_of(&mut layer, &mut key, 8.0, &PATHS), want);
+            layer.commit_flat(&mut r).expect("commits");
+        }
     }
 }
