@@ -182,7 +182,7 @@ item when he has gone over it. He may undo any of them.
       rotation. Five questions, each with a pick, at its end. Nothing is
       built before he approves; speed is not measured.
 
-- [ ] **Per-tile's three open points** (`research/spinext-per-tile-open-points.md`).
+- [ ] **Per-tile's three open points** (`research/spinext-per-tile-open-points.md`). **Points 1 and 2 decided 2026-12-24 (D-139, D-140); 3 is open.**
       The new rule's 4% on Paris 2048 looks like the GPU lowering its own
       clock because the rule gives it less to do. **Confirmed on 2026-12-23
       in a second set of recordings, by a rule fixed beforehand** (the

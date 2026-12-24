@@ -2026,3 +2026,17 @@ again with the GPU kept busy. The new rule stays a candidate; whether
 per-tile replaces the present path is still open, with the points on memory
 and on the slow frame in pans
 (`research/spinext-per-tile-open-points.md`, sections 2 and 3).
+
+## D-140 — Per-tile: full buffers grow by a quarter (2026-12-24)
+
+Josh chose to let per-tile's two pool buffers grow by a quarter instead of
+doubling, knowing that by calculation Paris at 1280 x 800 falls to 1.02 of
+the present pool's memory and Tiger crossing a detail level at 2048 x 2048
+to 1.71, over the 1.25 agreed, as an exception, and that the first frames
+copy up to three times as much, which is not timed. Before the exception is
+final, the bound on a shape's tiles is counted against what is used.
+
+Tightening that bound as well (about ten lines, 1.31 at best on that row) is
+kept as a later option (OQ-83). Whether coverage can be stored in fewer
+bytes, and how other renderers' memory compares, is studied without hurry
+(`research/spinext-coverage-storage.md`).

@@ -1062,3 +1062,9 @@ section.
 - **OQ-82 — Is the first preparation worth tuning any more (design/033)?** It
   draws only the `bench` group, refused shapes and clipped ones today. Status:
   **Open**; blocks nothing.
+- **OQ-83 — A tighter bound on the tiles a shape needs (per-tile).** Raised by
+  D-140. Shapes the GPU places are given 4 blocks a subpath plus 4 for each 16
+  pixels of an upper bound of their outline. About ten lines would tighten it;
+  the worst test row reaches 1.31 of today's memory at best
+  (`research/spinext-per-tile-open-points.md`, section 2). Later, if the
+  exception of D-140 proves to hurt.
