@@ -903,9 +903,13 @@ section.
   Measured 2026-12-23 (`spinext/reports/effects-probe.md`, one Apple
   GPU): (B) is 13% faster on a blur's first frame and 27% on a full
   redraw at sigma 10, slower when only a part changes, and nearly 6
-  times slower at sigma 80, so its case is memory more than time. Status:
-  **Open**; revisit once `Blur` works in the demo (design/022 step e6),
-  and with OQ-67.
+  times slower at sigma 80, so its case is memory more than time.
+  Studied 2026-12-23 (`research/spinext-blur-small-input.md`): drawing
+  small loses light wherever two shapes share a large texel, and finer
+  drawing only lessens that. Proposed in its place: draw at full size and
+  store only the sums of 2 × 2 or 4 × 4 pixels, about 3.3 MB in place of
+  18.8 for a full-screen blur, with 0 to 4% less time. Status: **Open**;
+  a probe with fixed limits is described there; looked at with OQ-67.
 - **OQ-61 — Other sources of coverage than paths (Josh, 2026-12-22).**
   The per-tile path (design/023) turns every instance into coverage
   bytes, tile by tile, before a blend that does not ask where they came
