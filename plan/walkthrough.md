@@ -171,13 +171,13 @@ item when he has gone over it. He may undo any of them.
 
 ## Waiting for him
 
-- [ ] **design/028, images from outside** (`design/028-images-from-outside.md`,
+- [ ] **design/028, images from outside: questions 1, 2, 4 answered (D-145, D-147), 3 is open** (`design/028-images-from-outside.md`,
       reviewed twice): a producer hands over an image with a ready point
       and gets it back when Spinext is done; the queue never waits. Four
       questions, each with a pick. It asks for one exception to
       design/024's prediction that an image copy takes one dispatch.
 
-- [ ] **design/029, paints** (`design/029-paints.md`, reviewed twice):
+- [x] **design/029, paints: approved 2026-12-24 (D-146)** (`design/029-paints.md`, reviewed twice):
       linear and radial gradients, and images at any position, scale and
       rotation. Five questions, each with a pick, at its end. Nothing is
       built before he approves; speed is not measured.

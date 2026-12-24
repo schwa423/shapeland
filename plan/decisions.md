@@ -2105,3 +2105,18 @@ protected files its section "What approval covers" names and no others
 (shown to Josh as a table before the answer). The speed probe comes first
 and returns to Josh if a gradient pixel costs over 1.5 flat ones; the new
 text of the pixel rules is shown before anything merges.
+
+## D-147 — Images from outside: the caller waits on the CPU; order is kept (2026-12-24)
+
+design/028, questions 1 and 2, option (a) of each, both open to a later
+change:
+
+- **Who waits:** the caller, on the CPU, before a frame's content is fixed,
+  with that moment pushed as late as possible. Josh expects the likely
+  destination to be (c): the CPU now, the GPU later for trusted producers
+  (OQ-72).
+- **Late content:** order is kept. The long-term shape Josh has in mind is
+  a queue for each layer, of pairs of image and fence, from which the
+  newest ready image is taken, as Fuchsia's display coordinator does
+  (`display/drivers/coordinator/layer.cc`,
+  `Layer::ActivateLatestReadyImage`). Not built now (OQ-86).

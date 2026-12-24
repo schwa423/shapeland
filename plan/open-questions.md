@@ -1078,3 +1078,13 @@ section.
   crawl when content moves, and survives opacity and soft edges.
   `research/spinext-dither.md`; findings: `research/spinext-dither-findings.md`
   (blue noise from a 4 KB table at the paint, tied to the paint, first).
+- **OQ-86 — A queue of images for each layer.** Raised by D-147. Fuchsia's
+  display coordinator keeps, for each layer, the images waiting with their
+  fences and takes the newest ready one. Where such a queue lives here (the
+  layer above the renderer, or a higher API), and how a content that must
+  change together with others (a resize) is kept in step, is open.
+- **OQ-87 — Who makes reduced copies of an image** (design/029, D-143): the
+  application, a higher-level API with copies made when needed, or some day
+  the renderer.
+- **OQ-88 — Which further paint kinds come first** (design/029): sweep, and
+  the others left out.
