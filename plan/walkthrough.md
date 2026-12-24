@@ -152,6 +152,14 @@ item when he has gone over it. He may undo any of them.
       get slower. The comparison is queued (`i5-plain`, about 50
       minutes); two more, for images themselves, need small additions.
 
+- [ ] **What counts towards the effects' memory limit** (e6, 2026-12-23):
+      working memory of the blur and the rounding of images count; hidden
+      things give theirs up first. Follows design/022's text; the first
+      ruling had left working memory out.
+- [ ] **Tracer, fast CPU renderer** (tr5, 2026-12-23): the parts of one very
+      large fill that threads share get no slice each, only a count, to stay
+      within 300 slices a frame.
+
 ## Waiting for him
 
 - [ ] **design/028, images from outside** (`design/028-images-from-outside.md`,

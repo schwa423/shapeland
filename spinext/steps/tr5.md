@@ -22,3 +22,16 @@ sites as `tr2-sites.md` lists them for the other crates.
 A timing run holds the machine: **no cargo, no rustc, no GPU, no app.** Tests
 come from another agent than the implementation (D-19). Tests and outline go
 to the scratch directory `tr5-t`.
+
+## Rulings after the tests were written (2026-12-23)
+
+- **Ranges inside one large fill get no slice of their own**: they would
+  grow with the number of large fills and could pass 300 a frame. The
+  argument `shared` counts such fills. The first "Must pass" item reads: a
+  batch slice a range that a call hands out over fills or tile rows.
+- The names `simd_...`, one range a leaf of rayon's splitting, one track name
+  for all workers, and an own override of `rasterize_all` with the same body
+  stand as the tests have them.
+- **Memory:** a worker's buffer is made when it first records, not when it
+  starts, if the tracer's interface allows that without a change; else it is
+  reported, and nothing in `spinext-trace` changes here.
