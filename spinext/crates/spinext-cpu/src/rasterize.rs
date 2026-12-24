@@ -4,8 +4,6 @@
 //! Rasterization (SPEC section 4): from prepared segments to the raster
 //! value of R29.
 
-use core::cmp::Ordering;
-
 use spinext_core::limits::SUBPIXELS_PER_PIXEL;
 use spinext_core::{RasterValue, Segment};
 
@@ -14,174 +12,148 @@ use crate::arith::{floor_div, rhu};
 /// Subpixels per pixel (R2), widened for the i64 arithmetic below.
 const SUB: i64 = SUBPIXELS_PER_PIXEL as i64;
 
-/// A cut point of a segment (R24) with its parameter t = num / den,
-/// den > 0.
+/// A band piece (R24): the straight line (xa, ya) → (xb, yb), ya < yb, of
+/// a segment taken downward, within one pixel row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Cut {
-    num: i64,
-    den: i64,
-    x: i64,
-    y: i64,
+struct BandPiece {
+    /// The pixel row j.
+    j: i64,
+    /// The segment's sign s: +1 if it goes down, −1 if it goes up.
+    s: i64,
+    xa: i64,
+    ya: i64,
+    xb: i64,
+    yb: i64,
 }
 
-impl Cut {
-    /// Orders two cuts of one segment by parameter, exactly: a/b against
-    /// c/d with b, d > 0 is a·d against c·b (R25). Numerators and
-    /// denominators are at most 2^21, so the products fit in i64.
-    fn cmp_param(&self, other: &Cut) -> Ordering {
-        (self.num * other.den).cmp(&(other.num * self.den))
-    }
-}
-
-/// The multiples of 32 strictly between `from` and `to`, in the order met
-/// going from `from` to `to` (R24).
-fn grid_lines_between(from: i64, to: i64) -> impl Iterator<Item = i64> {
-    let (step, first) = if to > from {
-        // Smallest multiple of 32 greater than `from`.
-        (SUB, SUB * (floor_div(from, SUB) + 1))
+/// R24: the band pieces of `segment`, by increasing row. R23: none when it
+/// is horizontal.
+fn band_pieces(segment: &Segment) -> impl Iterator<Item = BandPiece> + use<> {
+    // R24: a segment with y0 > y1 is taken as (x1, y1) → (x0, y0), s = −1.
+    let (taken, s) = if segment.y0 > segment.y1 {
+        (segment.reversed(), -1)
     } else {
-        // Largest multiple of 32 less than `from`.
-        (-SUB, SUB * floor_div(from - 1, SUB))
+        (*segment, 1)
     };
-    let mut v = first;
-    core::iter::from_fn(move || {
-        let inside = if step > 0 { v < to } else { v > to };
-        if inside {
-            let out = v;
-            v += step;
-            Some(out)
+    let (x0, y0) = (i64::from(taken.x0), i64::from(taken.y0));
+    let (x1, y1) = (i64::from(taken.x1), i64::from(taken.y1));
+    let (dx, dy) = (x1 - x0, y1 - y0);
+    // The multiples of 32, Y = 32·j, with Y < y1 and Y + 32 > y0.
+    let rows = if dy == 0 {
+        0..0
+    } else {
+        floor_div(y0, SUB)..floor_div(y1 - 1, SUB) + 1
+    };
+    // R24's x at height y. It gives x0 at y0 and x1 at y1, so the rule's
+    // two cases of xa and of xb need no test.
+    let x_at = move |y: i64| x0 + rhu(dx * (y - y0), dy);
+    rows.map(move |j| {
+        let ya = y0.max(SUB * j);
+        let yb = y1.min(SUB * j + SUB);
+        BandPiece {
+            j,
+            s,
+            xa: x_at(ya),
+            ya,
+            xb: x_at(yb),
+            yb,
+        }
+    })
+}
+
+impl BandPiece {
+    /// R24: h = yb − ya, 1 to 32.
+    fn h(&self) -> i64 {
+        self.yb - self.ya
+    }
+
+    /// R24: xl = min(xa, xb).
+    fn xl(&self) -> i64 {
+        self.xa.min(self.xb)
+    }
+
+    /// R24: xr = max(xa, xb).
+    fn xr(&self) -> i64 {
+        self.xa.max(self.xb)
+    }
+
+    /// R24: w = xr − xl.
+    fn w(&self) -> i64 {
+        self.xr() - self.xl()
+    }
+
+    /// R25: K(c), twice the area within the band left of the line x = `c`
+    /// and right of the piece, rounded down. Within R7 the product is
+    /// below 2^47 (R8), so i64 cannot overflow.
+    fn k(&self, c: i64) -> i64 {
+        let (h, xl, xr, w) = (self.h(), self.xl(), self.xr(), self.w());
+        if c <= xl {
+            0
+        } else if c >= xr {
+            h * w + 2 * h * (c - xr)
         } else {
-            None
+            floor_div(h * (c - xl) * (c - xl), w)
         }
-    })
-}
-
-/// R24: the row cuts of a non-horizontal segment, in increasing parameter.
-fn row_cuts(s: &Segment) -> impl Iterator<Item = Cut> {
-    let (x0, y0, x1, y1) = (
-        i64::from(s.x0),
-        i64::from(s.y0),
-        i64::from(s.x1),
-        i64::from(s.y1),
-    );
-    let dy = y1 - y0;
-    let sign = dy.signum();
-    grid_lines_between(y0, y1).map(move |yy| Cut {
-        // t = (Y − y0) / (y1 − y0), with the sign moved to the numerator.
-        num: (yy - y0) * sign,
-        den: dy.abs(),
-        // R24: x = rhu(x0·(y1 − Y) + x1·(Y − y0), y1 − y0).
-        x: rhu(x0 * (y1 - yy) + x1 * (yy - y0), dy),
-        y: yy,
-    })
-}
-
-/// R24: the column cuts of a segment, in increasing parameter. None when
-/// x0 = x1.
-fn column_cuts(s: &Segment) -> impl Iterator<Item = Cut> {
-    let (x0, y0, x1, y1) = (
-        i64::from(s.x0),
-        i64::from(s.y0),
-        i64::from(s.x1),
-        i64::from(s.y1),
-    );
-    let dx = x1 - x0;
-    let sign = dx.signum();
-    // With x0 = x1 there is no multiple of 32 strictly between them.
-    grid_lines_between(x0, x1).map(move |xx| Cut {
-        // t = (X − x0) / (x1 − x0), with the sign moved to the numerator.
-        num: (xx - x0) * sign,
-        den: dx.abs(),
-        x: xx,
-        // R24: y = rhu(y0·(x1 − X) + y1·(X − x0), x1 − x0).
-        y: rhu(y0 * (x1 - xx) + y1 * (xx - x0), dx),
-    })
-}
-
-/// R24, R25: the points q_0, ..., q_{m+1} of a non-horizontal segment:
-/// its start, its cut points ordered by parameter, and its end. A row cut
-/// and a column cut with equal parameter are the lattice point (X, Y),
-/// counted once.
-fn piece_points(s: &Segment) -> Vec<(i64, i64)> {
-    let mut points = vec![(i64::from(s.x0), i64::from(s.y0))];
-    let mut rows = row_cuts(s).peekable();
-    let mut cols = column_cuts(s).peekable();
-    loop {
-        let point = match (rows.peek().copied(), cols.peek().copied()) {
-            (None, None) => break,
-            (Some(r), None) => {
-                rows.next();
-                (r.x, r.y)
-            }
-            (None, Some(c)) => {
-                cols.next();
-                (c.x, c.y)
-            }
-            (Some(r), Some(c)) => match r.cmp_param(&c) {
-                Ordering::Less => {
-                    rows.next();
-                    (r.x, r.y)
-                }
-                Ordering::Greater => {
-                    cols.next();
-                    (c.x, c.y)
-                }
-                Ordering::Equal => {
-                    // R24: the same lattice point, exact in both
-                    // coordinates: X from the column cut, Y from the row.
-                    rows.next();
-                    cols.next();
-                    (c.x, r.y)
-                }
-            },
-        };
-        points.push(point);
     }
-    points.push((i64::from(s.x1), i64::from(s.y1)));
-    points
+
+    /// R26: T(i) = K(32·i + 32) − K(32·i).
+    fn t(&self, i: i64) -> i64 {
+        self.k(SUB * i + SUB) - self.k(SUB * i)
+    }
+
+    /// R26: p = ⌊xl / 32⌋. T(i) = 0 for i < p.
+    fn p(&self) -> i64 {
+        floor_div(self.xl(), SUB)
+    }
+
+    /// R26: r = ⌈xr / 32⌉. T(i) = 64·h for i ≥ r.
+    fn r(&self) -> i64 {
+        -floor_div(-self.xr(), SUB)
+    }
+
+    /// R26: q, the column that gets the piece's cover: p if T(p) ≠ 0,
+    /// otherwise the least i > p with 64·(32·i − xl) + 1024 ≥ ⌈w / h⌉.
+    fn q(&self) -> i64 {
+        let p = self.p();
+        if self.t(p) != 0 {
+            return p;
+        }
+        let need = -floor_div(-self.w(), self.h());
+        let mut i = p + 1;
+        while 2 * SUB * (SUB * i - self.xl()) + 1024 < need {
+            i += 1;
+        }
+        i
+    }
+
+    /// R26: the piece's contributions other than (0, 0), as
+    /// (i, cover, area) by increasing column i.
+    fn contributions(self) -> impl Iterator<Item = (i64, i64, i64)> {
+        let (s, h, q) = (self.s, self.h(), self.q());
+        // Every pair left of p or right of r is (0, 0).
+        (self.p()..=self.r()).filter_map(move |i| {
+            let t = self.t(i);
+            debug_assert!((0..=2 * SUB * h).contains(&t));
+            let cover = if i == q { s * h } else { 0 };
+            let area = if i < q { -s * t } else { s * (2 * SUB * h - t) };
+            debug_assert!(area.abs() <= 2047);
+            (cover != 0 || area != 0).then_some((i, cover, area))
+        })
+    }
 }
 
-/// R26: the contribution (px, py, cover, area) of the piece
-/// (xa, ya) → (xb, yb), or `None` when ya = yb.
-fn piece_contribution((xa, ya): (i64, i64), (xb, yb): (i64, i64)) -> Option<(i64, i64, i64, i64)> {
-    if ya == yb {
-        return None;
-    }
-    // R26: px = ⌊(xa + xb) / 64⌋, py = ⌊(ya + yb) / 64⌋.
-    let px = floor_div(xa + xb, 2 * SUB);
-    let py = floor_div(ya + yb, 2 * SUB);
-    // R26: la = xa − 32·px, lb = xb − 32·px.
-    let la = xa - SUB * px;
-    let lb = xb - SUB * px;
-    debug_assert!((0..=SUB).contains(&la) && (0..=SUB).contains(&lb) && la + lb <= 63);
-    // R28: the piece stays within its row.
-    debug_assert!((SUB * py..=SUB * py + SUB).contains(&ya));
-    debug_assert!((SUB * py..=SUB * py + SUB).contains(&yb));
-    // R26: cover = yb − ya, area = cover·(la + lb).
-    let cover = yb - ya;
-    let area = cover * (la + lb);
-    Some((px, py, cover, area))
-}
-
-/// R23 to R27: adds the contributions of every piece of `s` to `value`.
-/// Returns the number of pieces (R25), those with ya = yb included; a
-/// horizontal segment has none.
-fn add_segment(value: &mut RasterValue, s: &Segment) -> u64 {
-    // R23: a horizontal segment contributes nothing.
-    if s.y0 == s.y1 {
-        return 0;
-    }
-    let points = piece_points(s);
-    // R25: pieces q_k → q_{k+1}; R27: the segment's contribution is their
-    // sum.
-    for pair in points.windows(2) {
-        if let Some((px, py, cover, area)) = piece_contribution(pair[0], pair[1]) {
+/// R27: adds the contributions of every band piece of `segment` to
+/// `value`. Returns how many it added, all other than (0, 0).
+fn add_segment(value: &mut RasterValue, segment: &Segment) -> u64 {
+    let mut count = 0;
+    for piece in band_pieces(segment) {
+        for (i, cover, area) in piece.contributions() {
             // Within R7 every pixel index is at most 2^15 in magnitude.
-            let (i, j) = (to_i32(px), to_i32(py));
-            value.add(i, j, cover, area);
+            value.add(to_i32(i), to_i32(piece.j), cover, area);
+            count += 1;
         }
     }
-    (points.len() - 1) as u64
+    count
 }
 
 fn to_i32(v: i64) -> i32 {
@@ -189,7 +161,8 @@ fn to_i32(v: i64) -> i32 {
 }
 
 /// R29: the raster value of a list of prepared segments, with the number
-/// of pieces (R25) over all segments, which `COUNTERS.md` counts.
+/// of contributions other than (0, 0) over all of them, which
+/// `COUNTERS.md` counts as `pieces`.
 pub(crate) fn raster_value_and_pieces(segments: &[Segment]) -> (RasterValue, u64) {
     let mut value = RasterValue::new();
     let mut pieces = 0;

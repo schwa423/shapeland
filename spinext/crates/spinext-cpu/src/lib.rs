@@ -40,8 +40,9 @@ struct Raster {
     /// The value's nonzero rows, ascending j, each with its entries in
     /// ascending i ([`coverage::rows`]).
     rows: Vec<(i32, Row)>,
-    /// The prepared fill's segment count and its number of pieces (R25),
-    /// recorded for `COUNTERS.md`'s per-raster counts.
+    /// The prepared fill's segment count and its number of contributions
+    /// other than (0, 0) (R26), recorded for `COUNTERS.md`'s per-raster
+    /// counts.
     segments: u64,
     pieces: u64,
 }
