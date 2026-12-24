@@ -2185,3 +2185,23 @@ any merge.
 Added the same day: Josh wants the sort-based path given one last piece of
 work, the new rule, before it is parked or removed. What becomes of it is
 decided after the side-by-side comparison.
+
+## D-152 — Frosted glass is never dropped to save time; its cost is reported (2026-12-24)
+
+Josh turned down a limit in time or area inside Spinext: it is tied to the GPU
+it was measured on, and clients should not be given wrong output. Agreed in
+its place, changing design/022 (section 1 "Allowances" and section 6
+"Fallback", as far as they limit a backdrop blur by cost): Spinext draws what
+it is asked to draw; it reports what each frosted panel costs (the area drawn
+again, and measured GPU time); the layer above decides what to ask for, and a
+compositor may hold clients it does not trust to limits of its own. Memory
+stays a hard limit, and running out is reported, not hidden. The amendment is
+written as a design of its own (design/035).
+
+## D-153 — `M-A-trimmed.svg` may become a corpus exception (2026-12-24)
+
+Under the new coverage rule this image has 83 pixels beyond the tolerance
+against resvg, where 80 are allowed (0.2% of 200 x 200). Josh approved listing
+it as an exception if our pixels are at least as close to the exact shape as
+resvg's; if they are not, it comes back to him. The two exceptions that the
+rule makes unnecessary leave the list.
