@@ -41,7 +41,7 @@ pub mod timeline;
 
 pub use color::{Color, validate_color};
 pub use damage::{TileSize, grow_damage, in_written_set};
-pub use error::{ColorSite, Error, PathGrammarError, Refusal};
+pub use error::{ColorSite, Error, OutsideRefusal, PathGrammarError, Refusal};
 pub use flat::{FlatPath, Placed, flatten, place, transform_flat, transform_point};
 pub use frame::{
     Frame, Group, GroupClip, Instance, RasterId, Rect, SurfaceSize, validate_frame,
