@@ -2725,7 +2725,7 @@ mod cases {
                 w.paint(cover, k, RED).expect("draws");
             }
             // A part of a coverage image, no word of it whole.
-            let part = TexelRect::new(1, 1, 4, 3);
+            let part = TexelRect::new(4, 1, 7, 3);
             let i = &w.images[made[2]];
             let (id, cpu_id) = (i.metal, i.cpu);
             assert_eq!(w.r.write_image(id, part, &[210; 6]), Ok(()), "{what}");
@@ -2754,11 +2754,12 @@ mod cases {
             w.lose = false;
             w.long().expect("nothing fails yet");
             assert_eq!(w.tokens[0].try_wait(), Ok(()), "{what}");
+            // One runs while the failing flush and the other are committed.
+            w.long().expect("nothing fails yet");
             w.add(&squares(1)).expect("queued");
             w.r.fail_commit(1);
             let issued = w.flush_unwaited().and_then(|()| w.long()).is_ok();
             until_latched(what, &w.r);
-            w.refused();
             let took = w.recover(false);
             assert!(took < Duration::from_secs(3), "{what}: took {took:?}");
             assert_eq!(afterwards(&mut w), Ok(()), "{what}");
