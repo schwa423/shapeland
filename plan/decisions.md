@@ -2339,3 +2339,11 @@ Beyond it, Josh wants a standard stroker of our own, of high quality and good
 speed: stroking is not part of the renderer, but it is standard vector
 graphics. Dashes can wait. A width that varies along the stroke, or a brush
 that follows an animation curve, may interest him later, not now (OQ-105).
+
+## D-164 — Code says why, not only what (2026-12-24)
+
+Josh: it is annoying when authors do not document their reasons (kurbo's inner
+joins were the occasion). New code gives the reason at each choice a reader
+would question: what was the alternative, why it lost, what would break. Some
+day everything should read like literate code; that is not an immediate goal,
+and nothing is rewritten for it now.

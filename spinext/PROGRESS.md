@@ -1329,3 +1329,4 @@ them are in the log below (search for "S2").
 - 2026-12-24 14:48 PST: p5 (Metal draws gradients: model, kernel, renderer) written, not compiled; p4 and p5 are read by a new reviewer before their first run. Kept: `maps_gpu_refusals.rs` still holds before `enable_maps`; check 16 joins `Check::ALL` with design/029's edit after the first run.
 - 2026-12-24 14:49 PST: r4 is ready for its first compile and run (`a66364d3`): the race in reading overflow words is fixed.
 - 2026-12-24 14:52 PST: Josh approved design/036 (D-163) and wants a standard stroker of our own: charter written (OQ-105). s1 and s2 start on `spinext-stroke`, writing only.
+- 2026-12-24 14:55 PST: D-164: code gives its reasons; added to the builders' shared rules.
