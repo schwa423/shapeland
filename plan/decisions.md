@@ -2040,3 +2040,21 @@ Tightening that bound as well (about ten lines, 1.31 at best on that row) is
 kept as a later option (OQ-83). Whether coverage can be stored in fewer
 bytes, and how other renderers' memory compares, is studied without hurry
 (`research/spinext-coverage-storage.md`).
+
+## D-141 — Paints placed anywhere: images, linear and radial now, sweep later (2026-12-24)
+
+design/029, question 1, option (a): six integers a paint say where in an
+image each pixel reads; linear and radial gradients are built on that,
+sweep gradients later. Josh knows that stops closer than a pixel can be
+visibly off on one or two pixels, and that a probe comes first and returns
+to him if a gradient pixel costs over 1.5 flat ones. The design's other
+questions are open, so the design as a whole is not approved yet.
+
+## D-142 — Per-tile: large shapes as a grid of pieces, counted first (2026-12-24)
+
+Josh proposed that a large shape is not cut to the guard rectangle but
+divided into coarse squares whose coverage is made when a frame first needs
+it. It is counted before anything is built (`spinext/steps/pt0q.md`);
+cutting only shapes larger than the rectangle
+(`research/spinext-per-tile-open-points.md`, section 3, a) stays as the
+fallback.
