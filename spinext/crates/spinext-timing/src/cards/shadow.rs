@@ -24,8 +24,8 @@ use std::array::from_fn;
 use std::collections::{BTreeMap, BTreeSet};
 
 use shapeland_effects::{
-    Conditions, Decisions, Entry, Limits, NodeId, SessionId, ShadowEntry, Verdict, decide, reach,
-    shadow_bounds, working_level,
+    Charge, Conditions, Decisions, Entry, Limits, NodeId, SessionId, ShadowEntry, Verdict, decide,
+    reach, shadow_bounds, working_level,
 };
 use spinext_core::limits::{MAX_PAINT_ENLARGEMENT, MAX_PAINT_ORIGIN};
 use spinext_core::{
@@ -495,7 +495,13 @@ impl Shadows {
         let seen = Seen::of(node, self.surface)?;
         Some(Entry::Shadow(ShadowEntry {
             node: node.node,
-            bytes: seen.plan.bytes(),
+            // One that no image can hold has no entry.
+            within_size: true,
+            // Closed-form: nothing is drawn again.
+            charge: Charge {
+                images: seen.plan.bytes(),
+                ..Charge::default()
+            },
         }))
     }
 
