@@ -15,7 +15,9 @@
 //! target bytes are hex strings, row-major, 4 bytes per pixel (R6).
 //!
 //! The frames with group clips (R13, R48) are in `fixtures-clip/` and
-//! load with [`frame_clip_cases`].
+//! load with [`frame_clip_cases`]. The frames with images (R49, R50) are
+//! in `fixtures-image/` and load with [`frame_image_cases`], as a type of
+//! their own.
 //!
 //! [`examples`] holds `SPEC.md` section 9 (and the examples of R18 to R20)
 //! as hand-written data taken from the specification text.
@@ -26,15 +28,18 @@ use std::sync::OnceLock;
 
 use serde::Deserialize;
 use spinext_core::{
-    Color, Error, Fill, FillRule, Frame, Group, GroupClip, Instance, Path, PathCommand,
-    PathGrammarError, Point, PreparedFill, RasterId, RasterValue, Rect, Segment, SurfaceSize,
-    Target, TileSize, Transform,
+    Color, Error, Fill, FillRule, Frame, Group, GroupClip, ImageDesc, ImageId, ImageKind, Instance,
+    Paint, Path, PathCommand, PathGrammarError, Point, PreparedFill, RasterId, RasterValue, Rect,
+    Segment, SurfaceSize, Target, TexelRect, TileSize, Transform,
 };
+
+use crate::image_scene::{ImageContent, with_images};
 
 const PREPARE_JSON: &str = include_str!("../fixtures/prepare.json");
 const RASTER_JSON: &str = include_str!("../fixtures/raster.json");
 const FRAME_JSON: &str = include_str!("../fixtures/frame.json");
 const FRAME_CLIP_JSON: &str = include_str!("../fixtures-clip/frame-clip.json");
+const FRAME_IMAGE_JSON: &str = include_str!("../fixtures-image/frame-image.json");
 
 /// A fill and what preparation must produce for it: the prepared segments
 /// (in the prototype's order, which carries no meaning, R21) or an error.
@@ -166,6 +171,38 @@ pub fn frame_clip_cases() -> &'static [FrameCase] {
                 );
                 c.convert()
             })
+            .collect()
+    })
+}
+
+/// A frame with images: a [`FrameCase`] whose frame has paints, and the
+/// images they name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FrameImageCase {
+    /// The frame, its rasters and its targets. A paint's `image` is a
+    /// placeholder, `ImageId(index)` into [`Self::images`].
+    pub case: FrameCase,
+    /// The images to make.
+    pub images: Vec<ImageContent>,
+}
+
+impl FrameImageCase {
+    /// The frame with real raster and image ids substituted.
+    pub fn frame_with(&self, rasters: &[RasterId], images: &[ImageId]) -> Frame {
+        with_images(&self.case.frame_with(rasters), images)
+    }
+}
+
+/// Every frame fixture with images (`fixtures-image/frame-image.json`),
+/// parsed once. Every case is valid under R7, some have no paint, and the
+/// cases whose names begin with `r46-`, `p7-`, `p8-` and `p9-` come in
+/// pairs, one after the other, with equal previous and expected targets.
+pub fn frame_image_cases() -> &'static [FrameImageCase] {
+    static CASES: OnceLock<Vec<FrameImageCase>> = OnceLock::new();
+    CASES.get_or_init(|| {
+        parse_file::<RawFrameImageCase>(FRAME_IMAGE_JSON)
+            .into_iter()
+            .map(RawFrameImageCase::convert)
             .collect()
     })
 }
@@ -446,6 +483,71 @@ impl RawFrameCase {
     }
 }
 
+#[derive(Deserialize)]
+struct RawImage {
+    width: u32,
+    height: u32,
+    kind: String,
+    opaque: bool,
+    texels: String,
+}
+
+#[derive(Deserialize)]
+struct RawPaint {
+    instance: u32,
+    image: u32,
+    source: [u32; 4],
+    origin: [i32; 2],
+    m: u8,
+}
+
+/// A case of `frame-image.json`: the fields of `frame-clip.json`'s, and
+/// images and paints. The file says at each image whether it is opaque;
+/// here every paint of it is.
+#[derive(Deserialize)]
+struct RawFrameImageCase {
+    #[serde(flatten)]
+    frame: RawFrameCase,
+    images: Vec<RawImage>,
+    paints: Vec<RawPaint>,
+}
+
+impl RawFrameImageCase {
+    fn convert(self) -> FrameImageCase {
+        let mut case = self.frame.convert();
+        case.frame.paints = self
+            .paints
+            .iter()
+            .map(|p| Paint {
+                instance: p.instance,
+                image: ImageId(p.image),
+                source: TexelRect::new(p.source[0], p.source[1], p.source[2], p.source[3]),
+                ax: p.origin[0],
+                ay: p.origin[1],
+                m: p.m,
+                opaque: self.images[p.image as usize].opaque,
+            })
+            .collect();
+        let images = self
+            .images
+            .iter()
+            .map(|i| {
+                let desc = ImageDesc {
+                    width: i.width,
+                    height: i.height,
+                    kind: match i.kind.as_str() {
+                        "color" => ImageKind::Color,
+                        "coverage" => ImageKind::Coverage,
+                        other => panic!("{}: unknown image kind {other:?}", case.name),
+                    },
+                };
+                ImageContent::new(desc, bytes_from_hex(&i.texels))
+            })
+            .collect();
+        FrameImageCase { case, images }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -514,6 +616,75 @@ mod tests {
             frame_cases()
                 .iter()
                 .all(|c| c.frame.groups.iter().all(|g| g.clip.is_none()))
+        );
+    }
+
+    #[test]
+    fn image_fixtures_parse() {
+        let cases = frame_image_cases();
+        assert_eq!(cases.len(), 38);
+        for c in cases {
+            let name = &c.case.name;
+            assert!(!c.case.expected.is_empty(), "{name}");
+            for (_, t) in &c.case.expected {
+                assert_eq!(t.size(), c.case.frame.size, "{name}");
+            }
+            for p in &c.case.frame.paints {
+                let d = c.images[p.image.0 as usize].desc;
+                assert!(p.source.u1 <= d.width && p.source.v1 <= d.height, "{name}");
+                assert!(
+                    (p.instance as usize) < c.case.frame.instances.len(),
+                    "{name}"
+                );
+            }
+        }
+        // Example 9.11's image and paint, as the file has them.
+        let ex = cases
+            .iter()
+            .find(|c| c.case.name == "9.11-over-nothing")
+            .unwrap();
+        assert_eq!(ex.images.len(), 1);
+        assert_eq!(ex.images[0].texel(0, 0), [200, 0, 0, 200]);
+        assert_eq!(ex.images[0].texel(1, 0), [0, 0, 100, 255]);
+        assert_eq!(
+            ex.case.frame.paints,
+            vec![Paint {
+                instance: 0,
+                image: ImageId(0),
+                source: TexelRect::new(0, 0, 2, 1),
+                ax: 0,
+                ay: 0,
+                m: 1,
+                opaque: false,
+            }]
+        );
+        // The substitution replaces raster and image ids.
+        let f = ex.frame_with(&[RasterId(40)], &[ImageId(50)]);
+        assert_eq!(
+            (f.instances[0].raster, f.paints[0].image),
+            (RasterId(40), ImageId(50))
+        );
+        // The pairs.
+        for (k, c) in cases.iter().enumerate() {
+            let paired = |c: &FrameImageCase| {
+                ["r46-", "p7-", "p8-", "p9-"]
+                    .iter()
+                    .any(|p| c.case.name.starts_with(p))
+            };
+            let before = cases[..k].iter().filter(|c| paired(c)).count();
+            if paired(c) && before.is_multiple_of(2) {
+                let other = &cases[k + 1];
+                assert!(paired(other), "{} has no partner", c.case.name);
+                assert_eq!(c.case.previous, other.case.previous);
+                assert_eq!(c.case.expected, other.case.expected);
+            }
+        }
+        // The other fixtures have no paints.
+        assert!(
+            frame_cases()
+                .iter()
+                .chain(frame_clip_cases())
+                .all(|c| c.frame.paints.is_empty())
         );
     }
 

@@ -32,6 +32,10 @@
 //! - [`demo`]: the `demo` subcommand (design/013), an interactive viewer
 //!   reached from nothing else: its view and input logic and scene table
 //!   on every host, its frame builder and window on macOS.
+//! - `meadow` (macOS): a side scroller drawn by code, a scene of the demo
+//!   and of the `game` blocks.
+//! - `cards` (macOS): cards with soft shadows and a blurred panel, a scene
+//!   of the demo (design/022, steps e5 to e7).
 //!
 //! [`state`] and [`profile`] read the machine on macOS; on other hosts
 //! every item they read is [`Unavailable`], so the crate builds and its
@@ -39,9 +43,13 @@
 
 use std::fmt;
 
+#[cfg(target_os = "macos")]
+pub mod cards;
 pub mod checksum;
 pub mod compare;
 pub mod demo;
+#[cfg(target_os = "macos")]
+pub mod meadow;
 pub mod profile;
 pub mod run;
 pub mod state;

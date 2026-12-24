@@ -590,6 +590,15 @@ section.
   Instruments, and the trace format on Android and Fuchsia (D-103).
   Update 2026-12-23: the tracer is on `spinext` and passed its replay
   (design/021); its overhead report (t6) is still to run.
+  Tried 2026-12-23 at Josh's suggestion: `xctrace` records Metal System
+  Trace and GPU counters from the command line, and exports "Compute
+  Occupancy" as text (`spinext/reports/independent-dispatches.md`). Not
+  built: a script for it, and the counter as a track in our own trace
+  (needs the paired clocks of OQ-48).
+  2026-12-23: `spinext/scripts/gpu-occupancy.sh` (D-132) prints how full
+  the GPU was for each command buffer and encoder of a run, from Apple's
+  counters; dispatches inside one encoder cannot be told apart. A track of
+  it in our own traces is still open.
 - **OQ-18 — Native damage-render cost validation.** Does the damage-region
   render actually concentrate cost on damaged area, and how large is the
   per-frame fixed cost of whole-scene CPU-side processing? Relates to
@@ -841,7 +850,8 @@ section.
   times is from memory). One more `testing` hook would place GPU stage
   slices exactly on the host timeline and test the reading of one tick
   a nanosecond. On Vulkan the counterpart would be calibrated
-  timestamps (from memory). Status: **Open**.
+  timestamps (from memory). Status: **Being built**
+  (D-129): Josh approved the hook.
 
 - **OQ-49 — When a located difference is established.** Raised by
   design/021. `trace-diff` and two sampling profiles report which
@@ -876,6 +886,8 @@ section.
   size, how the blend selects a binding, what it costs.
 - **OQ-57 — Slots when a frame issues several renders:** design/024
   section 2 proposes one slot a frame, as design/025.
+  Status: **Resolved** by design/025 (approved, D-122); the renderer's
+  part is built only when a trace or `Blur` shows the wait.
 - **OQ-58 — How a pass outside the renderer works on pool images:**
   compute over the buffer, or textures with a copy each way; decided
   with i0's figures, design/022's e1 and e2, and the first tiler run.
@@ -891,8 +903,13 @@ section.
   Measured 2026-12-23 (`spinext/reports/effects-probe.md`, one Apple
   GPU): (B) is 13% faster on a blur's first frame and 27% on a full
   redraw at sigma 10, slower when only a part changes, and nearly 6
-  times slower at sigma 80, so its case is memory more than time. Status:
-  **Open**; revisit once `Blur` works in the demo (design/022 step e6).
+  times slower at sigma 80, so its case is memory more than time.
+  Studied 2026-12-23 (`research/spinext-blur-small-input.md`): drawing
+  small loses light wherever two shapes share a large texel, and finer
+  drawing only lessens that. Proposed in its place: draw at full size and
+  store only the sums of 2 × 2 or 4 × 4 pixels, about 3.3 MB in place of
+  18.8 for a full-screen blur, with 0 to 4% less time. Status: **Open**;
+  a probe with fixed limits is described there; looked at with OQ-67.
 - **OQ-61 — Other sources of coverage than paths (Josh, 2026-12-22).**
   The per-tile path (design/023) turns every instance into coverage
   bytes, tile by tile, before a blend that does not ask where they came
@@ -919,3 +936,108 @@ section.
   pixels in a row show and ten scattered ones do not; who may raise a
   budget; budgets a GPU family. Near OQ-55, OQ-61 and SPEC section 7.
   Status: **Open**.
+- **OQ-63 — Should a path carry the fact that it has no curves?** Josh,
+  2026-12-23, on design/027: if the API lets a path say so, an on-disk
+  form can record it, an import can skip work, and the file can be more
+  compact (no command kinds to store). It fits D-121's automatic form,
+  where flattening finds the same fact: a path could arrive with it, or
+  have it found once. To settle in that amendment: where the fact lives
+  (the source path, the flattened path, or both), and whether a claim
+  from a file is trusted or checked. Status: **Open**; belongs to the
+  amendment of design/027 that D-121 asks for.
+- **OQ-60 — More staging sets, or a flush shared by a frame's
+  renders:** design/025 asks callers to queue all of a frame's fills
+  before its first render. Asked only if that rule proves hard to
+  keep. Status: **Open**.
+- **OQ-64 — Should a frame be able to wait for, or signal, work outside
+  the renderer?** Josh, 2026-12-23, on how timelines show in the public
+  API. Today a value of the renderer's timeline can be read and waited
+  for on the CPU; renders on its one queue need no barrier. Nothing lets
+  a frame name an outside value to wait for (a video decoder, another
+  process), or hands one out for others' GPU work. Flatland-like
+  composition would need both. Status: **Open**; bears on design/026.
+- **OQ-65 — Images whose texels somebody else writes.** Josh, 2026-12-23,
+  on design/024: an image should not be assumed static; a client may
+  render into it again, with another renderer. Three parts. (1) Whether
+  an image is opaque can change with what is drawn into it, so the mark
+  may belong to each frame's use of it (the paint) rather than to its
+  creation (R49 has it at creation today). (2) A frame needs a fence to
+  wait for before it reads the image, as Flatland's acquire fence. (3)
+  The client needs to know when Spinext is done reading, so that it is
+  safe to render into again, as Flatland's release fence. OQ-64 is the
+  mechanism of (2) and (3). Blocks nothing now; needed for a product.
+  An image another renderer writes is
+  usually a texture in the GPU's own layout, often compressed; design/024
+  keeps images in a plain buffer, so such an image needs a copy into it or
+  a second form of the drawing kernel that reads textures. Before a public API is settled, (1) is the cheap one to change.
+  Status: (1) **decided** (D-130: on the paint); (2) and (3) **Open**.
+- **OQ-66 — What design/026 leaves open on Vulkan:** storage buffers a
+  stage above core's 4, or joined tables; one build or two for devices
+  without 64-bit integers in shaders; the sort at widths 16 and 64;
+  when the crate shared with `metal` is cut; which Fuchsia drivers a 1.3
+  floor excludes; slots and early chains for the path chosen. Status:
+  **Open**; taken up with the port.
+- **OQ-67 — Blur, looked at again as a whole before a product (Josh,
+  2026-12-23).** design/022's rule is kept for now (D-114, D-129). When
+  productionizing, every part of the design is open again: the filter
+  itself (a Kawase or dual-Kawase chain against the Gaussian), steadiness
+  from frame to frame while the radius, the position or the scale moves
+  (the working scale m changes in steps, so a jump is possible there),
+  the 4/255 bound and who judges it, the memory kept, and drawing the
+  input small (OQ-59). Status: **Open**; blocks nothing.
+- **OQ-68 — A blend mode that replaces.** Raised by Josh's distinction in
+  D-130: REPLACE writes translucent pixels over what is below, which
+  "opaque" does not. Uses: a hole punched for a video plane, a layer
+  whose alpha a compositor reads. Undecided: what it does at a partly
+  covered pixel and under an opacity. Spinext has source-over only (R39).
+  Status: **Open**; blocks nothing.
+- **OQ-69 — Damage where no pixel changes (Josh, 2026-12-23).** A large
+  shape of one colour pans; its interior tiles look the same in both
+  frames but count as damage. The fill style decides whether it can be
+  avoided: not for a gradient or image that moves with the shape, but yes
+  for one placed in screen coordinates, which may be how paints should be
+  given anyway, a higher layer tying them to the shape if wanted. (An
+  image paint's origin is already in surface coordinates, independent of
+  the instance's offset: R50.) What a paint shows can also change in
+  place (Josh): an image drawn into again, or a gradient whose stops
+  move, keeps its origin and still damages every tile it reaches. So a
+  paint's part of the comparison is its content's version as well as its
+  place, and the API must say when, and where, an image's content
+  changed; that belongs with OQ-65. Counted 2026-12-23
+  ([findings](../research/spinext-same-pixels-damage-findings.md)): 38 to
+  51% of the damaged tiles of the scroll, drag and fade recordings keep
+  their pixels, and comparing what is drawn into a tile finds nearly all;
+  89% for a one-colour circle. Worth an estimated 0.1 to 0.2 ms of GPU
+  time a frame here, more to a compositor or display that redraws less.
+  Parked by Josh the same day (D-133) until something downstream can
+  redraw part of the screen (the damage swapchain, or a compositor such as
+  Flatland). The part to try first then is the scene layer cutting
+  damage by the opaque windows above it, which needs no coverage and
+  addresses most of what those recordings could save (inferred, not
+  counted). Josh's note for that time: the API may want a *visible region*
+  as well, so that a compositor that will clip or cover our output can say
+  so. It is not damage: damage says what changed, the region what will be
+  seen. A caller can already pass less damage (`Frame::damage`), but what
+  is skipped is then stale, and somebody must remember to draw it when it
+  is uncovered, for each swapchain image. Status: **Parked**.
+- **OQ-70 — HDR and wide colour (Josh, 2026-12-23).** Raised on design/024's
+  clamping rule. Three things in the spec assume ordinary range: texels
+  and the target hold 8 bits a channel; blending is done on sRGB-encoded
+  bytes with no conversion to linear (`SPEC.md`, colour); and a texel's
+  colour is clamped to its alpha, where HDR content needs colour above
+  the ordinary white. To settle before a public image API: the formats
+  accepted, the space blending happens in, and who maps to the display's
+  range. Blocks nothing now. Status: **Open**.
+- **OQ-71 — When the GPU fails in the middle of a frame.** A command
+  buffer that does not complete makes today's renderer panic
+  (`spinext-metal`; macOS stopped a test's that way on 2026-12-23,
+  "Impacting Interactivity"); the per-tile probe makes every later frame
+  an error while a failed batch's shapes are in use. A product needs
+  neither. Proposed to Josh, not decided: show the last good frame, make
+  the failed work again once, then give the app an error. To design
+  before any real use; blocks nothing now. Studied in
+  [spinext-gpu-failure.md](../research/spinext-gpu-failure.md)
+  (2026-12-23), which proposes: no panic; the display keeps its image;
+  everything the GPU wrote is dropped and remade once by a full frame; a
+  second failure soon after is the app's error. Status: **Open**, seven
+  questions for Josh.

@@ -45,18 +45,20 @@ use std::time::{Duration, Instant};
 
 use objc2::Message;
 use objc2::rc::Retained;
-use spinext_core::{Rect, SurfaceSize, Target, TileSize};
+use spinext_core::{Frame, Rect, SurfaceSize, Target, TileSize};
 use spinext_metal::metal::Device;
-use spinext_metal::renderer::testing::{FlushLog, FlushTimes, Hooks, KeyLog, RenderTimes};
+use spinext_metal::renderer::testing::{
+    FlushLog, FlushTimes, Hooks, ImageHooks, KeyLog, RenderTimes,
+};
 use spinext_metal::renderer::{MetalRenderer, TimelineValue};
 use spinext_trace::scope;
 
 use super::bench::{
-    BENCH_SCENES_VAR, BenchKind, TILE_SIZES, bench_block, bench_tiles_block, kinds_of, read_bench,
-    scripted_views, tile_kinds_of, unit_parts,
+    BENCH_SCENES_VAR, BenchKind, TILE_SIZES, bench_block, bench_tiles_block, bench_variants,
+    kinds_of, read_bench, scripted_views, tile_kinds_of, unit_parts,
 };
 use super::host::{FrameFn, FrameOut, Host, Pace};
-use super::stages::{measures_of, plain_measures_of};
+use super::stages::{image_form_items, measures_of, plain_measures_of};
 use crate::demo::frame::{Built, DemoRenderer, DemoScene, Stage, load_scene};
 use crate::demo::scenes::{self, stroke_level};
 use crate::demo::view::{RendererKind, View};
@@ -81,7 +83,7 @@ pub(super) fn bench_scene(
 }
 
 /// The metal renderer of a `metal` stage.
-fn metal_of(stage: &mut Stage) -> &mut MetalRenderer {
+pub(super) fn metal_of(stage: &mut Stage) -> &mut MetalRenderer {
     match stage.renderer() {
         DemoRenderer::Metal(r) => r,
         _ => unreachable!("a bench stage is metal's"),
@@ -99,7 +101,22 @@ pub(super) fn draw(
     tile: TileSize,
     read: bool,
 ) -> Result<(Built, Option<Vec<u8>>, KeyLog), String> {
-    let built = stage.build(scene, view, size, scene.background)?;
+    draw_with(stage, scene, view, size, tile, read, &|_| {})
+}
+
+/// [`draw`] with `edit` applied to the frame between its build and its
+/// render.
+pub(super) fn draw_with(
+    stage: &mut Stage,
+    scene: &DemoScene,
+    view: &View,
+    size: SurfaceSize,
+    tile: TileSize,
+    read: bool,
+    edit: &dyn Fn(&mut Frame),
+) -> Result<(Built, Option<Vec<u8>>, KeyLog), String> {
+    let mut built = stage.build(scene, view, size, scene.background)?;
+    edit(&mut built.frame);
     let r = metal_of(stage);
     let token = r
         .render_in_place(&built.frame, tile, &built.frame.damage)
@@ -174,8 +191,9 @@ pub(super) fn reference_frames(
 }
 
 /// The `bench` unit `unit` (`{scene}-{W}x{H}`): its blocks, as the module
-/// says; with [`super::Params::bench_only`], only that kind's block
-/// without markers.
+/// says; with [`super::Params::bench_only`], only that kind's, those of
+/// [`bench_variants`]; with [`super::Params::image_form`], every frame,
+/// the check's included, drawn with the image form of composite.
 pub(super) fn bench_part(h: &mut Host<'_>, unit: &str) -> Result<(), String> {
     let u = load_unit(unit)?;
     let tile = h.tile();
@@ -189,18 +207,13 @@ pub(super) fn bench_part(h: &mut Host<'_>, unit: &str) -> Result<(), String> {
             .ok_or_else(|| format!("bench {unit} {}: no second view", kind.name()))?;
         let want = reference_frames(&mut refstage, &u, &views, tile)
             .map_err(|e| format!("bench {unit} {} reference: {e}", kind.name()))?;
-        let variants: &[bool] = if h.params.bench_only.is_some() {
-            &[false]
-        } else {
-            &[true, false]
-        };
-        for &sampled in variants {
+        for &sampled in bench_variants(&h.params) {
             let block = bench_block(u.name, u.dims, kind, sampled);
-            let checked = bench_check(
+            let checked = bench_check_as(
                 &block,
                 (&u.demo, u.size, tile),
                 (kind, &views, &want),
-                sampled,
+                (sampled, h.params.image_form),
                 (u.source, u.reference_note),
                 false,
             )?;
@@ -314,8 +327,29 @@ pub(super) type Checked = (Stage, Retained<Device>, Vec<(String, String)>);
 pub(super) fn bench_check(
     block: &str,
     (demo, size, tile): (&DemoScene, SurfaceSize, TileSize),
-    (kind, views, want): (BenchKind, &[View; 2], &[Vec<u8>]),
+    drawn: (BenchKind, &[View; 2], &[Vec<u8>]),
     sampled: bool,
+    notes: (&str, &str),
+    tiles: bool,
+) -> Result<Checked, String> {
+    bench_check_as(
+        block,
+        (demo, size, tile),
+        drawn,
+        (sampled, false),
+        notes,
+        tiles,
+    )
+}
+
+/// [`bench_check`], and with `image_form` the block's renderer draws every
+/// frame, from the first of the check on, with the image form of composite;
+/// the items then gain [`image_form_items`]'.
+pub(super) fn bench_check_as(
+    block: &str,
+    (demo, size, tile): (&DemoScene, SurfaceSize, TileSize),
+    (kind, views, want): (BenchKind, &[View; 2], &[Vec<u8>]),
+    (sampled, image_form): (bool, bool),
     (source, reference_note): (&str, &str),
     tiles: bool,
 ) -> Result<Checked, String> {
@@ -323,6 +357,7 @@ pub(super) fn bench_check(
     metal_of(&mut stage)
         .set_probe(sampled)
         .map_err(|e| format!("{block}: {e}"))?;
+    metal_of(&mut stage).force_image_form(image_form);
     let device = metal_of(&mut stage).device().retain();
     let mut steady: Vec<(Built, KeyLog)> = Vec::new();
     let mut logs: Vec<FlushLog> = Vec::new();
@@ -397,6 +432,7 @@ pub(super) fn bench_check(
             .collect();
         items.extend(tile_items(&keys));
     }
+    items.extend(image_form_items(block, metal_of(&mut stage), image_form)?);
     Ok((stage, device, items))
 }
 
@@ -573,6 +609,33 @@ pub(super) fn timed_frame_as(
     tile: TileSize,
     (sampled, apart): (bool, bool),
 ) -> Result<FrameOut, String> {
+    timed_frame_built(stage, demo, view, size, tile, (sampled, apart)).map(|(out, _)| out)
+}
+
+/// [`timed_frame_as`], also returning what it built: the rasters of its
+/// frame are held until the stage's next build and release.
+pub(super) fn timed_frame_built(
+    stage: &mut Stage,
+    demo: &DemoScene,
+    view: &View,
+    size: SurfaceSize,
+    tile: TileSize,
+    how: (bool, bool),
+) -> Result<(FrameOut, Built), String> {
+    timed_frame_with(stage, demo, view, size, tile, how, &|_| {})
+}
+
+/// [`timed_frame_built`] with `edit` applied to the frame between its build
+/// and its render, inside the timed region and `prepare_wall`.
+pub(super) fn timed_frame_with(
+    stage: &mut Stage,
+    demo: &DemoScene,
+    view: &View,
+    size: SurfaceSize,
+    tile: TileSize,
+    (sampled, apart): (bool, bool),
+    edit: &dyn Fn(&mut Frame),
+) -> Result<(FrameOut, Built), String> {
     if let DemoRenderer::Metal(r) = stage.renderer() {
         r.take_flush_times();
     }
@@ -580,7 +643,9 @@ pub(super) fn timed_frame_as(
     let t0 = Instant::now();
     let built = {
         scope!("build");
-        stage.build(demo, view, size, demo.background)?
+        let mut built = stage.build(demo, view, size, demo.background)?;
+        edit(&mut built.frame);
+        built
     };
     let built_wall = t0.elapsed();
     let DemoRenderer::Metal(r) = stage.renderer() else {
@@ -643,7 +708,7 @@ pub(super) fn timed_frame_as(
         (built_wall + release_wall).as_secs_f64() * 1e6,
     ));
     out.rows.extend(overlap);
-    Ok(out)
+    Ok((out, built))
 }
 
 /// The GPU work of a traced frame: its render of timeline value `value`
@@ -1077,5 +1142,127 @@ mod tile_tests {
                 "{kind:?}: {candidates:?}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod image_form_tests {
+    //! `--image-form` and `--bench-markers` (design/024 prediction 4) on the
+    //! GPU: only with `SPINEXT_REQUIRE_METAL=1`, else a skip line and a pass.
+
+    use super::*;
+    use crate::demo::scenes::TIGER;
+    use crate::workloads::{BlockResult, Params, Profile, Unit, run_units_in};
+
+    fn no_metal(test: &str) -> bool {
+        let skip = std::env::var_os("SPINEXT_REQUIRE_METAL").is_none();
+        if skip {
+            println!("SKIPPED: {test}: SPINEXT_REQUIRE_METAL is not set");
+        }
+        skip
+    }
+
+    fn run(unit: Unit, params: Params) -> Vec<BlockResult> {
+        let params = Params {
+            b2b_samples: 1,
+            ..params
+        };
+        let out = run_units_in(&[unit], &params, Profile::V1, 16_666_667, None);
+        out.unwrap().blocks
+    }
+
+    fn forms(blocks: &[BlockResult]) -> Vec<Option<&str>> {
+        let form = |b: &'_ BlockResult| b.items.iter().position(|(k, _)| k == "composite_form");
+        blocks
+            .iter()
+            .map(|b| form(b).map(|i| b.items[i].1.as_str()))
+            .collect()
+    }
+
+    /// The names of the blocks, of their rows and of their items.
+    fn shape(blocks: &[BlockResult]) -> Vec<(String, Vec<String>, Vec<String>)> {
+        let keys = |v: &[(String, String)]| -> Vec<String> {
+            let mine = v.iter().filter(|(k, _)| k != "composite_form");
+            mine.map(|(k, _)| k.clone()).collect()
+        };
+        let rows = |b: &BlockResult| b.frames[0].rows.iter().map(|(k, _)| k.clone()).collect();
+        blocks
+            .iter()
+            .map(|b| (b.name.clone(), rows(b), keys(&b.items)))
+            .collect()
+    }
+
+    /// `render:glyph` at 320 x 200: with the option every block's renderer
+    /// drew with the image form, and its pixels passed the unit's own check;
+    /// without it no block has the item, and names, rows and items are the
+    /// same but for it.
+    ///
+    /// Catches: the option not reaching the marked or the plain renderer; an
+    /// item added to a run without it.
+    #[test]
+    fn a_stage_unit_draws_with_the_image_form() {
+        if no_metal("a_stage_unit_draws_with_the_image_form") {
+            return;
+        }
+        let unit = Unit::Render("glyph");
+        let small = |image_form| Params {
+            width: 320,
+            height: 200,
+            image_form,
+            ..Params::default()
+        };
+        let plain = run(unit, small(false));
+        let forced = run(unit, small(true));
+        assert!(plain.len() > 4, "render and composite blocks");
+        assert!(forms(&plain).iter().all(Option::is_none));
+        assert!(forms(&forced).iter().all(|f| *f == Some("image")));
+        assert_eq!(shape(&plain), shape(&forced));
+    }
+
+    /// `bench:tiger-1280x800`, the move kind alone (with Tiger's file, else
+    /// a skip line unless `SPINEXT_REQUIRE_BENCH_SCENES=1`): one block,
+    /// without markers; with `bench_markers` the marked block too, first,
+    /// and it has the row `composite`; with `image_form` both have been
+    /// drawn with the image form.
+    ///
+    /// Catches: `bench_part` leaving either option out.
+    #[test]
+    fn a_bench_unit_takes_both_options() {
+        let test = "a_bench_unit_takes_both_options";
+        if no_metal(test) {
+            return;
+        }
+        let var = std::env::var_os(BENCH_SCENES_VAR);
+        if let Err(e) = read_bench(&TIGER, var.as_deref()) {
+            if std::env::var_os("SPINEXT_REQUIRE_BENCH_SCENES").is_some_and(|v| v == "1") {
+                panic!("{test}: {e}");
+            }
+            println!("SKIPPED: {test}: {e}");
+            return;
+        }
+        let unit = Unit::Bench("tiger-1280x800");
+        let only = Params {
+            bench_only: Some(BenchKind::Move),
+            ..Params::default()
+        };
+        let name = |sampled| bench_block("tiger", (1280, 800), BenchKind::Move, sampled);
+        let alone = run(unit, only);
+        assert_eq!(alone.len(), 1);
+        assert_eq!(alone[0].name, name(false));
+        assert_eq!(forms(&alone), [None]);
+        let both = run(
+            unit,
+            Params {
+                bench_markers: true,
+                image_form: true,
+                ..only
+            },
+        );
+        assert_eq!(both.len(), 2);
+        assert_eq!([&both[0].name, &both[1].name], [&name(true), &name(false)]);
+        assert_eq!(forms(&both), [Some("image"); 2]);
+        let composite = |b: &BlockResult| b.frames[0].rows.iter().any(|(k, _)| k == "composite");
+        assert_eq!((composite(&both[0]), composite(&both[1])), (true, false));
+        assert_eq!(shape(&alone)[0], shape(&both)[1]);
     }
 }

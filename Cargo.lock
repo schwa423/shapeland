@@ -2449,6 +2449,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "spinext-effects"
+version = "0.0.1"
+dependencies = [
+ "objc2 0.6.4",
+ "objc2-metal 0.3.2",
+ "shapeland-damage",
+ "shapeland-effects",
+ "spinext-core",
+ "spinext-cpu",
+ "spinext-metal",
+ "spinext-simd",
+ "spinext-testkit",
+]
+
+[[package]]
 name = "spinext-metal"
 version = "0.0.1"
 dependencies = [
@@ -2528,8 +2543,10 @@ dependencies = [
  "raw-window-handle",
  "raw-window-metal",
  "serde_json",
+ "shapeland-effects",
  "spinext-core",
  "spinext-cpu",
+ "spinext-effects",
  "spinext-metal",
  "spinext-retain",
  "spinext-simd",

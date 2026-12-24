@@ -1,0 +1,477 @@
+# : spinext-timing run: per block row, over the runs in this directory (design/009)
+# runs: 8
+# single_run: a row with runs = 1 is one run's value, not a reported figure
+# units: microseconds; rows named *_share are fractions
+# slow_row_threshold: 1.25
+# slow_chain_threshold: 1.4
+# established_min_runs: 16
+# established_confidence: 0.95
+# established_resamples: 10000
+# established_seed: 1
+# established_band_lo: 0.98
+# established_band_hi: 1.02
+# samples_sha256: 8ad8ad583f7bf3c0ba4159517c766ac16283ca96475fd4f68e6a6a81d60f0607
+# samples_bytes: 43606180
+block	row	runs	median_us	q1_us	q3_us	pooled_median_us	slow_share	e_start_share	p_cpu_share
+game/1920x1080/whole; metal in place; b2b warm	frame_wall	8	2758.334	2729.833	2771.125	2748.583	0	-	-
+game/1920x1080/whole; metal in place; b2b warm	frame_cpu	8	300.583	298.417	301.375	300.541	0	-	-
+game/1920x1080/whole; metal in place; b2b warm	prepare_wall	8	45.875	45.834	45.875	45.875	0	-	-
+game/1920x1080/whole; metal in place; b2b warm	gpu_flush	8	668.1252270936966	661.9589403271675	669.3750619888306	665.2912124991417	0	-	-
+game/1920x1080/whole; metal in place; b2b warm	gpu_frame	8	2326.708287000656	2314.082346856594	2332.2906345129013	2323.2921957969666	0	-	-
+game/1920x1080/whole; metal in place; b2b warm	probe_before_cpu_loop_us	8	93.167	93.125	93.208	93.167	0	-	-
+game/1920x1080/whole; metal in place; b2b warm	probe_before_gpu_us	8	343.00051629543304	342.33368933200836	434.00004506111145	343.00051629543304	0.25	-	-
+game/1920x1080/whole; metal in place; b2b warm	probe_before_wall_us	8	1265.416	1165.916	1627.5	1265.416	0.25	-	-
+game/1920x1080/whole; metal in place; b2b warm	probe_after_cpu_loop_us	8	93.916	93.875	93.958	93.916	0	-	-
+game/1920x1080/whole; metal in place; b2b warm	probe_after_gpu_us	8	255.24944067001343	255.12464344501495	255.4170787334442	255.24944067001343	0	-	-
+game/1920x1080/whole; metal in place; b2b warm	probe_after_wall_us	8	600	598.041	603.166	600	0	-	-
+game/1920x1080/remade; metal in place; b2b warm	frame_wall	8	3817.75	3806.083	3829	3813.2079999999996	0	-	-
+game/1920x1080/remade; metal in place; b2b warm	frame_cpu	8	445.625	444.584	446.416	445.333	0	-	-
+game/1920x1080/remade; metal in place; b2b warm	prepare_wall	8	102.334	102.334	102.375	102.375	0	-	-
+game/1920x1080/remade; metal in place; b2b warm	gpu_flush	8	1546.4993193745613	1543.4995293617249	1555.7920560240746	1546.9174832105637	0	-	-
+game/1920x1080/remade; metal in place; b2b warm	gpu_frame	8	3237.208351492882	3233.9580357074738	3251.207061111927	3237.3331487178802	0	-	-
+game/1920x1080/remade; metal in place; b2b warm	probe_before_cpu_loop_us	8	93.125	93.125	93.167	93.125	0	-	-
+game/1920x1080/remade; metal in place; b2b warm	probe_before_gpu_us	8	255.8743581175804	255.75049221515656	339.54158425331116	255.8743581175804	0.25	-	-
+game/1920x1080/remade; metal in place; b2b warm	probe_before_wall_us	8	633.041	619.125	688.541	633.041	0	-	-
+game/1920x1080/remade; metal in place; b2b warm	probe_after_cpu_loop_us	8	93.625	93.625	93.708	93.625	0	-	-
+game/1920x1080/remade; metal in place; b2b warm	probe_after_gpu_us	8	255.25037199258804	255.16655296087265	255.3742378950119	255.25037199258804	0	-	-
+game/1920x1080/remade; metal in place; b2b warm	probe_after_wall_us	8	604.083	589	630.541	604.083	0	-	-
+game/1920x1080/snap; metal in place; b2b warm	frame_wall	8	2748.791	2729.333	2753.291	2749.0840000000003	0	-	-
+game/1920x1080/snap; metal in place; b2b warm	frame_cpu	8	303.75	302.75	304.417	303.5	0	-	-
+game/1920x1080/snap; metal in place; b2b warm	prepare_wall	8	45.834	45.833	45.875	45.834	0	-	-
+game/1920x1080/snap; metal in place; b2b warm	gpu_flush	8	666.8753921985626	658.5419178009033	669.749453663826	664.1242653131485	0	-	-
+game/1920x1080/snap; metal in place; b2b warm	gpu_frame	8	2322.7911442518234	2315.875142812729	2326.8330842256546	2323.7913846969604	0	-	-
+game/1920x1080/snap; metal in place; b2b warm	probe_before_cpu_loop_us	8	93.125	93.125	93.167	93.125	0	-	-
+game/1920x1080/snap; metal in place; b2b warm	probe_before_gpu_us	8	429.9161955714226	427.16600000858307	477.41737216711044	429.9161955714226	0.125	-	-
+game/1920x1080/snap; metal in place; b2b warm	probe_before_wall_us	8	1115.416	1076.666	1153.458	1115.416	0	-	-
+game/1920x1080/snap; metal in place; b2b warm	probe_after_cpu_loop_us	8	93.917	93.917	93.958	93.917	0	-	-
+game/1920x1080/snap; metal in place; b2b warm	probe_after_gpu_us	8	255.29228150844574	255.12464344501495	255.4589882493019	255.29228150844574	0	-	-
+game/1920x1080/snap; metal in place; b2b warm	probe_after_wall_us	8	600.5	590.125	608.416	600.5	0	-	-
+game/1920x1080/phase; metal in place; b2b warm	frame_wall	8	2758.417	2746.667	2766.959	2757.666	0	-	-
+game/1920x1080/phase; metal in place; b2b warm	frame_cpu	8	302.541	301.625	305	302.666	0	-	-
+game/1920x1080/phase; metal in place; b2b warm	prepare_wall	8	45.833	45.833	45.875	45.834	0	-	-
+game/1920x1080/phase; metal in place; b2b warm	gpu_flush	8	659.7498431801796	657.4997678399086	663.8756021857262	660.458579659462	0	-	-
+game/1920x1080/phase; metal in place; b2b warm	gpu_frame	8	2329.9166932702065	2319.2502558231354	2350.9999737143517	2331.291325390339	0	-	-
+game/1920x1080/phase; metal in place; b2b warm	probe_before_cpu_loop_us	8	93.333	93.125	94.875	93.333	0	-	-
+game/1920x1080/phase; metal in place; b2b warm	probe_before_gpu_us	8	434.58305299282074	416.20898991823196	514.3340677022934	434.58305299282074	0.125	-	-
+game/1920x1080/phase; metal in place; b2b warm	probe_before_wall_us	8	1111.916	1078.583	1170.958	1111.916	0.125	-	-
+game/1920x1080/phase; metal in place; b2b warm	probe_after_cpu_loop_us	8	93.917	93.917	96.833	93.917	0	-	-
+game/1920x1080/phase; metal in place; b2b warm	probe_after_gpu_us	8	255.4580569267273	255.12464344501495	255.499966442585	255.4580569267273	0	-	-
+game/1920x1080/phase; metal in place; b2b warm	probe_after_wall_us	8	591.458	589.666	615	591.458	0	-	-
+game/1920x1080/whole; metal in place; paced 16.7 ms	frame_wall	8	6801.875	6727.125	6996.292	6783.8330000000005	0	0.9408713692946058	0.02459484702352493
+game/1920x1080/whole; metal in place; paced 16.7 ms	frame_cpu	8	2122.375	2034	2133.708	2066.583	0	0.9408713692946058	0.02459484702352493
+game/1920x1080/whole; metal in place; paced 16.7 ms	prepare_wall	8	299.958	295.916	301.91700000000003	298.166	0	0.9408713692946058	0.02459484702352493
+game/1920x1080/whole; metal in place; paced 16.7 ms	gpu_flush	8	1292.7083298563957	1290.9583747386932	1324.3332505226135	1304.791308939457	0	0.9408713692946058	0.02459484702352493
+game/1920x1080/whole; metal in place; paced 16.7 ms	gpu_frame	8	4689.374938607216	4446.708597242832	4853.416234254837	4680.6251630187035	0	0.9408713692946058	0.02459484702352493
+game/1920x1080/whole; metal in place; paced 16.7 ms	probe_before_cpu_loop_us	8	93.25	93.167	95.041	93.25	0	-	-
+game/1920x1080/whole; metal in place; paced 16.7 ms	probe_before_gpu_us	8	344.08364444971085	342.5832837820053	512.000173330307	344.08364444971085	0.25	-	-
+game/1920x1080/whole; metal in place; paced 16.7 ms	probe_before_wall_us	8	1275.875	1161.166	1411.666	1275.875	0	-	-
+game/1920x1080/whole; metal in place; paced 16.7 ms	probe_cadence_cpu_loop_us	8	289.625	289.625	289.875	289.625	0	-	-
+game/1920x1080/whole; metal in place; paced 16.7 ms	probe_cadence_gpu_us	8	681.9171831011772	514.7503688931465	847.6246148347855	516.500324010849	0	-	-
+game/1920x1080/whole; metal in place; paced 16.7 ms	probe_cadence_wall_us	8	1918.666	1871.875	2040.375	1874.458	0	-	-
+game/1920x1080/whole; metal in place; paced 16.7 ms	probe_after_cpu_loop_us	8	288.834	288.833	288.875	288.834	0	-	-
+game/1920x1080/whole; metal in place; paced 16.7 ms	probe_after_gpu_us	8	423.2916980981827	423.0840131640434	507.25042819976807	423.2916980981827	0.125	-	-
+game/1920x1080/whole; metal in place; paced 16.7 ms	probe_after_wall_us	8	1224.041	1123.291	1336.708	1224.041	0	-	-
+game/1920x1080/remade; metal in place; paced 16.7 ms	frame_wall	8	9447.208	9308.833	9570.042000000001	9393.5	0	0.8993775933609959	0.0405224899108354
+game/1920x1080/remade; metal in place; paced 16.7 ms	frame_cpu	8	2862.084	2815.375	2905.25	2840.625	0	0.8993775933609959	0.0405224899108354
+game/1920x1080/remade; metal in place; paced 16.7 ms	prepare_wall	8	660.4580000000001	658	662.25	658.75	0	0.8993775933609959	0.0405224899108354
+game/1920x1080/remade; metal in place; paced 16.7 ms	gpu_flush	8	2917.124889791012	2894.2087665200233	2938.99979442358	2908.0836102366447	0	0.8993775933609959	0.0405224899108354
+game/1920x1080/remade; metal in place; paced 16.7 ms	gpu_frame	8	6373.833864927292	6072.124466300011	6583.373993635178	6362.250074744225	0	0.8993775933609959	0.0405224899108354
+game/1920x1080/remade; metal in place; paced 16.7 ms	probe_before_cpu_loop_us	8	93.125	93.125	93.334	93.125	0	-	-
+game/1920x1080/remade; metal in place; paced 16.7 ms	probe_before_gpu_us	8	423.625111579895	422.95828461647034	507.20758736133575	423.625111579895	0	-	-
+game/1920x1080/remade; metal in place; paced 16.7 ms	probe_before_wall_us	8	808.333	787.166	931.916	808.333	0.125	-	-
+game/1920x1080/remade; metal in place; paced 16.7 ms	probe_cadence_cpu_loop_us	8	289.625	289.625	289.667	289.625	0	-	-
+game/1920x1080/remade; metal in place; paced 16.7 ms	probe_cadence_gpu_us	8	515.8334970474243	512.3326554894447	516.250729560852	514.9161443114281	0.125	-	-
+game/1920x1080/remade; metal in place; paced 16.7 ms	probe_cadence_wall_us	8	1903.416	1808.375	1959.708	1861.958	0	-	-
+game/1920x1080/remade; metal in place; paced 16.7 ms	probe_after_cpu_loop_us	8	210.792	164.792	231.875	210.792	0	-	-
+game/1920x1080/remade; metal in place; paced 16.7 ms	probe_after_gpu_us	8	429.375097155571	423.1249913573265	846.3747799396515	429.375097155571	0.375	-	-
+game/1920x1080/remade; metal in place; paced 16.7 ms	probe_after_wall_us	8	1009.791	950.291	1503.125	1009.791	0.25	-	-
+game/1920x1080/phase; metal in place; paced 16.7 ms	frame_wall	8	6765.208	6718.9169999999995	6910.6669999999995	6754.959	0	0.9294605809128631	0.028786666620794335
+game/1920x1080/phase; metal in place; paced 16.7 ms	frame_cpu	8	2126.625	1986.375	2141.334	2080	0	0.9294605809128631	0.028786666620794335
+game/1920x1080/phase; metal in place; paced 16.7 ms	prepare_wall	8	297.709	296.541	304	297.584	0	0.9294605809128631	0.028786666620794335
+game/1920x1080/phase; metal in place; paced 16.7 ms	gpu_flush	8	1346.6663658618927	1297.8333979845047	1400.667242705822	1336.6248458623886	0	0.9294605809128631	0.028786666620794335
+game/1920x1080/phase; metal in place; paced 16.7 ms	gpu_frame	8	4758.999682962894	4723.208956420422	4862.500354647636	4748.250357806683	0	0.9294605809128631	0.028786666620794335
+game/1920x1080/phase; metal in place; paced 16.7 ms	probe_before_cpu_loop_us	8	94.875	93.167	98.375	94.875	0	-	-
+game/1920x1080/phase; metal in place; paced 16.7 ms	probe_before_gpu_us	8	511.08282059431076	448.50073754787445	514.4160240888596	511.08282059431076	0.125	-	-
+game/1920x1080/phase; metal in place; paced 16.7 ms	probe_before_wall_us	8	1174.791	1116.666	1220	1174.791	0	-	-
+game/1920x1080/phase; metal in place; paced 16.7 ms	probe_cadence_cpu_loop_us	8	289.625	289.625	289.708	289.625	0	-	-
+game/1920x1080/phase; metal in place; paced 16.7 ms	probe_cadence_gpu_us	8	515.250489115715	514.3750458955765	543.5002967715263	514.5007744431496	0.125	-	-
+game/1920x1080/phase; metal in place; paced 16.7 ms	probe_cadence_wall_us	8	1929.125	1825.541	2044.416	1906.833	0	-	-
+game/1920x1080/phase; metal in place; paced 16.7 ms	probe_after_cpu_loop_us	8	231.917	164.75	288.875	231.917	0	-	-
+game/1920x1080/phase; metal in place; paced 16.7 ms	probe_after_gpu_us	8	506.9999024271965	422.87539690732956	507.25042819976807	506.9999024271965	0.125	-	-
+game/1920x1080/phase; metal in place; paced 16.7 ms	probe_after_wall_us	8	1051	947.875	1299.291	1051	0.125	-	-
+game/1920x1080/whole; metal in place; paced 8.33 ms	frame_wall	8	6630.3330000000005	6522.542	6787.5	6629.6669999999995	0	0.904045643153527	0.03566121670231521
+game/1920x1080/whole; metal in place; paced 8.33 ms	frame_cpu	8	1980.75	1934.208	2035.792	1963.542	0	0.904045643153527	0.03566121670231521
+game/1920x1080/whole; metal in place; paced 8.33 ms	prepare_wall	8	289	286.833	290.083	288.41700000000003	0	0.904045643153527	0.03566121670231521
+game/1920x1080/whole; metal in place; paced 8.33 ms	gpu_flush	8	1467.4169942736626	1390.8743858337402	1476.2086793780327	1463.1673693656921	0	0.904045643153527	0.03566121670231521
+game/1920x1080/whole; metal in place; paced 8.33 ms	gpu_frame	8	4982.041195034981	4627.833142876625	5046.25029861927	4831.79185539484	0	0.904045643153527	0.03566121670231521
+game/1920x1080/whole; metal in place; paced 8.33 ms	probe_before_cpu_loop_us	8	93.208	93.125	100.208	93.208	0	-	-
+game/1920x1080/whole; metal in place; paced 8.33 ms	probe_before_gpu_us	8	427.7080297470093	342.24987030029297	681.2503561377525	427.7080297470093	0.25	-	-
+game/1920x1080/whole; metal in place; paced 8.33 ms	probe_before_wall_us	8	1356.5	1190.875	1505.125	1356.5	0	-	-
+game/1920x1080/whole; metal in place; paced 8.33 ms	probe_cadence_cpu_loop_us	8	289.375	289.167	289.583	289.333	0	-	-
+game/1920x1080/whole; metal in place; paced 8.33 ms	probe_cadence_gpu_us	8	677.875243127346	513.2080987095833	682.1667775511742	530.3332582116127	0	-	-
+game/1920x1080/whole; metal in place; paced 8.33 ms	probe_cadence_wall_us	8	1804.25	1757.5	1832.541	1777.083	0	-	-
+game/1920x1080/whole; metal in place; paced 8.33 ms	probe_after_cpu_loop_us	8	288.833	210.833	288.916	288.833	0	-	-
+game/1920x1080/whole; metal in place; paced 8.33 ms	probe_after_gpu_us	8	506.9579929113388	423.249788582325	507.29233771562576	506.9579929113388	0	-	-
+game/1920x1080/whole; metal in place; paced 8.33 ms	probe_after_wall_us	8	1144.208	1013.958	1190.458	1144.208	0	-	-
+game/1920x1080/remade; metal in place; paced 8.33 ms	frame_wall	8	9054.459	9024.542	9259.708	9092.917000000001	0	0.9216804979253111	0.03183636180906665
+game/1920x1080/remade; metal in place; paced 8.33 ms	frame_cpu	8	2815.292	2806.834	2840.375	2797.791	0	0.9216804979253111	0.03183636180906665
+game/1920x1080/remade; metal in place; paced 8.33 ms	prepare_wall	8	656.542	652.875	659.708	655.541	0	0.9216804979253111	0.03183636180906665
+game/1920x1080/remade; metal in place; paced 8.33 ms	gpu_flush	8	2914.249897003174	2803.000621497631	2952.1258547902107	2874.0838170051575	0	0.9216804979253111	0.03183636180906665
+game/1920x1080/remade; metal in place; paced 8.33 ms	gpu_frame	8	6123.041734099388	5971.0415080189705	6314.540281891823	6085.333414375782	0	0.9216804979253111	0.03183636180906665
+game/1920x1080/remade; metal in place; paced 8.33 ms	probe_before_cpu_loop_us	8	93.167	93.166	93.25	93.167	0	-	-
+game/1920x1080/remade; metal in place; paced 8.33 ms	probe_before_gpu_us	8	463.6673256754875	423.41649532318115	507.87534564733505	463.6673256754875	0.125	-	-
+game/1920x1080/remade; metal in place; paced 8.33 ms	probe_before_wall_us	8	835.833	789.833	906	835.833	0.125	-	-
+game/1920x1080/remade; metal in place; paced 8.33 ms	probe_cadence_cpu_loop_us	8	289.584	289.584	289.625	289.584	0	-	-
+game/1920x1080/remade; metal in place; paced 8.33 ms	probe_cadence_gpu_us	8	514.5827308297157	513.7501284480095	680.8331236243248	514.250248670578	0.25	-	-
+game/1920x1080/remade; metal in place; paced 8.33 ms	probe_cadence_wall_us	8	1889.25	1799.166	2020.458	1860.625	0	-	-
+game/1920x1080/remade; metal in place; paced 8.33 ms	probe_after_cpu_loop_us	8	171.541	153.625	288.958	171.541	0.25	-	-
+game/1920x1080/remade; metal in place; paced 8.33 ms	probe_after_gpu_us	8	509.2499777674675	423.49938303232193	675.1250475645065	509.2499777674675	0.375	-	-
+game/1920x1080/remade; metal in place; paced 8.33 ms	probe_after_wall_us	8	1218.166	1139.916	1418.041	1218.166	0	-	-
+game/1920x1080/phase; metal in place; paced 8.33 ms	frame_wall	8	6476.542	6338.4169999999995	6610.042	6455.125	0	0.9102697095435685	0.033645663642815446
+game/1920x1080/phase; metal in place; paced 8.33 ms	frame_cpu	8	1959.166	1918.458	2019.167	1945.625	0	0.9102697095435685	0.033645663642815446
+game/1920x1080/phase; metal in place; paced 8.33 ms	prepare_wall	8	290.167	286	290.959	288	0	0.9102697095435685	0.033645663642815446
+game/1920x1080/phase; metal in place; paced 8.33 ms	gpu_flush	8	1476.2496575713158	1294.3325564265251	1506.3751488924026	1380.7080686092377	0	0.9102697095435685	0.033645663642815446
+game/1920x1080/phase; metal in place; paced 8.33 ms	gpu_frame	8	4766.374826431274	4712.375812232494	4889.625124633312	4720.333963632584	0	0.9102697095435685	0.033645663642815446
+game/1920x1080/phase; metal in place; paced 8.33 ms	probe_before_cpu_loop_us	8	93.166	93.125	93.291	93.166	0	-	-
+game/1920x1080/phase; metal in place; paced 8.33 ms	probe_before_gpu_us	8	428.2500594854355	342.37559884786606	514.1245201230049	428.2500594854355	0.125	-	-
+game/1920x1080/phase; metal in place; paced 8.33 ms	probe_before_wall_us	8	1088.458	1028	1442.083	1088.458	0.25	-	-
+game/1920x1080/phase; metal in place; paced 8.33 ms	probe_cadence_cpu_loop_us	8	289.416	289.125	289.459	289.208	0	-	-
+game/1920x1080/phase; metal in place; paced 8.33 ms	probe_cadence_gpu_us	8	678.0410185456276	513.8330161571503	682.5001910328865	515.250489115715	0	-	-
+game/1920x1080/phase; metal in place; paced 8.33 ms	probe_cadence_wall_us	8	1741.541	1651.916	1758.75	1706.666	0	-	-
+game/1920x1080/phase; metal in place; paced 8.33 ms	probe_after_cpu_loop_us	8	288.875	210.75	294.042	288.875	0	-	-
+game/1920x1080/phase; metal in place; paced 8.33 ms	probe_after_gpu_us	8	507.0418119430542	423.00019413232803	507.3742941021919	507.0418119430542	0	-	-
+game/1920x1080/phase; metal in place; paced 8.33 ms	probe_after_wall_us	8	1122.875	1082.291	1312	1122.875	0	-	-
+game/3840x2160/whole; metal in place; b2b warm	frame_wall	8	6572.125	6455.458	6672.125	6547.375	0	-	-
+game/3840x2160/whole; metal in place; b2b warm	frame_cpu	8	410.375	408.209	413.042	410.25	0	-	-
+game/3840x2160/whole; metal in place; b2b warm	prepare_wall	8	45.834	45.833	45.875	45.833	0	-	-
+game/3840x2160/whole; metal in place; b2b warm	gpu_flush	8	918.0828928947449	910.1666510105133	921.3751181960106	917.4579754471779	0	-	-
+game/3840x2160/whole; metal in place; b2b warm	gpu_frame	8	6108.9592054486275	5994.000472128391	6147.250533103943	6080.83326369524	0	-	-
+game/3840x2160/whole; metal in place; b2b warm	probe_before_cpu_loop_us	8	93.292	93.125	95	93.292	0	-	-
+game/3840x2160/whole; metal in place; b2b warm	probe_before_gpu_us	8	847.6665243506432	847.3750203847885	847.875140607357	847.6665243506432	0	-	-
+game/3840x2160/whole; metal in place; b2b warm	probe_before_wall_us	8	2598.041	2551.25	2628.083	2598.041	0.125	-	-
+game/3840x2160/whole; metal in place; b2b warm	probe_after_cpu_loop_us	8	93.917	93.875	93.959	93.917	0	-	-
+game/3840x2160/whole; metal in place; b2b warm	probe_after_gpu_us	8	255.4580569267273	255.29228150844574	255.499966442585	255.4580569267273	0	-	-
+game/3840x2160/whole; metal in place; b2b warm	probe_after_wall_us	8	618.125	598.958	637.541	618.125	0	-	-
+game/3840x2160/remade; metal in place; b2b warm	frame_wall	8	8624.625	8592.334	8635.375	8615.292	0	-	-
+game/3840x2160/remade; metal in place; b2b warm	frame_cpu	8	581.833	580.208	583.209	581.042	0	-	-
+game/3840x2160/remade; metal in place; b2b warm	prepare_wall	8	102.167	102.166	102.25	102.167	0	-	-
+game/3840x2160/remade; metal in place; b2b warm	gpu_flush	8	2828.124910593033	2827.000804245472	2839.9163857102394	2830.374985933304	0	-	-
+game/3840x2160/remade; metal in place; b2b warm	gpu_frame	8	7973.124273121357	7948.9583149552345	7991.624996066093	7968.500256538391	0	-	-
+game/3840x2160/remade; metal in place; b2b warm	probe_before_cpu_loop_us	8	93.167	93.125	94.916	93.167	0	-	-
+game/3840x2160/remade; metal in place; b2b warm	probe_before_gpu_us	8	843.7493816018105	843.624584376812	844.2504331469536	843.7493816018105	0	-	-
+game/3840x2160/remade; metal in place; b2b warm	probe_before_wall_us	8	1205.875	1187	1224.666	1205.875	0	-	-
+game/3840x2160/remade; metal in place; b2b warm	probe_after_cpu_loop_us	8	93.125	93.125	93.542	93.125	0	-	-
+game/3840x2160/remade; metal in place; b2b warm	probe_after_gpu_us	8	255.4170787334442	255.24944067001343	255.499966442585	255.4170787334442	0	-	-
+game/3840x2160/remade; metal in place; b2b warm	probe_after_wall_us	8	604.041	590.541	628.333	604.041	0	-	-
+game/3840x2160/snap; metal in place; b2b warm	frame_wall	8	6538.2080000000005	6502.709	6580.459000000001	6538.2080000000005	0	-	-
+game/3840x2160/snap; metal in place; b2b warm	frame_cpu	8	410	407.833	420.666	410.583	0	-	-
+game/3840x2160/snap; metal in place; b2b warm	prepare_wall	8	45.833	45.833	45.958000000000006	45.834	0	-	-
+game/3840x2160/snap; metal in place; b2b warm	gpu_flush	8	920.1671928167343	911.5003049373627	922.3753586411476	916.9578552246094	0	-	-
+game/3840x2160/snap; metal in place; b2b warm	gpu_frame	8	6037.791259586811	6020.083092153072	6114.957854151726	6049.666553735733	0	-	-
+game/3840x2160/snap; metal in place; b2b warm	probe_before_cpu_loop_us	8	93.167	93.125	93.167	93.167	0	-	-
+game/3840x2160/snap; metal in place; b2b warm	probe_before_gpu_us	8	342.33368933200836	258.49975645542145	444.2492499947548	342.33368933200836	0.375	-	-
+game/3840x2160/snap; metal in place; b2b warm	probe_before_wall_us	8	1062.791	1025.125	1136.125	1062.791	0.125	-	-
+game/3840x2160/snap; metal in place; b2b warm	probe_after_cpu_loop_us	8	93.916	93.833	93.959	93.916	0	-	-
+game/3840x2160/snap; metal in place; b2b warm	probe_after_gpu_us	8	255.25037199258804	255.25037199258804	255.499966442585	255.25037199258804	0	-	-
+game/3840x2160/snap; metal in place; b2b warm	probe_after_wall_us	8	610	603.458	641.458	610	0	-	-
+game/3840x2160/phase; metal in place; b2b warm	frame_wall	8	6564.166	6500.0830000000005	6593	6545.042	0	-	-
+game/3840x2160/phase; metal in place; b2b warm	frame_cpu	8	408.958	407.875	410.041	408.875	0	-	-
+game/3840x2160/phase; metal in place; b2b warm	prepare_wall	8	45.833	45.791999999999994	45.916	45.833	0	-	-
+game/3840x2160/phase; metal in place; b2b warm	gpu_flush	8	914.2914786934853	901.7493575811386	918.499194085598	911.833718419075	0	-	-
+game/3840x2160/phase; metal in place; b2b warm	gpu_frame	8	6061.375141143799	6042.249500751495	6120.666861534119	6065.749563276768	0	-	-
+game/3840x2160/phase; metal in place; b2b warm	probe_before_cpu_loop_us	8	93.167	93.125	93.208	93.167	0	-	-
+game/3840x2160/phase; metal in place; b2b warm	probe_before_gpu_us	8	261.0422670841217	258.58357548713684	338.54227513074875	261.0422670841217	0.25	-	-
+game/3840x2160/phase; metal in place; b2b warm	probe_before_wall_us	8	1004.958	990.083	1124.958	1004.958	0	-	-
+game/3840x2160/phase; metal in place; b2b warm	probe_after_cpu_loop_us	8	93.875	93.833	94.166	93.875	0	-	-
+game/3840x2160/phase; metal in place; b2b warm	probe_after_gpu_us	8	255.25037199258804	255.12557476758957	255.3742378950119	255.25037199258804	0	-	-
+game/3840x2160/phase; metal in place; b2b warm	probe_after_wall_us	8	607.666	586.625	613.375	607.666	0	-	-
+game/3840x2160/whole; metal in place; paced 16.7 ms	frame_wall	8	11633.417	11481.75	12156.959	11483.333	0	0.9450207468879668	0.02435188032709248
+game/3840x2160/whole; metal in place; paced 16.7 ms	frame_cpu	8	2545.334	2481.75	2592.25	2497.334	0	0.9450207468879668	0.02435188032709248
+game/3840x2160/whole; metal in place; paced 16.7 ms	prepare_wall	8	302	298.792	305.709	300.459	0	0.9450207468879668	0.02435188032709248
+game/3840x2160/whole; metal in place; paced 16.7 ms	gpu_flush	8	1616.9166192412376	1517.7084133028984	1715.7085239887238	1602.49974578619	0	0.9450207468879668	0.02435188032709248
+game/3840x2160/whole; metal in place; paced 16.7 ms	gpu_frame	8	9366.999380290508	9213.792160153389	10206.417180597782	9372.8331848979	0	0.9450207468879668	0.02435188032709248
+game/3840x2160/whole; metal in place; paced 16.7 ms	probe_before_cpu_loop_us	8	93.291	93.25	95.042	93.291	0	-	-
+game/3840x2160/whole; metal in place; paced 16.7 ms	probe_before_gpu_us	8	847.25022315979	847.1664041280746	847.7494120597839	847.25022315979	0	-	-
+game/3840x2160/whole; metal in place; paced 16.7 ms	probe_before_wall_us	8	2508.875	2452.041	2575.958	2508.875	0	-	-
+game/3840x2160/whole; metal in place; paced 16.7 ms	probe_cadence_cpu_loop_us	8	289.625	289.583	289.75	289.625	0	-	-
+game/3840x2160/whole; metal in place; paced 16.7 ms	probe_cadence_gpu_us	8	514.3750458955765	430.5001348257065	514.9999633431435	433.33321809768677	0	-	-
+game/3840x2160/whole; metal in place; paced 16.7 ms	probe_cadence_wall_us	8	1789	1784.958	1947.208	1821.5	0	-	-
+game/3840x2160/whole; metal in place; paced 16.7 ms	probe_after_cpu_loop_us	8	288.792	214.667	289	288.792	0	-	-
+game/3840x2160/whole; metal in place; paced 16.7 ms	probe_after_gpu_us	8	423.1249913573265	422.9992628097534	507.20758736133575	423.1249913573265	0.125	-	-
+game/3840x2160/whole; metal in place; paced 16.7 ms	probe_after_wall_us	8	1168.291	1008.208	1224.375	1168.291	0	-	-
+game/3840x2160/remade; metal in place; paced 16.7 ms	frame_wall	8	13893.208	13140.625	14251.416	13450.458999999999	0	0.921161825726141	0.03878412962001531
+game/3840x2160/remade; metal in place; paced 16.7 ms	frame_cpu	8	3337.75	3249.958	3454.167	3297.625	0	0.921161825726141	0.03878412962001531
+game/3840x2160/remade; metal in place; paced 16.7 ms	prepare_wall	8	660.4169999999999	653.334	664.042	655.75	0	0.921161825726141	0.03878412962001531
+game/3840x2160/remade; metal in place; paced 16.7 ms	gpu_flush	8	4152.00088173151	3968.9168334007263	4266.584292054176	3979.042172431946	0	0.921161825726141	0.03878412962001531
+game/3840x2160/remade; metal in place; paced 16.7 ms	gpu_frame	8	10786.832310259342	10395.833291113377	11323.957704007626	10514.083318412304	0	0.921161825726141	0.03878412962001531
+game/3840x2160/remade; metal in place; paced 16.7 ms	probe_before_cpu_loop_us	8	93.125	93.125	93.167	93.125	0	-	-
+game/3840x2160/remade; metal in place; paced 16.7 ms	probe_before_gpu_us	8	844.1666141152382	843.8332006335258	844.5000275969505	844.1666141152382	0	-	-
+game/3840x2160/remade; metal in place; paced 16.7 ms	probe_before_wall_us	8	1214.5	1199.166	1225.916	1214.5	0	-	-
+game/3840x2160/remade; metal in place; paced 16.7 ms	probe_cadence_cpu_loop_us	8	289.625	289.583	289.667	289.625	0	-	-
+game/3840x2160/remade; metal in place; paced 16.7 ms	probe_cadence_gpu_us	8	427.9995337128639	344.7914496064186	430.3334280848503	425.62466114759445	0	-	-
+game/3840x2160/remade; metal in place; paced 16.7 ms	probe_cadence_wall_us	8	1862.125	1754.875	1889.125	1807.083	0	-	-
+game/3840x2160/remade; metal in place; paced 16.7 ms	probe_after_cpu_loop_us	8	288.875	288.833	289.041	288.875	0	-	-
+game/3840x2160/remade; metal in place; paced 16.7 ms	probe_after_gpu_us	8	423.00019413232803	422.95828461647034	423.1669008731842	423.00019413232803	0	-	-
+game/3840x2160/remade; metal in place; paced 16.7 ms	probe_after_wall_us	8	1191.375	1052.333	1211.916	1191.375	0	-	-
+game/3840x2160/phase; metal in place; paced 16.7 ms	frame_wall	8	11980.582999999999	11753.875	12561.042	11688.083	0	0.9325726141078838	0.026668866978635263
+game/3840x2160/phase; metal in place; paced 16.7 ms	frame_cpu	8	2490.375	2455.667	2559.459	2482.917	0	0.9325726141078838	0.026668866978635263
+game/3840x2160/phase; metal in place; paced 16.7 ms	prepare_wall	8	300.66700000000003	296.875	301.584	299.667	0	0.9325726141078838	0.026668866978635263
+game/3840x2160/phase; metal in place; paced 16.7 ms	gpu_flush	8	1694.374717772007	1677.6667907834053	1720.8745703101158	1695.9579661488533	0	0.9325726141078838	0.026668866978635263
+game/3840x2160/phase; metal in place; paced 16.7 ms	gpu_frame	8	9635.374881327152	9229.917079210281	10277.500376105309	9495.7510009408	0	0.9325726141078838	0.026668866978635263
+game/3840x2160/phase; metal in place; paced 16.7 ms	probe_before_cpu_loop_us	8	93.166	93.166	93.25	93.166	0	-	-
+game/3840x2160/phase; metal in place; paced 16.7 ms	probe_before_gpu_us	8	258.62548500299454	258.49975645542145	261.6662532091141	258.62548500299454	0.125	-	-
+game/3840x2160/phase; metal in place; paced 16.7 ms	probe_before_wall_us	8	993.125	979.75	1004.125	993.125	0	-	-
+game/3840x2160/phase; metal in place; paced 16.7 ms	probe_cadence_cpu_loop_us	8	289.584	289.583	289.625	289.584	0	-	-
+game/3840x2160/phase; metal in place; paced 16.7 ms	probe_cadence_gpu_us	8	516.3326859474182	514.3750458955765	625.6252527236938	514.8332566022873	0.125	-	-
+game/3840x2160/phase; metal in place; paced 16.7 ms	probe_cadence_wall_us	8	1954.583	1925.083	2012.625	1962.583	0	-	-
+game/3840x2160/phase; metal in place; paced 16.7 ms	probe_after_cpu_loop_us	8	288.834	210.792	288.875	288.834	0	-	-
+game/3840x2160/phase; metal in place; paced 16.7 ms	probe_after_gpu_us	8	423.41649532318115	422.83348739147186	507.0837214589119	423.41649532318115	0.125	-	-
+game/3840x2160/phase; metal in place; paced 16.7 ms	probe_after_wall_us	8	1198.166	1038.583	1444.916	1198.166	0.125	-	-
+game/3840x2160/whole; metal in place; paced 8.33 ms	frame_wall	8	11211.583	10493.666000000001	12146.458	11061.25	0	0.950207468879668	0.02142083951672827
+game/3840x2160/whole; metal in place; paced 8.33 ms	frame_cpu	8	2523.833	2456.375	2555.25	2470.5	0	0.950207468879668	0.02142083951672827
+game/3840x2160/whole; metal in place; paced 8.33 ms	prepare_wall	8	300.792	298.375	302.833	299	0	0.950207468879668	0.02142083951672827
+game/3840x2160/whole; metal in place; paced 8.33 ms	gpu_flush	8	1499.1248026490211	1449.4992792606354	1662.3744741082191	1503.1667426228523	0	0.950207468879668	0.02142083951672827
+game/3840x2160/whole; metal in place; paced 8.33 ms	gpu_frame	8	9006.332606077194	8417.249657213688	9984.292089939117	8892.875164747238	0	0.950207468879668	0.02142083951672827
+game/3840x2160/whole; metal in place; paced 8.33 ms	probe_before_cpu_loop_us	8	93.209	93.125	93.292	93.209	0	-	-
+game/3840x2160/whole; metal in place; paced 8.33 ms	probe_before_gpu_us	8	847.5836366415024	847.25022315979	847.8742092847824	847.5836366415024	0	-	-
+game/3840x2160/whole; metal in place; paced 8.33 ms	probe_before_wall_us	8	2518.791	2399.833	2597.208	2518.791	0	-	-
+game/3840x2160/whole; metal in place; paced 8.33 ms	probe_cadence_cpu_loop_us	8	289.625	289.625	289.625	289.625	0	-	-
+game/3840x2160/whole; metal in place; paced 8.33 ms	probe_cadence_gpu_us	8	431.000255048275	430.375337600708	516.0002037882805	430.9583455324173	0	-	-
+game/3840x2160/whole; metal in place; paced 8.33 ms	probe_cadence_wall_us	8	1837.583	1704	1897.75	1769.083	0	-	-
+game/3840x2160/whole; metal in place; paced 8.33 ms	probe_after_cpu_loop_us	8	288.958	288.75	303.125	288.958	0	-	-
+game/3840x2160/whole; metal in place; paced 8.33 ms	probe_after_gpu_us	8	423.1249913573265	423.00019413232803	507.500022649765	423.1249913573265	0.125	-	-
+game/3840x2160/whole; metal in place; paced 8.33 ms	probe_after_wall_us	8	1209.916	1077.583	1403.208	1209.916	0	-	-
+game/3840x2160/remade; metal in place; paced 8.33 ms	frame_wall	8	14539.625	12443.542	14744.542	13656.209	0	0.9362033195020747	0.034275273594563484
+game/3840x2160/remade; metal in place; paced 8.33 ms	frame_cpu	8	3306.042	3275.792	3327.083	3271.834	0	0.9362033195020747	0.034275273594563484
+game/3840x2160/remade; metal in place; paced 8.33 ms	prepare_wall	8	659.625	655.291	665.458	658.875	0	0.9362033195020747	0.034275273594563484
+game/3840x2160/remade; metal in place; paced 8.33 ms	gpu_flush	8	4252.33319401741	3563.8753324747086	4397.666081786156	4041.9157594442368	0	0.9362033195020747	0.034275273594563484
+game/3840x2160/remade; metal in place; paced 8.33 ms	gpu_frame	8	11002.416722476482	9335.333481431007	11711.83306723833	10498.45851957798	0	0.9362033195020747	0.034275273594563484
+game/3840x2160/remade; metal in place; paced 8.33 ms	probe_before_cpu_loop_us	8	93.167	93.125	99	93.167	0	-	-
+game/3840x2160/remade; metal in place; paced 8.33 ms	probe_before_gpu_us	8	843.999907374382	843.4997871518135	844.7915315628052	843.999907374382	0	-	-
+game/3840x2160/remade; metal in place; paced 8.33 ms	probe_before_wall_us	8	1216.083	1213.875	1219.25	1216.083	0	-	-
+game/3840x2160/remade; metal in place; paced 8.33 ms	probe_cadence_cpu_loop_us	8	289.583	289.333	289.625	289.583	0	-	-
+game/3840x2160/remade; metal in place; paced 8.33 ms	probe_cadence_gpu_us	8	429.5008257031441	343.7083214521408	506.5416917204857	428.7911579012871	0	-	-
+game/3840x2160/remade; metal in place; paced 8.33 ms	probe_cadence_wall_us	8	1789.291	1710.791	1841.375	1749.041	0	-	-
+game/3840x2160/remade; metal in place; paced 8.33 ms	probe_after_cpu_loop_us	8	288.834	231.958	288.917	288.834	0	-	-
+game/3840x2160/remade; metal in place; paced 8.33 ms	probe_after_gpu_us	8	339.16719257831573	254.99984622001648	339.5006060600281	339.16719257831573	0.125	-	-
+game/3840x2160/remade; metal in place; paced 8.33 ms	probe_after_wall_us	8	990.791	976.333	1147.875	990.791	0.125	-	-
+game/3840x2160/phase; metal in place; paced 8.33 ms	frame_wall	8	12627.958	11935.792000000001	12658.707999999999	12187.167000000001	0	0.933091286307054	0.029244624666464193
+game/3840x2160/phase; metal in place; paced 8.33 ms	frame_cpu	8	2506.459	2435.791	2516.208	2476.5	0	0.933091286307054	0.029244624666464193
+game/3840x2160/phase; metal in place; paced 8.33 ms	prepare_wall	8	302.08299999999997	296.708	303.16700000000003	300.125	0	0.933091286307054	0.029244624666464193
+game/3840x2160/phase; metal in place; paced 8.33 ms	gpu_flush	8	1776.95881575346	1701.2078315019608	1879.500225186348	1711.375080049038	0	0.933091286307054	0.029244624666464193
+game/3840x2160/phase; metal in place; paced 8.33 ms	gpu_frame	8	10478.376410901546	9779.666550457478	10647.332295775414	10055.24955689907	0	0.933091286307054	0.029244624666464193
+game/3840x2160/phase; metal in place; paced 8.33 ms	probe_before_cpu_loop_us	8	93.125	93.125	93.166	93.125	0	-	-
+game/3840x2160/phase; metal in place; paced 8.33 ms	probe_before_gpu_us	8	258.6245536804199	258.58357548713684	342.0412540435791	258.6245536804199	0.25	-	-
+game/3840x2160/phase; metal in place; paced 8.33 ms	probe_before_wall_us	8	997.125	979	1034.833	997.125	0.125	-	-
+game/3840x2160/phase; metal in place; paced 8.33 ms	probe_cadence_cpu_loop_us	8	289.583	289.583	289.625	289.583	0	-	-
+game/3840x2160/phase; metal in place; paced 8.33 ms	probe_cadence_gpu_us	8	516.4584144949913	514.0416324138641	583.2500755786896	513.9997228980064	0.125	-	-
+game/3840x2160/phase; metal in place; paced 8.33 ms	probe_cadence_wall_us	8	1904.625	1840.416	1927.583	1867.166	0	-	-
+game/3840x2160/phase; metal in place; paced 8.33 ms	probe_after_cpu_loop_us	8	288.958	288.834	293.5	288.958	0	-	-
+game/3840x2160/phase; metal in place; paced 8.33 ms	probe_after_gpu_us	8	423.0411723256111	422.5829616189003	506.9999024271965	423.0411723256111	0.125	-	-
+game/3840x2160/phase; metal in place; paced 8.33 ms	probe_after_wall_us	8	1292.458	1163.958	1393.291	1292.458	0.125	-	-
+game/hills-1920x1080/whole; metal in place; b2b warm	frame_wall	8	2259.9579999999996	2219.875	2290.583	2249.5409999999997	0	-	-
+game/hills-1920x1080/whole; metal in place; b2b warm	frame_cpu	8	213.833	213.375	214	213.792	0	-	-
+game/hills-1920x1080/whole; metal in place; b2b warm	prepare_wall	8	45.875	45.875	46.375	45.875	0	-	-
+game/hills-1920x1080/whole; metal in place; b2b warm	gpu_flush	8	670.7087159156799	666.2504747509956	678.6249577999115	670.7506254315376	0	-	-
+game/hills-1920x1080/whole; metal in place; b2b warm	gpu_frame	8	1832.5839191675186	1815.4578283429146	1863.3324652910233	1831.917092204094	0	-	-
+game/hills-1920x1080/whole; metal in place; b2b warm	probe_before_cpu_loop_us	8	95.958	93.209	96.041	95.958	0	-	-
+game/hills-1920x1080/whole; metal in place; b2b warm	probe_before_gpu_us	8	424.874946475029	255.9581771492958	844.3752303719521	424.874946475029	0.375	-	-
+game/hills-1920x1080/whole; metal in place; b2b warm	probe_before_wall_us	8	1186.458	621.5	1252.666	1186.458	0.125	-	-
+game/hills-1920x1080/whole; metal in place; b2b warm	probe_after_cpu_loop_us	8	94	93.875	94.125	94	0	-	-
+game/hills-1920x1080/whole; metal in place; b2b warm	probe_after_gpu_us	8	255.12464344501495	254.8331394791603	255.25037199258804	255.12464344501495	0	-	-
+game/hills-1920x1080/whole; metal in place; b2b warm	probe_after_wall_us	8	593.208	581.041	611.541	593.208	0	-	-
+game/hills-1920x1080/remade; metal in place; b2b warm	frame_wall	8	2337	2313.25	2361.167	2327.208	0	-	-
+game/hills-1920x1080/remade; metal in place; b2b warm	frame_cpu	8	217.25	216.875	230.083	217.167	0.125	-	-
+game/hills-1920x1080/remade; metal in place; b2b warm	prepare_wall	8	47.375	47.333000000000006	47.833	47.375	0.125	-	-
+game/hills-1920x1080/remade; metal in place; b2b warm	gpu_flush	8	732.9583168029785	729.0001958608627	749.1661235690117	731.7503914237022	0	-	-
+game/hills-1920x1080/remade; metal in place; b2b warm	gpu_frame	8	1899.9995663762093	1868.4165552258492	1919.1252067685127	1898.7497314810753	0	-	-
+game/hills-1920x1080/remade; metal in place; b2b warm	probe_before_cpu_loop_us	8	93.125	93.125	93.167	93.125	0	-	-
+game/hills-1920x1080/remade; metal in place; b2b warm	probe_before_gpu_us	8	255.83337992429733	255.33325970172882	339.374877512455	255.83337992429733	0.25	-	-
+game/hills-1920x1080/remade; metal in place; b2b warm	probe_before_wall_us	8	620.666	601.166	700.625	620.666	0	-	-
+game/hills-1920x1080/remade; metal in place; b2b warm	probe_after_cpu_loop_us	8	93.959	93.916	94	93.959	0.125	-	-
+game/hills-1920x1080/remade; metal in place; b2b warm	probe_after_gpu_us	8	255.12464344501495	254.95793670415878	255.20846247673035	255.12464344501495	0	-	-
+game/hills-1920x1080/remade; metal in place; b2b warm	probe_after_wall_us	8	605.541	586.916	615.083	605.541	0	-	-
+game/hills-1920x1080/snap; metal in place; b2b warm	frame_wall	8	2258.25	2242.5409999999997	2282.125	2256.0409999999997	0	-	-
+game/hills-1920x1080/snap; metal in place; b2b warm	frame_cpu	8	213.583	213	216.375	213.542	0	-	-
+game/hills-1920x1080/snap; metal in place; b2b warm	prepare_wall	8	45.834	45.833	46.375	45.875	0	-	-
+game/hills-1920x1080/snap; metal in place; b2b warm	gpu_flush	8	674.1248071193695	666.3333624601364	676.9997999072075	668.2500243186951	0	-	-
+game/hills-1920x1080/snap; metal in place; b2b warm	gpu_frame	8	1837.5422805547714	1826.5414983034134	1872.4175170063972	1834.0833485126495	0	-	-
+game/hills-1920x1080/snap; metal in place; b2b warm	probe_before_cpu_loop_us	8	93.125	93.125	93.167	93.125	0	-	-
+game/hills-1920x1080/snap; metal in place; b2b warm	probe_before_gpu_us	8	413.49977254867554	342.000275850296	514.1245201230049	413.49977254867554	0.125	-	-
+game/hills-1920x1080/snap; metal in place; b2b warm	probe_before_wall_us	8	778.291	707.875	1054	778.291	0.25	-	-
+game/hills-1920x1080/snap; metal in place; b2b warm	probe_after_cpu_loop_us	8	94.041	94	97.083	94.041	0	-	-
+game/hills-1920x1080/snap; metal in place; b2b warm	probe_after_gpu_us	8	255.12464344501495	254.99984622001648	255.4580569267273	255.12464344501495	0	-	-
+game/hills-1920x1080/snap; metal in place; b2b warm	probe_after_wall_us	8	590.083	589.75	593.458	590.083	0	-	-
+game/hills-1920x1080/phase; metal in place; b2b warm	frame_wall	8	2247.7909999999997	2223.0420000000004	2269.9159999999997	2239.5420000000004	0	-	-
+game/hills-1920x1080/phase; metal in place; b2b warm	frame_cpu	8	213.792	212.666	214.375	213.334	0	-	-
+game/hills-1920x1080/phase; metal in place; b2b warm	prepare_wall	8	45.875	45.834	45.916	45.875	0	-	-
+game/hills-1920x1080/phase; metal in place; b2b warm	gpu_flush	8	667.2916933894157	662.0408967137337	669.4169715046883	667.208805680275	0	-	-
+game/hills-1920x1080/phase; metal in place; b2b warm	gpu_frame	8	1820.1656639575958	1815.9169703722	1842.9169431328773	1826.5824764966965	0	-	-
+game/hills-1920x1080/phase; metal in place; b2b warm	probe_before_cpu_loop_us	8	93.166	93.125	94.875	93.166	0	-	-
+game/hills-1920x1080/phase; metal in place; b2b warm	probe_before_gpu_us	8	510.12542098760605	425.58368295431137	677.124597132206	510.12542098760605	0.25	-	-
+game/hills-1920x1080/phase; metal in place; b2b warm	probe_before_wall_us	8	908.916	779.333	1000.875	908.916	0.125	-	-
+game/hills-1920x1080/phase; metal in place; b2b warm	probe_after_cpu_loop_us	8	94	93.958	94.042	94	0	-	-
+game/hills-1920x1080/phase; metal in place; b2b warm	probe_after_gpu_us	8	255.29135018587112	254.99984622001648	255.4580569267273	255.29135018587112	0	-	-
+game/hills-1920x1080/phase; metal in place; b2b warm	probe_after_wall_us	8	603.041	588.166	613.375	603.041	0	-	-
+game/hills-1920x1080/whole; metal in place; paced 16.7 ms	frame_wall	8	5397.5	5380.5830000000005	5702	5437.083	0	0.921161825726141	0.031410581594230554
+game/hills-1920x1080/whole; metal in place; paced 16.7 ms	frame_cpu	8	1501.459	1447.25	1521.875	1469.917	0	0.921161825726141	0.031410581594230554
+game/hills-1920x1080/whole; metal in place; paced 16.7 ms	prepare_wall	8	297.5	293.459	298.625	295.833	0	0.921161825726141	0.031410581594230554
+game/hills-1920x1080/whole; metal in place; paced 16.7 ms	gpu_flush	8	1362.3330742120743	1287.2498482465744	1491.333357989788	1385.7502490282059	0	0.921161825726141	0.031410581594230554
+game/hills-1920x1080/whole; metal in place; paced 16.7 ms	gpu_frame	8	3492.3749044537544	3436.790779232979	3883.915953338146	3571.9992592930794	0	0.921161825726141	0.031410581594230554
+game/hills-1920x1080/whole; metal in place; paced 16.7 ms	probe_before_cpu_loop_us	8	95.959	93.125	99	95.959	0	-	-
+game/hills-1920x1080/whole; metal in place; paced 16.7 ms	probe_before_gpu_us	8	508.749857544899	339.12528306245804	508.91656428575516	508.749857544899	0.125	-	-
+game/hills-1920x1080/whole; metal in place; paced 16.7 ms	probe_before_wall_us	8	832.708	757.625	872.625	832.708	0.125	-	-
+game/hills-1920x1080/whole; metal in place; paced 16.7 ms	probe_cadence_cpu_loop_us	8	289.75	289.666	300.5	289.625	0	-	-
+game/hills-1920x1080/whole; metal in place; paced 16.7 ms	probe_cadence_gpu_us	8	681.624747812748	590.750016272068	848.7505838274956	681.0836493968964	0	-	-
+game/hills-1920x1080/whole; metal in place; paced 16.7 ms	probe_cadence_wall_us	8	1961.958	1870.708	2020	1908.333	0	-	-
+game/hills-1920x1080/whole; metal in place; paced 16.7 ms	probe_after_cpu_loop_us	8	289	288.792	294.75	289	0	-	-
+game/hills-1920x1080/whole; metal in place; paced 16.7 ms	probe_after_gpu_us	8	843.7503129243851	423.04210364818573	844.5000275969505	843.7503129243851	0	-	-
+game/hills-1920x1080/whole; metal in place; paced 16.7 ms	probe_after_wall_us	8	1558.583	1107.041	1883.708	1558.583	0	-	-
+game/hills-1920x1080/remade; metal in place; paced 16.7 ms	frame_wall	8	5633.7080000000005	5459.417	5890.9169999999995	5655.9169999999995	0	0.9279045643153527	0.03315032543710392
+game/hills-1920x1080/remade; metal in place; paced 16.7 ms	frame_cpu	8	1483.542	1464.292	1541.791	1483.25	0	0.9279045643153527	0.03315032543710392
+game/hills-1920x1080/remade; metal in place; paced 16.7 ms	prepare_wall	8	307.459	304.66700000000003	310.583	306.084	0	0.9279045643153527	0.03315032543710392
+game/hills-1920x1080/remade; metal in place; paced 16.7 ms	gpu_flush	8	1415.3337106108665	1405.6246727705002	1632.29089230299	1567.4587339162827	0	0.9279045643153527	0.03315032543710392
+game/hills-1920x1080/remade; metal in place; paced 16.7 ms	gpu_frame	8	3721.042536199093	3595.625050365925	3880.125470459461	3757.416270673275	0	0.9279045643153527	0.03315032543710392
+game/hills-1920x1080/remade; metal in place; paced 16.7 ms	probe_before_cpu_loop_us	8	103.458	99	103.541	103.458	0	-	-
+game/hills-1920x1080/remade; metal in place; paced 16.7 ms	probe_before_gpu_us	8	844.1247045993805	508.7507888674736	844.3752303719521	844.1247045993805	0	-	-
+game/hills-1920x1080/remade; metal in place; paced 16.7 ms	probe_before_wall_us	8	1207.291	893.541	1218.791	1207.291	0	-	-
+game/hills-1920x1080/remade; metal in place; paced 16.7 ms	probe_cadence_cpu_loop_us	8	290.083	289.625	299.875	289.625	0	-	-
+game/hills-1920x1080/remade; metal in place; paced 16.7 ms	probe_cadence_gpu_us	8	848.875381052494	681.6256791353226	850.2919226884842	681.9581612944603	0	-	-
+game/hills-1920x1080/remade; metal in place; paced 16.7 ms	probe_cadence_wall_us	8	1958.791	1872.833	2028.25	1908.5	0	-	-
+game/hills-1920x1080/remade; metal in place; paced 16.7 ms	probe_after_cpu_loop_us	8	288.834	288.791	288.875	288.834	0	-	-
+game/hills-1920x1080/remade; metal in place; paced 16.7 ms	probe_after_gpu_us	8	675.000250339508	587.5835195183754	843.999907374382	675.000250339508	0.25	-	-
+game/hills-1920x1080/remade; metal in place; paced 16.7 ms	probe_after_wall_us	8	1358.5	1204.958	1566.375	1358.5	0	-	-
+game/hills-1920x1080/phase; metal in place; paced 16.7 ms	frame_wall	8	5448.583	5428.25	5564.5419999999995	5471.7919999999995	0	0.9450207468879668	0.020701574809724732
+game/hills-1920x1080/phase; metal in place; paced 16.7 ms	frame_cpu	8	1482.375	1436.75	1507.208	1458.541	0	0.9450207468879668	0.020701574809724732
+game/hills-1920x1080/phase; metal in place; paced 16.7 ms	prepare_wall	8	297.41700000000003	296.333	300.167	295.542	0	0.9450207468879668	0.020701574809724732
+game/hills-1920x1080/phase; metal in place; paced 16.7 ms	gpu_flush	8	1420.4587787389755	1292.7502393722534	1489.3757179379463	1417.0417562127113	0	0.9450207468879668	0.020701574809724732
+game/hills-1920x1080/phase; metal in place; paced 16.7 ms	gpu_frame	8	3526.916727423668	3485.3750839829445	3657.916560769081	3597.5417122244835	0	0.9450207468879668	0.020701574809724732
+game/hills-1920x1080/phase; metal in place; paced 16.7 ms	probe_before_cpu_loop_us	8	94.334	93.125	94.916	94.334	0	-	-
+game/hills-1920x1080/phase; metal in place; paced 16.7 ms	probe_before_gpu_us	8	658.6248055100441	425.499863922596	849.2916822433472	658.6248055100441	0.25	-	-
+game/hills-1920x1080/phase; metal in place; paced 16.7 ms	probe_before_wall_us	8	1018.333	803.833	1449.208	1018.333	0.25	-	-
+game/hills-1920x1080/phase; metal in place; paced 16.7 ms	probe_cadence_cpu_loop_us	8	309.125	289.625	310.875	289.667	0	-	-
+game/hills-1920x1080/phase; metal in place; paced 16.7 ms	probe_cadence_gpu_us	8	567.7081644535065	543.7089130282402	681.624747812748	515.0837823748589	0	-	-
+game/hills-1920x1080/phase; metal in place; paced 16.7 ms	probe_cadence_wall_us	8	1970.541	1860.166	2035.791	1902.958	0	-	-
+game/hills-1920x1080/phase; metal in place; paced 16.7 ms	probe_after_cpu_loop_us	8	290.334	288.834	290.667	290.334	0	-	-
+game/hills-1920x1080/phase; metal in place; paced 16.7 ms	probe_after_gpu_us	8	843.4168994426727	675.1250475645065	843.9579978585243	843.4168994426727	0	-	-
+game/hills-1920x1080/phase; metal in place; paced 16.7 ms	probe_after_wall_us	8	1493.458	1428.666	1638.375	1493.458	0	-	-
+game/hills-1920x1080/whole; metal in place; paced 8.33 ms	frame_wall	8	6511.375	6451.708	6559.333	6503.292	0	0.946058091286307	0.02434245882787206
+game/hills-1920x1080/whole; metal in place; paced 8.33 ms	frame_cpu	8	1412.541	1383.833	1442.166	1390.667	0	0.946058091286307	0.02434245882787206
+game/hills-1920x1080/whole; metal in place; paced 8.33 ms	prepare_wall	8	290.916	288.292	291.791	289.917	0	0.946058091286307	0.02434245882787206
+game/hills-1920x1080/whole; metal in place; paced 8.33 ms	gpu_flush	8	1843.9171835780144	1776.4167860150337	1861.2919375300407	1788.5006964206696	0	0.946058091286307	0.02434245882787206
+game/hills-1920x1080/whole; metal in place; paced 8.33 ms	gpu_frame	8	4922.6246774196625	4856.916144490242	4963.166080415249	4873.123951256275	0	0.946058091286307	0.02434245882787206
+game/hills-1920x1080/whole; metal in place; paced 8.33 ms	probe_before_cpu_loop_us	8	99.042	99	103.5	99.042	0	-	-
+game/hills-1920x1080/whole; metal in place; paced 8.33 ms	probe_before_gpu_us	8	844.4162085652351	844.1675454378128	844.7505533695221	844.4162085652351	0	-	-
+game/hills-1920x1080/whole; metal in place; paced 8.33 ms	probe_before_wall_us	8	1205.791	1181.208	1248.333	1205.791	0	-	-
+game/hills-1920x1080/whole; metal in place; paced 8.33 ms	probe_cadence_cpu_loop_us	8	289.583	289.542	289.625	289.583	0	-	-
+game/hills-1920x1080/whole; metal in place; paced 8.33 ms	probe_cadence_gpu_us	8	849.749892950058	849.4164794683456	850.0004187226295	849.6241644024849	0	-	-
+game/hills-1920x1080/whole; metal in place; paced 8.33 ms	probe_cadence_wall_us	8	1879.833	1862	1901.291	1864.791	0	-	-
+game/hills-1920x1080/whole; metal in place; paced 8.33 ms	probe_after_cpu_loop_us	8	295.792	288.875	317.667	295.792	0	-	-
+game/hills-1920x1080/whole; metal in place; paced 8.33 ms	probe_after_gpu_us	8	843.8751101493835	765.499658882618	844.249501824379	843.8751101493835	0	-	-
+game/hills-1920x1080/whole; metal in place; paced 8.33 ms	probe_after_wall_us	8	1587.875	1467.416	1668.583	1587.875	0	-	-
+game/hills-1920x1080/remade; metal in place; paced 8.33 ms	frame_wall	8	6735.2080000000005	6645.917	6752.667	6713.875	0	0.933091286307054	0.022906259654780537
+game/hills-1920x1080/remade; metal in place; paced 8.33 ms	frame_cpu	8	1435.583	1392.792	1451.458	1410.041	0	0.933091286307054	0.022906259654780537
+game/hills-1920x1080/remade; metal in place; paced 8.33 ms	prepare_wall	8	300.708	300.459	301.91700000000003	300.375	0	0.933091286307054	0.022906259654780537
+game/hills-1920x1080/remade; metal in place; paced 8.33 ms	gpu_flush	8	2038.3745431900024	1982.2502508759499	2064.540982246399	1989.1243427991867	0	0.933091286307054	0.022906259654780537
+game/hills-1920x1080/remade; metal in place; paced 8.33 ms	gpu_frame	8	5108.082666993141	5038.166418671608	5158.166401088238	5077.875219285488	0	0.933091286307054	0.022906259654780537
+game/hills-1920x1080/remade; metal in place; paced 8.33 ms	probe_before_cpu_loop_us	8	99.042	99	99.084	99.042	0	-	-
+game/hills-1920x1080/remade; metal in place; paced 8.33 ms	probe_before_gpu_us	8	844.1256359219551	843.9589291810989	844.3752303719521	844.1256359219551	0	-	-
+game/hills-1920x1080/remade; metal in place; paced 8.33 ms	probe_before_wall_us	8	1204.5	1176.125	1220.916	1204.5	0	-	-
+game/hills-1920x1080/remade; metal in place; paced 8.33 ms	probe_cadence_cpu_loop_us	8	289.417	289.292	289.583	289.416	0	-	-
+game/hills-1920x1080/remade; metal in place; paced 8.33 ms	probe_cadence_gpu_us	8	846.1251854896545	845.7917720079422	848.3752608299255	845.9994569420815	0	-	-
+game/hills-1920x1080/remade; metal in place; paced 8.33 ms	probe_cadence_wall_us	8	1817.25	1762.083	1855.416	1803.125	0	-	-
+game/hills-1920x1080/remade; metal in place; paced 8.33 ms	probe_after_cpu_loop_us	8	288.833	288.833	289	288.833	0	-	-
+game/hills-1920x1080/remade; metal in place; paced 8.33 ms	probe_after_gpu_us	8	843.7503129243851	659.8755717277527	844.1247045993805	843.7503129243851	0	-	-
+game/hills-1920x1080/remade; metal in place; paced 8.33 ms	probe_after_wall_us	8	1543.083	1371.166	1590.541	1543.083	0	-	-
+game/hills-1920x1080/phase; metal in place; paced 8.33 ms	frame_wall	8	6463.75	6424.375	6612.667	6495.375	0	0.9341286307053942	0.02433067707992989
+game/hills-1920x1080/phase; metal in place; paced 8.33 ms	frame_cpu	8	1414.5	1396.792	1427.291	1402.333	0	0.9341286307053942	0.02433067707992989
+game/hills-1920x1080/phase; metal in place; paced 8.33 ms	prepare_wall	8	291.95799999999997	287.83299999999997	292.70799999999997	290.79200000000003	0	0.9341286307053942	0.02433067707992989
+game/hills-1920x1080/phase; metal in place; paced 8.33 ms	gpu_flush	8	1766.374334692955	1759.1258510947227	1849.2918461561203	1776.8749967217445	0	0.9341286307053942	0.02433067707992989
+game/hills-1920x1080/phase; metal in place; paced 8.33 ms	gpu_frame	8	4867.250099778175	4826.333373785019	4965.166561305523	4857.833497226238	0	0.9341286307053942	0.02433067707992989
+game/hills-1920x1080/phase; metal in place; paced 8.33 ms	probe_before_cpu_loop_us	8	93.208	93.125	94.959	93.208	0	-	-
+game/hills-1920x1080/phase; metal in place; paced 8.33 ms	probe_before_gpu_us	8	426.500104367733	339.1662612557411	679.9167022109032	426.500104367733	0.25	-	-
+game/hills-1920x1080/phase; metal in place; paced 8.33 ms	probe_before_wall_us	8	794.416	690.625	1366.791	794.416	0.375	-	-
+game/hills-1920x1080/phase; metal in place; paced 8.33 ms	probe_cadence_cpu_loop_us	8	289.583	289.541	289.625	289.542	0	-	-
+game/hills-1920x1080/phase; metal in place; paced 8.33 ms	probe_cadence_gpu_us	8	849.7508242726326	849.4993671774864	849.9994874000549	849.500298500061	0	-	-
+game/hills-1920x1080/phase; metal in place; paced 8.33 ms	probe_cadence_wall_us	8	1886.791	1877.416	1921.333	1881.75	0	-	-
+game/hills-1920x1080/phase; metal in place; paced 8.33 ms	probe_after_cpu_loop_us	8	288.875	288.833	302.625	288.875	0	-	-
+game/hills-1920x1080/phase; metal in place; paced 8.33 ms	probe_after_gpu_us	8	844.1247045993805	679.749995470047	844.3752303719521	844.1247045993805	0	-	-
+game/hills-1920x1080/phase; metal in place; paced 8.33 ms	probe_after_wall_us	8	1590.916	1580.291	1690.208	1590.916	0.125	-	-
+game/meadow-1920x1080/drawn; metal in place; b2b warm	frame_wall	8	2593.75	2582.916	2597	2589.208	0	-	-
+game/meadow-1920x1080/drawn; metal in place; b2b warm	frame_cpu	8	206.833	204.292	208.5	206.417	0	-	-
+game/meadow-1920x1080/drawn; metal in place; b2b warm	prepare_wall	8	103.917	102.125	104.5	103.334	0	-	-
+game/meadow-1920x1080/drawn; metal in place; b2b warm	gpu_flush	8	-0	-0	-0	-0	0	-	-
+game/meadow-1920x1080/drawn; metal in place; b2b warm	gpu_frame	8	2114.499919116497	2105.9997379779816	2118.833363056183	2112.9585802555084	0	-	-
+game/meadow-1920x1080/drawn; metal in place; b2b warm	probe_before_cpu_loop_us	8	96.792	94.833	99.041	96.792	0	-	-
+game/meadow-1920x1080/drawn; metal in place; b2b warm	probe_before_gpu_us	8	510.8742043375969	427.95855551958084	533.9588969945908	510.8742043375969	0.125	-	-
+game/meadow-1920x1080/drawn; metal in place; b2b warm	probe_before_wall_us	8	1275.166	1232.458	1365.708	1275.166	0.125	-	-
+game/meadow-1920x1080/drawn; metal in place; b2b warm	probe_after_cpu_loop_us	8	94.084	94	94.125	94.084	0	-	-
+game/meadow-1920x1080/drawn; metal in place; b2b warm	probe_after_gpu_us	8	255.20846247673035	255.0007775425911	255.37516921758652	255.20846247673035	0	-	-
+game/meadow-1920x1080/drawn; metal in place; b2b warm	probe_after_wall_us	8	593.416	589.125	599.291	593.416	0	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 16.7 ms	frame_wall	8	6810.417	6588.9169999999995	6901.5830000000005	6767.9580000000005	0	0.9481327800829875	0.020048042343273408
+game/meadow-1920x1080/drawn; metal in place; paced 16.7 ms	frame_cpu	8	1454.041	1371.834	1469.584	1400.417	0	0.9481327800829875	0.020048042343273408
+game/meadow-1920x1080/drawn; metal in place; paced 16.7 ms	prepare_wall	8	653.958	632.416	663.0409999999999	638.792	0	0.9481327800829875	0.020048042343273408
+game/meadow-1920x1080/drawn; metal in place; paced 16.7 ms	gpu_flush	8	-0	-0	-0	-0	0	0.9481327800829875	0.020048042343273408
+game/meadow-1920x1080/drawn; metal in place; paced 16.7 ms	gpu_frame	8	4424.499347805977	4306.625574827194	4598.000086843967	4410.499706864357	0	0.9481327800829875	0.020048042343273408
+game/meadow-1920x1080/drawn; metal in place; paced 16.7 ms	probe_before_cpu_loop_us	8	93.166	93.125	95.042	93.166	0	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 16.7 ms	probe_before_gpu_us	8	427.87566781044006	342.7499905228615	430.4582253098488	427.87566781044006	0.125	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 16.7 ms	probe_before_wall_us	8	1278.75	1100.833	1338.666	1278.75	0	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 16.7 ms	probe_cadence_cpu_loop_us	8	289.625	289.584	296.083	289.625	0	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 16.7 ms	probe_cadence_gpu_us	8	592.6666781306267	546.9992756843567	682.7507168054581	516.6251212358475	0	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 16.7 ms	probe_cadence_wall_us	8	1914.375	1857.708	1981.833	1862.166	0	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 16.7 ms	probe_after_cpu_loop_us	8	288.833	217.209	288.875	288.833	0	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 16.7 ms	probe_after_gpu_us	8	507.29140639305115	423.625111579895	844.5000275969505	507.29140639305115	0.25	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 16.7 ms	probe_after_wall_us	8	1144.875	1085.041	1592.958	1144.875	0.25	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 8.33 ms	frame_wall	8	6646.417	6440.875	6850.542	6584.625	0	0.9491701244813278	0.016714636001113354
+game/meadow-1920x1080/drawn; metal in place; paced 8.33 ms	frame_cpu	8	1366.625	1301.333	1380.542	1324.041	0	0.9491701244813278	0.016714636001113354
+game/meadow-1920x1080/drawn; metal in place; paced 8.33 ms	prepare_wall	8	616.833	612.25	626.1669999999999	611.792	0	0.9491701244813278	0.016714636001113354
+game/meadow-1920x1080/drawn; metal in place; paced 8.33 ms	gpu_flush	8	-0	-0	-0	-0	0	0.9491701244813278	0.016714636001113354
+game/meadow-1920x1080/drawn; metal in place; paced 8.33 ms	gpu_frame	8	4630.124196410179	4163.16743940115	4757.1249306201935	4368.291236460209	0	0.9491701244813278	0.016714636001113354
+game/meadow-1920x1080/drawn; metal in place; paced 8.33 ms	probe_before_cpu_loop_us	8	94.917	93.125	96.041	94.917	0	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 8.33 ms	probe_before_gpu_us	8	427.2088408470154	342.625193297863	427.5832325220108	427.2088408470154	0	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 8.33 ms	probe_before_wall_us	8	1195.583	1155.041	1329.916	1195.583	0.125	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 8.33 ms	probe_cadence_cpu_loop_us	8	289.583	289.541	289.625	289.583	0	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 8.33 ms	probe_cadence_gpu_us	8	681.6666573286057	677.0826876163483	682.1257993578911	674.8754531145096	0	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 8.33 ms	probe_cadence_wall_us	8	1740.125	1690.458	1805.708	1709.208	0	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 8.33 ms	probe_after_cpu_loop_us	8	288.958	288.792	290.416	288.958	0	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 8.33 ms	probe_after_gpu_us	8	507.24949687719345	423.2078790664673	675.5422800779343	507.24949687719345	0.25	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 8.33 ms	probe_after_wall_us	8	1228.958	1207.291	1301.291	1228.958	0	-	-
+game/meadow-3840x2160/drawn; metal in place; b2b warm	frame_wall	8	6859.625	6792.125	6924.75	6843.959	0	-	-
+game/meadow-3840x2160/drawn; metal in place; b2b warm	frame_cpu	8	307.042	303.125	312.208	305.667	0	-	-
+game/meadow-3840x2160/drawn; metal in place; b2b warm	prepare_wall	8	97.458	96.167	98.20800000000001	96.833	0	-	-
+game/meadow-3840x2160/drawn; metal in place; b2b warm	gpu_flush	8	-0	-0	-0	-0	0	-	-
+game/meadow-3840x2160/drawn; metal in place; b2b warm	gpu_frame	8	6250.041536986828	6183.083169162273	6302.542053163052	6226.999685168266	0	-	-
+game/meadow-3840x2160/drawn; metal in place; b2b warm	probe_before_cpu_loop_us	8	93.208	93.125	97.584	93.208	0	-	-
+game/meadow-3840x2160/drawn; metal in place; b2b warm	probe_before_gpu_us	8	511.70773804187775	427.749939262867	847.2083136439323	511.70773804187775	0.375	-	-
+game/meadow-3840x2160/drawn; metal in place; b2b warm	probe_before_wall_us	8	1635.208	1357.083	1691.083	1635.208	0.125	-	-
+game/meadow-3840x2160/drawn; metal in place; b2b warm	probe_after_cpu_loop_us	8	94.083	94	94.5	94.083	0	-	-
+game/meadow-3840x2160/drawn; metal in place; b2b warm	probe_after_gpu_us	8	255.25037199258804	255.12557476758957	255.4580569267273	255.25037199258804	0	-	-
+game/meadow-3840x2160/drawn; metal in place; b2b warm	probe_after_wall_us	8	606.333	601.166	626	606.333	0	-	-
+game/meadow-3840x2160/drawn; metal in place; paced 16.7 ms	frame_wall	8	11662.458	11426	13043.166	11809.958	0	0.9424273858921162	0.02449782161613667
+game/meadow-3840x2160/drawn; metal in place; paced 16.7 ms	frame_cpu	8	1939.667	1848.791	2009.458	1866.208	0	0.9424273858921162	0.02449782161613667
+game/meadow-3840x2160/drawn; metal in place; paced 16.7 ms	prepare_wall	8	679.334	673.583	701.791	671	0	0.9424273858921162	0.02449782161613667
+game/meadow-3840x2160/drawn; metal in place; paced 16.7 ms	gpu_flush	8	-0	-0	-0	-0	0	0.9424273858921162	0.02449782161613667
+game/meadow-3840x2160/drawn; metal in place; paced 16.7 ms	gpu_frame	8	8839.958347380161	8459.333330392838	10125.62494724989	8878.749795258045	0	0.9424273858921162	0.02449782161613667
+game/meadow-3840x2160/drawn; metal in place; paced 16.7 ms	probe_before_cpu_loop_us	8	98.167	93.208	99.083	98.167	0	-	-
+game/meadow-3840x2160/drawn; metal in place; paced 16.7 ms	probe_before_gpu_us	8	427.41652578115463	342.625193297863	847.5007489323616	427.41652578115463	0.25	-	-
+game/meadow-3840x2160/drawn; metal in place; paced 16.7 ms	probe_before_wall_us	8	1354.541	1317.958	1795.583	1354.541	0.25	-	-
+game/meadow-3840x2160/drawn; metal in place; paced 16.7 ms	probe_cadence_cpu_loop_us	8	289.625	289.625	289.667	289.625	0	-	-
+game/meadow-3840x2160/drawn; metal in place; paced 16.7 ms	probe_cadence_gpu_us	8	395.25050669908524	347.125343978405	431.87569826841354	429.04168367385864	0.125	-	-
+game/meadow-3840x2160/drawn; metal in place; paced 16.7 ms	probe_cadence_wall_us	8	1780.958	1742.5	1921.625	1779.291	0	-	-
+game/meadow-3840x2160/drawn; metal in place; paced 16.7 ms	probe_after_cpu_loop_us	8	288.875	288.792	289	288.875	0	-	-
+game/meadow-3840x2160/drawn; metal in place; paced 16.7 ms	probe_after_gpu_us	8	422.74966835975647	339.20910209417343	507.20851868391037	422.74966835975647	0	-	-
+game/meadow-3840x2160/drawn; metal in place; paced 16.7 ms	probe_after_wall_us	8	1070.875	1055.875	1210.166	1070.875	0	-	-
+game/meadow-3840x2160/drawn; metal in place; paced 8.33 ms	frame_wall	8	13198.583999999999	12322.334	13774.209	12689.5	0	0.9553941908713693	0.018241488471143385
+game/meadow-3840x2160/drawn; metal in place; paced 8.33 ms	frame_cpu	8	1976.416	1838.792	2009.791	1879.458	0	0.9553941908713693	0.018241488471143385
+game/meadow-3840x2160/drawn; metal in place; paced 8.33 ms	prepare_wall	8	707.375	669.708	712	679.375	0	0.9553941908713693	0.018241488471143385
+game/meadow-3840x2160/drawn; metal in place; paced 8.33 ms	gpu_flush	8	-0	-0	-0	-0	0	0.9553941908713693	0.018241488471143385
+game/meadow-3840x2160/drawn; metal in place; paced 8.33 ms	gpu_frame	8	10168.791748583317	9247.458539903164	10937.917046248913	9772.500023245811	0	0.9553941908713693	0.018241488471143385
+game/meadow-3840x2160/drawn; metal in place; paced 8.33 ms	probe_before_cpu_loop_us	8	96.375	94.875	97.583	96.375	0	-	-
+game/meadow-3840x2160/drawn; metal in place; paced 8.33 ms	probe_before_gpu_us	8	427.7080297470093	394.49986070394516	847.3340421915054	427.7080297470093	0.375	-	-
+game/meadow-3840x2160/drawn; metal in place; paced 8.33 ms	probe_before_wall_us	8	1407.208	1303.875	1686	1407.208	0.125	-	-
+game/meadow-3840x2160/drawn; metal in place; paced 8.33 ms	probe_cadence_cpu_loop_us	8	289.625	289.583	289.625	289.584	0	-	-
+game/meadow-3840x2160/drawn; metal in place; paced 8.33 ms	probe_cadence_gpu_us	8	508.6669698357582	429.49989438056946	515.2085795998573	430.62493205070496	0	-	-
+game/meadow-3840x2160/drawn; metal in place; paced 8.33 ms	probe_cadence_wall_us	8	1805.166	1784	1933.833	1791.75	0	-	-
+game/meadow-3840x2160/drawn; metal in place; paced 8.33 ms	probe_after_cpu_loop_us	8	288.875	288.833	289.084	288.875	0	-	-
+game/meadow-3840x2160/drawn; metal in place; paced 8.33 ms	probe_after_gpu_us	8	423.1249913573265	423.0840131640434	675.249844789505	423.1249913573265	0.25	-	-
+game/meadow-3840x2160/drawn; metal in place; paced 8.33 ms	probe_after_wall_us	8	1256.5	1154.125	1413.916	1256.5	0	-	-

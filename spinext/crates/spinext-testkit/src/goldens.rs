@@ -41,6 +41,11 @@
 //! it the corpus part prints a `SKIPPED:` line and is left out, unless
 //! [`REQUIRE_CORPUS_VAR`](crate::conformance::REQUIRE_CORPUS_VAR) is set,
 //! when it is one R47 failure, as in check 12.
+//!
+//! Scenes with images (R49, R50) have a list of their own,
+//! [`image_scenes`] and `goldens-images.txt`, with its own entry point
+//! [`check_goldens_images`]: nothing that walks [`builtin_scenes`] or
+//! `goldens.txt` meets them. They are fixtures and hand-built scenes too.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -55,6 +60,7 @@ use crate::compare::write_image_png;
 use crate::conformance::{Check, Recorder, Report, corpus_absent, corpus_required};
 use crate::corpus;
 use crate::fixtures::{self, examples};
+use crate::image_scene::{ImageContent, with_images};
 use crate::multiapp::{Config, Granularity, MultiApp, TextSource};
 use crate::scene::{self, FillId, SceneDesc};
 
@@ -602,6 +608,9 @@ pub enum RenderError {
     /// The renderer refused a prepared fill, at this index of
     /// [`Content::Prepared`]'s `fills`.
     RasterizePrepared(usize, spinext_core::Error),
+    /// The renderer refused an image of a scene with images, at this index
+    /// of its list, or its texels.
+    Image(usize, spinext_core::Error),
     /// The render failed.
     Render(TileSize, spinext_core::Error),
     /// The render changed the target's size.
@@ -614,6 +623,7 @@ impl fmt::Display for RenderError {
             Self::Prepare(id, e) => write!(f, "preparing {id}: {e}"),
             Self::RasterizeScene(id, e) => write!(f, "rasterizing {id}: {e}"),
             Self::RasterizePrepared(i, e) => write!(f, "rasterizing the fill at index {i}: {e}"),
+            Self::Image(i, e) => write!(f, "making the image at index {i}: {e}"),
             Self::Render(t, e) => write!(f, "rendering at {t:?}: {e}"),
             Self::TargetResized(t) => write!(f, "rendering at {t:?} resized the target"),
         }
@@ -894,14 +904,22 @@ fn check_scene(
 ) {
     rec.case();
     let name = &scene.name;
-    let renders = match render_scene(prepare, r, scene) {
-        Ok(renders) => renders,
-        Err(e) => {
-            rec.fail("R7", name, "the scene renders", e);
-            return;
-        }
-    };
-    let disagreements = tile_disagreements(&renders);
+    match render_scene(prepare, r, scene) {
+        Ok(renders) => check_renders(rec, name, &renders, goldens, "goldens.txt"),
+        Err(e) => rec.fail("R7", name, "the scene renders", e),
+    }
+}
+
+/// Requires `renders` of scene `name` to agree and to have the hash its
+/// golden in `goldens`, read from the file `list`, has.
+fn check_renders(
+    rec: &mut Recorder,
+    name: &str,
+    renders: &[(TileSize, Target); 3],
+    goldens: &BTreeMap<String, Golden>,
+    list: &str,
+) {
+    let disagreements = tile_disagreements(renders);
     let mut failed = !disagreements.is_empty();
     for d in &disagreements {
         rec.fail(
@@ -918,7 +936,7 @@ fn check_scene(
                 "R46",
                 name,
                 "a golden for this scene",
-                "none in goldens.txt",
+                format!("none in {list}"),
             );
         }
         Some(golden) => {
@@ -931,7 +949,7 @@ fn check_scene(
                     .find(|(t, _)| *t == tile)
                     .expect("three tile sizes");
                 let actual = Golden {
-                    name: name.clone(),
+                    name: name.to_owned(),
                     size: target.size(),
                     hash: fnv1a64(target.as_bytes()),
                 };
@@ -1066,4 +1084,393 @@ pub fn regenerate(prepare: PrepareFn, r: &mut dyn Renderer) -> Result<Regenerate
         files.push(path);
     }
     Ok(Regenerated { per_source, files })
+}
+
+// ------------------------------------------------------ scenes with images
+
+/// The environment variable that [`regenerate_images`]'s callers require:
+/// `SPINEXT_WRITE_GOLDENS_IMAGES`.
+pub const WRITE_IMAGES_VAR: &str = "SPINEXT_WRITE_GOLDENS_IMAGES";
+
+/// The header of `goldens-images.txt`.
+const IMAGES_HEADER: &str = concat!(
+    "# Spinext goldens of scenes with images: cpu's whole-frame renderings\n",
+    "# (spinext-testkit src/goldens.rs, image_scenes()).\n",
+    "# name WxH fnv1a64-of-target-bytes\n",
+    "# Written by\n",
+    "#   SPINEXT_WRITE_GOLDENS_IMAGES=1 cargo test --offline -p spinext-cpu --test goldens",
+    " regenerate_image_goldens -- --ignored\n",
+);
+
+/// The golden list of scenes with images, `goldens/goldens-images.txt`.
+pub fn image_list_path() -> PathBuf {
+    goldens_dir().join("goldens-images.txt")
+}
+
+/// Reads and parses `goldens/goldens-images.txt`.
+pub fn load_image_list() -> Result<Vec<Golden>, Box<dyn std::error::Error>> {
+    let text = std::fs::read_to_string(image_list_path())?;
+    Ok(parse_list(&text)?)
+}
+
+/// A golden scene with images.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImageGoldenScene {
+    /// The name, starting with `image/`.
+    pub name: String,
+    /// The fills, which the frame names as `RasterId(index)`.
+    pub fills: Vec<PreparedFill>,
+    /// The images, which the frame's paints name as `ImageId(index)`.
+    pub images: Vec<ImageContent>,
+    /// The frame. Its damage is ignored: [`render_image_scene`] renders the
+    /// whole frame.
+    pub frame: Frame,
+}
+
+/// The golden scenes with images, in a fixed order: the frame fixtures
+/// with images, named `image/<case>`, then two scenes built here,
+/// `image/windows` and `image/page`.
+pub fn image_scenes() -> Vec<ImageGoldenScene> {
+    let fixture = |f: &fixtures::FrameImageCase| ImageGoldenScene {
+        name: format!("image/{}", f.case.name),
+        fills: f.case.rasters.clone(),
+        images: f.images.clone(),
+        frame: f.case.frame.clone(),
+    };
+    let mut out: Vec<_> = fixtures::frame_image_cases().iter().map(fixture).collect();
+    out.push(windows_scene());
+    out.push(page_scene());
+    out
+}
+
+/// The clockwise rectangle [x0, x1) x [y0, y1) in subpixels (1/32 of a
+/// pixel), as a prepared fill.
+fn subpixel_rect(x0: i32, y0: i32, x1: i32, y1: i32) -> PreparedFill {
+    use spinext_core::{FillRule, Segment};
+    PreparedFill {
+        segments: vec![
+            Segment::new(x0, y0, x1, y0),
+            Segment::new(x1, y0, x1, y1),
+            Segment::new(x1, y1, x0, y1),
+            Segment::new(x0, y1, x0, y0),
+        ],
+        rule: FillRule::NonZero,
+    }
+}
+
+/// An image whose texel (u, v) is `texel(u, v)`.
+fn image_of((width, height): (u32, u32), texel: impl Fn(u32, u32) -> [u8; 4]) -> ImageContent {
+    let desc = spinext_core::ImageDesc {
+        width,
+        height,
+        kind: spinext_core::ImageKind::Color,
+    };
+    let texels = (0..height).flat_map(|v| (0..width).map(move |u| (u, v)));
+    ImageContent::new(desc, texels.flat_map(|(u, v)| texel(u, v)).collect())
+}
+
+/// A picture without a repeat at a tile's size: smooth steps in each
+/// channel under a fine one, premultiplied by an alpha of at least `least`.
+fn picture(least: u32) -> impl Fn(u32, u32) -> [u8; 4] {
+    move |u, v| {
+        let a = least + (u * 5 + v * 3) % (256 - least);
+        let c = |x: u32| ((x & 255) * a / 255) as u8;
+        [
+            c(u * 7 + v),
+            c(v * 6 + (u ^ v) % 16),
+            c(u * v / 3 + 40),
+            a as u8,
+        ]
+    }
+}
+
+/// `image/windows`: an opaque picture as the wallpaper, a translucent one
+/// enlarged 8 times in a clipped group, a third inside a group of opacity
+/// below 255, an image painted opaque over fills it hides, footprints past every
+/// edge, and plain fills between them.
+fn windows_scene() -> ImageGoldenScene {
+    use spinext_core::{Group, GroupClip, ImageId, Paint, TexelRect};
+    let size = SurfaceSize::new(96, 72);
+    let fills = vec![
+        subpixel_rect(-64, -64, 98 * 32, 74 * 32),
+        // A window with edges at parts of a pixel.
+        subpixel_rect(10 * 32 + 9, 8 * 32 + 21, 70 * 32 + 5, 52 * 32 + 13),
+        subpixel_rect(0, 0, 40 * 32, 24 * 32 + 16),
+    ];
+    let mut frame = Frame::new(size, Color::new(24, 26, 30, 255));
+    frame.groups = vec![
+        Group {
+            parent: 0,
+            opacity: 255,
+            clip: Some(GroupClip {
+                raster: RasterId(1),
+                dx: 0,
+                dy: 0,
+            }),
+        },
+        Group {
+            parent: 0,
+            opacity: 150,
+            clip: None,
+        },
+    ];
+    let clip = Rect::of_surface(size);
+    let mut add = |raster, (dx, dy), color, opacity, clip, group| {
+        frame.instances.push(Instance {
+            raster: RasterId(raster),
+            dx,
+            dy,
+            color,
+            opacity,
+            clip,
+            group,
+        });
+        frame.instances.len() as u32 - 1
+    };
+    let under = add(2, (50, 40), Color::new(200, 0, 0, 255), 255, clip, 0);
+    let wallpaper = add(0, (0, 0), Color::WHITE, 255, clip, 0);
+    let blurred = add(0, (0, 0), Color::WHITE, 255, clip, 1);
+    add(2, (20, 14), Color::new(0, 60, 90, 120), 200, clip, 1);
+    let inside = add(2, (30, 30), Color::WHITE, 255, clip, 2);
+    add(2, (44, 34), Color::new(90, 80, 0, 128), 255, clip, 2);
+    let cut = Rect::new(60, -5, 96, 40);
+    let over = add(0, (0, 0), Color::WHITE, 220, cut, 0);
+    // The wallpaper's picture is image 0.
+    let paint = |instance, image, source, (ax, ay), m| Paint {
+        instance,
+        image: ImageId(image),
+        source,
+        ax,
+        ay,
+        m,
+        opaque: image == 0,
+    };
+    frame.paints = vec![
+        paint(under, 1, TexelRect::new(0, 0, 12, 9), (48, 36), 2),
+        paint(wallpaper, 0, TexelRect::new(3, 2, 53, 39), (-2, -1), 1),
+        paint(blurred, 1, TexelRect::new(1, 1, 11, 8), (2, -4), 3),
+        paint(inside, 1, TexelRect::new(0, 0, 12, 9), (28, 28), 2),
+        paint(over, 0, TexelRect::new(10, 5, 50, 45), (56, 0), 0),
+    ];
+    let images = vec![
+        image_of((55, 47), picture(256 - 1)),
+        image_of((12, 9), picture(60)),
+    ];
+    ImageGoldenScene {
+        name: "image/windows".to_owned(),
+        fills,
+        images,
+        frame,
+    }
+}
+
+/// `image/page`: rows of cells from one coverage atlas at m = 0, each its
+/// own source rectangle, position, colour and opacity, one line enlarged
+/// twice, over a translucent picture.
+fn page_scene() -> ImageGoldenScene {
+    use spinext_core::{ImageDesc, ImageId, ImageKind, Paint, TexelRect};
+    const CELL: (u32, u32) = (8, 10);
+    const CELLS: u32 = 16;
+    let size = SurfaceSize::new(128, 60);
+    let desc = ImageDesc {
+        width: CELL.0 * CELLS,
+        height: CELL.1,
+        kind: ImageKind::Coverage,
+    };
+    // Cell c: a ring whose centre and width change with c, with soft edges.
+    let atlas = (0..desc.height)
+        .flat_map(|v| (0..desc.width).map(move |u| (u, v)))
+        .map(|(u, v)| {
+            let (c, x, y) = ((u / CELL.0) as i32, (u % CELL.0) as i32, v as i32);
+            let (dx, dy) = (2 * x - 7, 2 * y - 9 + c % 3);
+            let d = (dx * dx + dy * dy - 24 - c).abs();
+            (255 - 9 * d - c).clamp(0, 255) as u8
+        })
+        .collect();
+    let images = vec![
+        ImageContent::new(desc, atlas),
+        image_of((32, 15), picture(90)),
+    ];
+    let clip = Rect::of_surface(size);
+    let mut frame = Frame::new(size, Color::WHITE);
+    let mut add = |paint: Paint, color, opacity| {
+        frame.paints.push(Paint {
+            instance: frame.instances.len() as u32,
+            ..paint
+        });
+        frame.instances.push(Instance {
+            raster: RasterId(0),
+            dx: 0,
+            dy: 0,
+            color,
+            opacity,
+            clip,
+            group: 0,
+        });
+    };
+    let paint = |image, source, (ax, ay), m| Paint {
+        instance: 0,
+        image: ImageId(image),
+        source,
+        ax,
+        ay,
+        m,
+        opaque: false,
+    };
+    let back = paint(1, TexelRect::new(0, 0, 32, 15), (0, 0), 2);
+    add(back, Color::WHITE, 180);
+    for line in 0..4u32 {
+        let m = u8::from(line == 3);
+        let step = 7i32 << m;
+        for i in 0..(16 >> m) {
+            let c = (i * 5 + line * 3) % CELLS;
+            let source = TexelRect::new(c * CELL.0, 0, (c + 1) * CELL.0, CELL.1);
+            let at = (3 + i as i32 * step, 2 + 12 * line as i32);
+            let a = 255 - 40 * line as u8;
+            let color = Color::new(a / 5, (i * 6) as u8, a / 2, a);
+            add(paint(0, source, at, m), color, 255 - (i * 4) as u8);
+        }
+    }
+    let fills = vec![subpixel_rect(-64, -64, 130 * 32, 62 * 32)];
+    ImageGoldenScene {
+        name: "image/page".to_owned(),
+        fills,
+        images,
+        frame,
+    }
+}
+
+/// Rasterizes `scene`'s fills, makes its images and renders it as a whole
+/// frame onto a (0, 0, 0, 0) target at tile sizes 4, 8 and 16. Releases
+/// every raster and image it made, also on error.
+pub fn render_image_scene(
+    r: &mut dyn Renderer,
+    scene: &ImageGoldenScene,
+) -> Result<[(TileSize, Target); 3], RenderError> {
+    /// The images made for one scene, released when dropped.
+    struct Images<'a, 'b> {
+        held: &'b mut Rasters<'a>,
+        ids: Vec<spinext_core::ImageId>,
+    }
+    impl Drop for Images<'_, '_> {
+        fn drop(&mut self) {
+            for id in self.ids.drain(..) {
+                let _ = self.held.r.release_image(id);
+            }
+        }
+    }
+    let mut held = Rasters { r, ids: Vec::new() };
+    for (i, fill) in scene.fills.iter().enumerate() {
+        let id = held
+            .r
+            .rasterize(fill)
+            .map_err(|e| RenderError::RasterizePrepared(i, e))?;
+        held.ids.push(id);
+    }
+    let mut images = Images {
+        held: &mut held,
+        ids: Vec::new(),
+    };
+    for (i, image) in scene.images.iter().enumerate() {
+        let r = &mut *images.held.r;
+        let id = r
+            .create_image(image.desc)
+            .map_err(|e| RenderError::Image(i, e))?;
+        images.ids.push(id);
+        let whole = spinext_core::TexelRect::of_image(image.desc);
+        r.write_image(id, whole, &image.texels)
+            .map_err(|e| RenderError::Image(i, e))?;
+    }
+    let frame = fixtures::with_rasters(&scene.frame, &images.held.ids);
+    let mut frame = with_images(&frame, &images.ids);
+    frame.damage = vec![Rect::of_surface(frame.size)];
+    let mut out = [TileSize::T4, TileSize::T8, TileSize::T16].map(|t| (t, Target::new(frame.size)));
+    for (tile, target) in &mut out {
+        let r = &mut *images.held.r;
+        r.render(&frame, *tile, target)
+            .map_err(|e| RenderError::Render(*tile, e))?;
+        if target.size() != frame.size {
+            return Err(RenderError::TargetResized(*tile));
+        }
+    }
+    Ok(out)
+}
+
+/// Compares `r`'s whole-frame rendering of every scene of
+/// [`image_scenes`], at tile sizes 4, 8 and 16, with
+/// `goldens-images.txt`: failures as [`check_goldens_where`]'s. When the
+/// list cannot be read or parsed the check records one R46 failure and
+/// compares nothing.
+pub fn check_goldens_images(r: &mut dyn Renderer) -> Report {
+    const LIST: &str = "goldens-images.txt";
+    let mut rec = Recorder::new(Check::Goldens);
+    let goldens: BTreeMap<String, Golden> = match load_image_list() {
+        Ok(list) => list.into_iter().map(|g| (g.name.clone(), g)).collect(),
+        Err(e) => {
+            rec.case();
+            rec.fail("R46", LIST, "a readable golden list", e);
+            return rec.finish();
+        }
+    };
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    for scene in image_scenes() {
+        rec.case();
+        let name = &scene.name;
+        match render_image_scene(r, &scene) {
+            Ok(renders) => check_renders(&mut rec, name, &renders, &goldens, LIST),
+            Err(e) => rec.fail("R7", name, "the scene renders", e),
+        }
+        seen.insert(name.clone());
+    }
+    for name in goldens.keys().filter(|n| !seen.contains(*n)) {
+        rec.fail(
+            "R46",
+            name,
+            "a golden scene of this name",
+            "none; the golden list names a scene that no longer exists",
+        );
+    }
+    rec.finish()
+}
+
+/// The text of `goldens-images.txt` as `r` renders [`image_scenes`]. Every
+/// scene's renders at tile sizes 4, 8 and 16 must agree.
+pub fn image_list_text(r: &mut dyn Renderer) -> Result<String, String> {
+    let mut lines = BTreeMap::new();
+    let mut problems = Vec::new();
+    for scene in image_scenes() {
+        let name = scene.name.clone();
+        match render_image_scene(r, &scene) {
+            Err(e) => problems.push(format!("{name}: {e}")),
+            Ok(renders) => {
+                let disagreements = tile_disagreements(&renders);
+                problems.extend(disagreements.iter().map(|d| format!("{name}: {d}")));
+                let target = &renders[0].1;
+                let golden = Golden {
+                    name: name.clone(),
+                    size: target.size(),
+                    hash: fnv1a64(target.as_bytes()),
+                };
+                lines.insert(name, golden.to_string());
+            }
+        }
+    }
+    if !problems.is_empty() {
+        return Err(problems.join("\n"));
+    }
+    let mut text = String::from(IMAGES_HEADER);
+    for line in lines.values() {
+        text.push_str(line);
+        text.push('\n');
+    }
+    Ok(text)
+}
+
+/// Writes `goldens-images.txt` from `r` (`cpu`). Its callers check
+/// [`WRITE_IMAGES_VAR`].
+pub fn regenerate_images(r: &mut dyn Renderer) -> Result<PathBuf, String> {
+    let text = image_list_text(r)?;
+    let path = image_list_path();
+    std::fs::write(&path, text).map_err(|e| format!("writing {}: {e}", path.display()))?;
+    Ok(path)
 }

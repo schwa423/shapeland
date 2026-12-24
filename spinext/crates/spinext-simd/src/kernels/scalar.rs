@@ -53,6 +53,16 @@ pub(crate) fn blend_row(dst: &mut [[u8; 4]], cov: &[u8], o: u8, color: [u8; 4]) 
     }
 }
 
+/// [`blend_row`] with a colour a pixel, `colors`.
+pub(crate) fn blend_colors_row(dst: &mut [[u8; 4]], colors: &[[u8; 4]], cov: &[u8], o: u8) {
+    debug_assert!(dst.len() == colors.len() && colors.len() == cov.len());
+    for ((d, &p), &c) in dst.iter_mut().zip(colors).zip(cov) {
+        if c != 0 {
+            *d = source_over(source_color(c, o, p), *d);
+        }
+    }
+}
+
 /// R40 step 4 over a row slice with one factor per pixel: where the
 /// group is isolated with a nonzero factor (0 < f < 255), composites t
 /// scaled by f onto dst. Where f = 255 the group is passed through and

@@ -217,15 +217,19 @@ fn a_backdrops_regions() {
 
 /// Both levels at four bytes; the first direction and the halvings at eight.
 ///
+/// The first direction runs along x, so it covers the output's columns and
+/// the input's rows: the second direction reads the rows above and below.
+///
 /// Mutations: scratch at four bytes (the rule before D-114); the halvings
-/// left out, or one too many; the output at full size.
+/// left out, or one too many; the output at full size; the first direction
+/// as large as the output.
 #[test]
 fn a_blurs_charge() {
     let r = frame(rect(10, 20, 50, 60), [10, 20], [5.0, 5.0], 1).regions();
     // Input 108 × 108 pixels, output 38 × 38 texels, one halving 54 × 54.
     assert_eq!(
         blur_charge(&r, 1),
-        108 * 108 * 4 + 38 * 38 * 4 + 38 * 38 * 8 + 54 * 54 * 8
+        108 * 108 * 4 + 38 * 38 * 4 + 38 * 54 * 8 + 54 * 54 * 8
     );
     // At m = 0 there is no halving.
     let r = frame(rect(0, 0, 8, 8), [0, 0], [4.0, 0.0], 0).regions();
@@ -235,9 +239,12 @@ fn a_blurs_charge() {
     let r = frame(rect(0, 0, 256, 512), [0, 0], [20.0, 20.0], 3).regions();
     let (input, output) = (r.input.area(), r.output.0.area());
     assert_eq!(input % 64, 0, "the input is made of whole texels");
+    let columns = (r.output.0.x1 - r.output.0.x0) as u64;
+    let first = columns * ((r.input.y1 - r.input.y0) / 8) as u64;
+    assert!(first > output);
     assert_eq!(
         blur_charge(&r, 3),
-        4 * input + 12 * output + 8 * (input / 4 + input / 16 + input / 64)
+        4 * input + 4 * output + 8 * (first + input / 4 + input / 16 + input / 64)
     );
 }
 

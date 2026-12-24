@@ -842,6 +842,7 @@ mod tests {
             }],
             groups: vec![],
             damage: vec![surface],
+            paints: Vec::new(),
         };
         let mut t = Target::new(VIEW);
         r.render(&frame, TileSize::T8, &mut t).unwrap();

@@ -254,9 +254,14 @@ fn summarize_checksums_and_export() {
         .lines()
         .find(|l| l.starts_with("compare: samples"))
         .unwrap_or_else(|| panic!("no samples line:\n{}", o.stdout));
-    assert!(line.starts_with("compare: samples differ: "), "{line}");
-    assert!(line.contains("b/samples.tsv"), "{line}");
-    assert!(!line.contains("a/samples.tsv"), "{line}");
+    if cfg!(target_os = "macos") {
+        assert!(line.starts_with("compare: samples differ: "), "{line}");
+        assert!(line.contains("b/samples.tsv"), "{line}");
+        assert!(!line.contains("a/samples.tsv"), "{line}");
+    } else {
+        // Without a hash (design/009) only a changed size shows.
+        assert_eq!(line, "compare: samples match");
+    }
 
     // The export.
     let dest = t.0.join("exported");

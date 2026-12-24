@@ -6,6 +6,7 @@ design/022 section 2 (call B), step e3. Amends, in its steps: `spinext/SPEC.md` 
 R37, R38, R41, the note after R45, R46, R47; new R49, R50, P7 to P9,
 example 9.11; all written out in Appendix A) and one sentence of
 `spinext/COUNTERS.md`. Raises OQ-57, OQ-58.
+Amended by D-130 (2026-12-23): opaque is said by a paint, not by an image.
 
 ## Summary
 
@@ -58,7 +59,7 @@ do not change. An item is an instance row (48 bytes) and a paint row
 | Q2 Exact or to a tolerance | exact: integers in the kernel, one rounding | 4 |
 | Q3 How `metal` holds images | regions of a plain buffer, subject to probe i0 | 3 |
 | Q4 When an image is finished | by queue order; OQ-57 settled before `Blur` animates | 2 |
-| Q5 A texel that breaks R5; the opaque mark | clamped after filtering; the mark forces alpha 255 | 1 |
+| Q5 A texel that breaks R5; an opaque paint | clamped after filtering; an opaque paint reads alpha as 255 | 1 |
 | Q6 Limits | m ≤ 8; sides ≤ 8192; 2^25 texels an image | 1 |
 | Q7 Where a frame's paints travel in Rust | a field of `Frame`, keyed by instance | Steps |
 | Q8 The `SPEC.md` text | Appendix A, approved as step i1's contract | Steps |
@@ -133,9 +134,14 @@ The full text is Appendix A; its core is R50:**
   as written. The caller damages the pixels that read a changed
   texel: its own S × S pixels grown by S/2 (design/022 section 5
   step 3). The renderer cannot see a texel change and does not try.
-- **What an opaque image may hide (Q5).** The mark forces alpha to
-  255, so it is meaning: a wrong mark changes pixels the same way on
-  every implementation and in a full or a damaged render.
+- **What an opaque paint may hide (Q5).** A paint says whether it is
+  opaque, that is, whether it reads a colour image's alpha as 255; on
+  a coverage image that has no effect. It is said at each use, not at
+  the image's creation, since what an image holds can change from
+  frame to frame: one paint of an image may be opaque and the next, in
+  the same frame, not. It is not trusted but carried out: said of
+  texels that are not opaque, it changes pixels the same way on every
+  implementation and in a full or a damaged render.
 - **A channel above its alpha (Q5)** cannot be refused without
   reading texels only the GPU has seen. The clamp makes every image
   valid input; R39 stays within 255 [C].
@@ -181,7 +187,7 @@ In `spinext-core`, on `Renderer`:
                    bytes: &[u8]) -> Result<(), Error>;
     fn release_image(&mut self, image: ImageId) -> Result<(), Error>;
 
-`ImageDesc` is width, height, kind and the opaque mark. `bytes` is
+`ImageDesc` is width, height and kind; `Paint` has `opaque`. `bytes` is
 the rectangle's rows: four bytes a colour texel as R6, one a coverage
 texel. Ids are never reused. Errors are R7's (Appendix A). The
 defaults refuse: `create_image` returns `Error::NoImages`, the other
@@ -189,7 +195,7 @@ two `Error::UnknownImage`, and a frame with a paint fails validation
 with `UnknownImage`. `validate_frame` and `validate_render` keep
 their signatures and treat every image as unknown; a sibling of
 each, `..._with_images`, takes a second closure from an id to the
-image's size, kind and mark.
+image's size and kind.
 
 On `MetalRenderer` only:
 
@@ -321,8 +327,9 @@ What it gives up is below, and nothing here has been timed.**
   plus one, 0 for none [R, `spinext-core/src/layout.rs`].
 - **`place` and `segment` do not change.** The CPU writes the
   footprint into the row's clip rectangle, and into its colour word
-  alpha 255 for a marked image and 0 otherwise, which is the word
-  `place`'s solid test reads [R, `place.metal`, `solid_mark`]. No
+  alpha 255 for an opaque paint of a colour image and 0 otherwise,
+  which is the word `place`'s solid test reads [R, `place.metal`,
+  `solid_mark`]. No
   kernel reads a texel to decide what an image hides. Image frames
   therefore place by the cut rectangle, which `COUNTERS.md`'s placed
   tiles gain one sentence for.
@@ -519,14 +526,14 @@ Appendix C. No other protected file changes.
 | 6 | A frame that makes one image by a render, the frame before it complete: `FrameLog::waits` (waits that blocked) is 0, and 0 reads back | a wait is counted |
 | 7 | A steady stream of frames that each make k images by renders, on two slots: `FrameLog::waits` a frame is 1 at k = 1, and 1 or 2 at k = 2 (2 when issuing an image's render takes the CPU less time than the GPU needs to run it) [I; C, RV, a model]; `waits_made` and `frame_wall` reported beside the same stream with images made by a pass | 0 waits (section 2's reasoning is wrong), more than 1 at k = 1, or more than 2 at k = 2 |
 | 8 | A group of opacity below 255 without a clip, replaced as P8 says, gives the frame's bytes everywhere | a byte differs |
-| 9 | Over Paris, a full-screen image marked opaque, at m = 0 and opacity 255, costs at most 1.5 times the composite time of a full-screen opaque fill at opacity 255. Both are solid in every tile and hide the same keys, so the difference is the paint's alone [I, no measurement behind the 1.5] | above 1.5: stops for the owner with i0's figures |
+| 9 | Over Paris, a full-screen colour image under an opaque paint, at m = 0 and opacity 255, costs at most 1.5 times the composite time of a full-screen opaque fill at opacity 255. Both are solid in every tile and hide the same keys, so the difference is the paint's alone [I, no measurement behind the 1.5] | above 1.5: stops for the owner with i0's figures |
 | 10 | Widening by a rule of section 6's form changes no byte of a narrow item | the wide item's design finds one |
 
 ## Testing plan
 
 - **Conformance:** check 15, frames with images against `cpu`, as
-  check 8 is; R7's new errors in their order; P7 to P9; the mark and
-  the clamp; a new image reads zero; an atlas with unlike
+  check 8 is; R7's new errors in their order; P7 to P9; opaque
+  paints and the clamp; a new image reads zero; an atlas with unlike
   neighbours; footprints off the surface.
 - **`metal`:** each write path (upload in place, staged upload,
   render into an image, a pass) against `cpu`; the order of uploads
@@ -585,9 +592,9 @@ by renders waits once a frame until design/025, which comes before
 `Blur` animates. (b) Complete before use: a wait in every frame that
 makes an image, by any means.
 
-**Q5. Bad texels and the mark.** (a) Clamp after filtering; the mark
-forces alpha (pick). (b) An error: needs every texel read on the
-CPU, impossible for an image a pass wrote.
+**Q5. Bad texels and opaque paints.** (a) Clamp after filtering; an
+opaque paint reads alpha as 255 (pick). (b) An error: needs every
+texel read on the CPU, impossible for an image a pass wrote.
 
 **Q6. Limits.** (a) m ≤ 8, sides ≤ 8192, 2^25 texels (pick). (b) No
 texel limit: an image may pass one binding on a Pixel 11.
@@ -691,9 +698,9 @@ Coverage image, p its one byte: s = div255(div255(cov·p)·o), and src
 as above from the instance's colour."
 
 **R41, example added.** "Stopping the search downward, within the
-same stack level, below an instance whose paint's image is marked
-opaque, where cov = 255 and o = 255: src_a is 255 by the mark, with
-no texel read."
+same stack level, below an instance with an opaque paint of a colour
+image, where cov = 255 and o = 255: src_a is 255 by R50, with no
+texel read."
 
 **The note after R45, first sentence replaced.** "Group clips (R48)
 and paints (R50) need no rule here: a pixel's value depends on the
@@ -707,27 +714,32 @@ v − v0."
 **R46, added to the list.** "how an image's texels were written (an
 upload, several uploads, a render, any other means) and when; where
 and how an image is stored; whether two paints name one image or
-images with equal texels in their source rectangles; whether an
-image was kept from an earlier frame or made again."
+images with equal texels in their source rectangles, for colour both
+paints opaque or neither; whether an image was kept from an earlier
+frame or made again."
 
 **R47, item 12.** "R49, R50, R38, P7 to P9: frames with paints
-byte-identical to `cpu`, at every m, both kinds, marked and
-unmarked, with texels that break R5, source rectangles inside an
-atlas and footprints partly off the surface; a new image reads zero;
-every error of R7's image rows and text; and items 9 and 10 on such
-frames."
+of colour and of coverage images, opaque paints and others,
+byte-identical to `cpu`, at every m, with texels that break R5,
+source rectangles inside an atlas and footprints partly off the
+surface; a new image reads zero; every error of R7's image rows and
+text; and items 9 and 10 on such frames."
 
 **R49 (image).** "An image is a grid of W_I × H_I texels (limits in
 R7) of one kind: *colour*, a texel being four bytes r, g, b, a read
-as a colour of R5, or *coverage*, a texel being one byte 0..255. A
-colour image may be marked *opaque*. Texel (u, v) has 0 ≤ u < W_I
-and 0 ≤ v < H_I. Every texel of a new image is zero. A texel's bytes
-need not satisfy R5; R50 says what is drawn."
+as a colour of R5, or *coverage*, a texel being one byte 0..255.
+Texel (u, v) has 0 ≤ u < W_I and 0 ≤ v < H_I. Every texel of a new
+image is zero. A texel's bytes need not satisfy R5; R50 says what is
+drawn."
 
 **R50 (paint).** "A paint is: an instance of the frame; an image; a
 source rectangle [u0, u1) × [v0, v1) of its texels, not empty and
 inside the image; an origin (ax, ay) of whole pixels in surface
-coordinates; and an enlargement m, with S = 2^m. This rule defines
+coordinates; an enlargement m, with S = 2^m; and whether the paint is
+*opaque*, that is, whether it reads every texel of a colour image as
+having alpha 255. Opaque belongs to the paint and not to the image: of
+two paints of one image, in one frame too, one may be opaque and the
+other not. On a coverage image it has no effect. This rule defines
 the paint of an enlargement by 2^m at a whole-pixel origin. Its
 *footprint* is the surface pixels [ax, ax + S·(u1 − u0)) × [ay, ay +
 S·(v1 − v0)); the cut of R37 belongs to this kind of paint. At
@@ -741,8 +753,8 @@ texel t, the paint's value is
     p_c = ⌊((2S − wx)·(2S − wy)·t_c(U0, V0) + wx·(2S − wy)·t_c(U1, V0)
           + (2S − wx)·wy·t_c(U0, V1) + wx·wy·t_c(U1, V1) + 2S²) / 4S²⌋
 
-computed exactly. For a colour image marked opaque, p_a is then set
-to 255. For a colour image, p_r, p_g and p_b are then each replaced
+computed exactly. For an opaque paint of a colour image, p_a is then
+set to 255. For a colour image, p_r, p_g and p_b are then each replaced
 by min(p_c, p_a). At m = 0, wx = wy = 0 and p is t(U0, V0) before
 those two steps."
 
@@ -752,9 +764,9 @@ Reason: wx = wy = 0, so p_c = ⌊(4·t_c + 2) / 4⌋ = t_c."
 
 **P8 (an image is a group's buffer).** "Let group g hold instances
 k..l, its subgroups' included, and nothing else. Let a colour image
-I, not marked opaque, hold at each texel the colour R40 has on top
-of the stack when it closes g at the pixel that texel lands on,
-under a paint at m = 0 whose footprint contains every surface pixel
+I hold at each texel the colour R40 has on top of the stack when it
+closes g at the pixel that texel lands on, under a paint at m = 0
+that is not opaque and whose footprint contains every surface pixel
 where f_g ≠ 0; its texels at pixels where f_g = 255, where R40
 gives g no buffer, may be anything. Replace g, its subgroups and
 those instances by one

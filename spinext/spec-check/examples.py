@@ -192,3 +192,32 @@ for c in range(256):
         if c == 0 or o == 0:
             assert f == 0
 print('R48 factor: f = 255 iff c = o = 255, and f = 0 if c = 0 or o = 0, for all 65536 pairs')
+
+# ---------------------------------------------------------------- images
+# Example 9.11 (a paint, R50, and its source colour, R38).
+im911 = make_image(2, 1, 'color', data=bytes((200, 0, 0, 200, 0, 0, 100, 255)))
+p911 = {'instance': 0, 'image': 'im', 'source': (0, 0, 2, 1), 'origin': (0, 0), 'm': 1}
+expect('9.11 footprint', footprint(p911), (0, 0, 4, 2))
+expect('9.11 row 0: ny, j, wy, V0, V1', paint_axis(0, 0, 2, 0, 1), (-1, -1, 3, 0, 0))
+expect('9.11 pixels 0..3: nx, i, wx', [paint_axis(x, 0, 2, 0, 2)[:3] for x in range(4)],
+       [(-1, -1, 3), (1, 0, 1), (3, 0, 3), (5, 1, 1)])
+expect('9.11 p', [paint_value(p911, im911, x, 0) for x in range(4)],
+       [(200, 0, 0, 200), (150, 0, 25, 214), (50, 0, 75, 241), (0, 0, 100, 255)])
+expect('9.11 pixel 1 alpha before rounding', F(weigh(2, 1, 3, 200, 255, 200, 255) - 2 * 2 * 2, 4 * 2 * 2),
+       F(21375, 100))
+expect('9.11 (3*200 + 255)*4/16', F((3 * 200 + 255) * 4, 16), F(21375, 100))
+expect('9.11 s', div255(255 * 128), 128)
+expect('9.11 src', paint_source('color', (150, 0, 25, 214), 255, 128, (0, 0, 0, 0)), (75, 0, 13, 107))
+cr['foot911'] = rect_raster(0, 0, 4, 2)
+fr = {'W': 4, 'H': 2, 'bg': WHITE, 'paints': [p911], 'instances': [
+    {'raster': 'foot911', 'off': (0, 0), 'color': (0, 0, 0, 0), 'opacity': 128, 'clip': (0, 0, 4, 2),
+     'group': 0}]}
+expect('9.11 F at pixel 1', render_full(fr, cr, {'im': im911})[(1, 0)], (223, 148, 161, 255))
+cov911 = make_image(1, 1, 'coverage', data=bytes((96,)))
+expect('9.11 coverage paint s', div255(div255(255 * 96) * 255), 96)
+expect('9.11 coverage paint src', paint_source('coverage', (96,), 255, 255, (0, 0, 0, 128)), (0, 0, 0, 48))
+fr = {'W': 1, 'H': 1, 'bg': (0, 0, 0, 0), 'instances': [
+    {'raster': 'full', 'off': (0, 0), 'color': (0, 0, 0, 128), 'opacity': 255, 'clip': (0, 0, 1, 1),
+     'group': 0}],
+      'paints': [{'instance': 0, 'image': 'im', 'source': (0, 0, 1, 1), 'origin': (0, 0), 'm': 0}]}
+expect('9.11 coverage paint over nothing', render_full(fr, cr, {'im': cov911})[(0, 0)], (0, 0, 0, 48))

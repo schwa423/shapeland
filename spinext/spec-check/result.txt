@@ -10,3 +10,13 @@ max err/bound ratio: 0.9654240220594199
 shared-edge cases: 3626 pixels 708942 max |covA+covB-covU|: 3
 translation cases: 4000 shuffle cases: 4000
 failures: 0
+R50 against rationals and against 12 fraction bits, P7 at m = 0: pixels 692212 second seed 724178
+R50 weight pairs times texels: 29530 second seed 28295 largest intermediate: 66977792
+R50 against tent weights, inner source rectangles, origins to 2^20: pixels 48000
+P8 identity, every (cov, o): cases 196608
+coverage paints: cases 400000
+clamp of texels that break R5: cases 300000
+P9 whole-pixel moves: 2700
+pixels that read a texel (note after R45): cases 117
+P8 on whole compositions: pixels with a factor below 255 105842 all equal; of 255, not compared, 13999
+image checks: all held

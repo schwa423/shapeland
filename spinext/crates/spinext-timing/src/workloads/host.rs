@@ -13,6 +13,7 @@ use objc2::rc::autoreleasepool;
 use spinext_metal::metal::Device;
 
 use spinext_metal::metal::Buffer;
+use spinext_metal::renderer::testing::sample_clocks;
 use spinext_trace::span;
 
 use super::busy::{self, plan_item};
@@ -21,12 +22,13 @@ use super::gpu_probe::{GpuProbe, WorkFactor};
 use super::grid::{Action, Grid, GridState, after, missed_slot, next_action, probe_slots_in};
 use super::{
     BlockResult, FrameObs, Params, ProbeObs, ProbeWhen, Profile, Unit, bench_blocks, bench_second,
-    churn, damage, flat, flat_bench, flat_frame, flat_metal, flush_overlap, is_flat_bench, paced,
-    prepare, shared_levels, stages, ticks_to_seconds, xform,
+    churn, damage, flat, flat_bench, flat_frame, flat_metal, flush_overlap, image_cover,
+    is_flat_bench, paced, prepare, shared_levels, stages, ticks_to_seconds, xform,
 };
 use crate::profile::{
     self, Membership, PolicyReadback, QosClass, TimeConstraint, Timebase, Workgroup,
 };
+use crate::trace::clocks::Pair;
 use crate::trace::gpu;
 use crate::trace::session::Tracer;
 use crate::window::Display;
@@ -169,6 +171,14 @@ fn fixed_loop() -> f64 {
     x
 }
 
+/// A pair of the CPU's and `device`'s clocks read now, for the tracer.
+fn read_clocks(device: &Device) -> Option<Pair> {
+    Pair::read(|| {
+        let p = sample_clocks(device);
+        (p.cpu, p.gpu)
+    })
+}
+
 /// The host of one run's blocks, on the measuring thread.
 pub(super) struct Host<'w> {
     pub params: Params,
@@ -289,10 +299,8 @@ impl Host<'_> {
             root.arg("host_cpu_us", thread_cpu_ns.unwrap_or(0) as f64 / 1e3);
             drop(root);
             // After the frame's slice and its reads.
-            if let Some(w) = &out.traced {
-                for s in gpu::slices(w.render.as_ref(), &w.flushes, &t.mapping) {
-                    spinext_trace::track_slice(s.track, s.name, s.start_ns, s.dur_ns, &s.args);
-                }
+            if let Some(w) = out.traced {
+                t.gpu_work(w);
             }
             t.record(false);
         }
@@ -492,6 +500,9 @@ impl Host<'_> {
         mut items: Vec<(String, String)>,
     ) -> Result<(), String> {
         self.ensure_probe(device)?;
+        if let Some(t) = self.tracer.as_mut().filter(|t| t.blocks.is_empty()) {
+            t.clocks(read_clocks(device));
+        }
         let period_ns = match pace {
             Pace::B2b | Pace::Display { .. } => self.display_period_ns,
             Pace::Paced { period_ns, .. } => period_ns,
@@ -705,6 +716,7 @@ impl Host<'_> {
             );
         }
         if let Some(t) = &mut self.tracer {
+            t.clocks(read_clocks(device));
             t.end_block(&name);
         }
         self.blocks.push(BlockResult {
@@ -822,6 +834,7 @@ pub(crate) fn run_units_in(
             Unit::BenchSecond(u) => bench_second::bench_second_part(&mut host, u)?,
             Unit::FlushApart(u) => flush_overlap::flush_apart_part(&mut host, u)?,
             Unit::BenchPaced(u) => flush_overlap::bench_paced_part(&mut host, u)?,
+            Unit::ImageCover(u) => image_cover::image_cover_part(&mut host, u)?,
             Unit::SharedLevels(u) => shared_levels::blocks::shared_levels_part(&mut host, u)?,
             #[cfg(feature = "baselines")]
             Unit::Baselines(u) => super::baselines::baselines_part(&mut host, u)?,
@@ -838,6 +851,28 @@ pub(crate) fn run_units_in(
                 flat_metal::chains::chains_part(&mut host, scene, true)?
             }
             Unit::FrameGpuFlatMetal(scene) => flat_metal::gpuflat::gpuflat_part(&mut host, scene)?,
+            #[cfg(feature = "app-blocks")]
+            Unit::TileCopy => super::app_counts::tile_copy_part(&mut host)?,
+            #[cfg(not(feature = "app-blocks"))]
+            Unit::TileCopy => return Err(super::TILE_COPY_NEEDS_FEATURE.to_string()),
+            #[cfg(feature = "app-blocks")]
+            Unit::Text(u) => super::app_text::text_part(&mut host, u)?,
+            #[cfg(not(feature = "app-blocks"))]
+            Unit::Text(_) => return Err(super::TEXT_NEEDS_FEATURE.to_string()),
+            #[cfg(feature = "app-blocks")]
+            Unit::FirstHeavy(u) => super::first_heavy::first_heavy_part(&mut host, u)?,
+            #[cfg(not(feature = "app-blocks"))]
+            Unit::FirstHeavy(_) => return Err(super::FIRST_HEAVY_NEEDS_FEATURE.to_string()),
+            #[cfg(feature = "app-blocks")]
+            Unit::Game(u) => super::game::game_part(&mut host, u)?,
+            #[cfg(not(feature = "app-blocks"))]
+            Unit::Game(_) => return Err(super::GAME_NEEDS_FEATURE.to_string()),
+            #[cfg(all(feature = "app-blocks", feature = "baselines"))]
+            Unit::TextBaselines(u) => super::app_text_baselines::text_baselines_part(&mut host, u)?,
+            #[cfg(not(all(feature = "app-blocks", feature = "baselines")))]
+            Unit::TextBaselines(_) => {
+                return Err(super::TEXT_BASELINES_NEEDS_FEATURES.to_string());
+            }
         }
     }
     let _ = profile::set_standard_policy();

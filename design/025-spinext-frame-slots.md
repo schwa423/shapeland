@@ -1,5 +1,5 @@
 # 025 — Spinext: one slot a frame when a frame issues several renders
-Status: In review
+Status: Approved (2026-12-23)
 Answers: OQ-57. Bears on OQ-54 (what an effect's owner may learn from
 frame timing). Basis: D-116; design/024 section 2; design/014 (the
 timeline); design/019 (early chains); design/022 as amended by D-114.
@@ -345,14 +345,26 @@ All inside `spinext-metal`; the scene graph, the renderer boundary,
 
 ## Alternatives considered
 
-- **More slots.** 17 would cover design/022's allowance and nothing
-  beyond; each keeps a whole frame's largest tables.
-- **`begin_frame` takes the slot.** The wait then comes before the
-  fills' CPU work: a begun frame with no image runs 4.47 ms against
-  4.08 in the model [C, RV M2].
-- **One command buffer a frame.** The GPU starts nothing until the
-  closing render is encoded; a pass between renders has no place.
-- **Tables end to end in one buffer:** section 3.
+Each against the design's pick. Numbers are the model's [C] unless
+marked; nothing here is timed on a GPU.
+
+| Alternative | For it | Against it |
+|---|---|---|
+| **Leave it: a slot a render** | No code in the renderer's most guarded part; bytes are right; no loss in the model at one image on a steady stream | At k = 2 a frame is 0 to 1.1 ms longer in the model, by how much CPU the closing render spends before its slot; at 16 images the CPU is held through nearly the whole frame; one session's effects can stall another's frame |
+| **More slots** (17 for design/022's allowance) | The smallest change: one constant; no new call | A fixed number is wrong for the frame that has one render more; each slot keeps the largest whole-frame tables it ever held; frames in flight are no longer bounded by the slots, so latency can grow unless something else bounds it |
+| **`begin_frame` takes the slot** | One obvious place for the wait; simpler to explain and trace | The wait comes before the CPU work that could overlap it: a begun frame with no image runs 4.47 ms against 4.08 |
+| **One command buffer a frame** | One commit, one value, fewer command buffers, which may matter on a phone [N]; an error is the whole frame's | The GPU starts nothing until the closing render is encoded; an image is not usable or waited for before the frame ends; a pass from outside the renderer needs a way into the open command buffer |
+| **Tables end to end in one buffer** | One allocation a slot; its waste is one tail, not one a set | An offset in every kernel that reads a table; outgrowing it mid-frame means a second buffer while renders in flight read the first |
+| **A guard object in place of `begin_frame`** (Q1 b) | A frame cannot be left open or forgotten; the compiler says so | It borrows the renderer, so every call made inside a frame needs a second form on it; awkward for an owner that keeps the renderer in a structure |
+| **Solve the staging-set wait here** (Q5 b) | No rule for callers to keep or break | design/014's staging sets reopened for a wait nothing has shown; the rule costs known effects nothing, since their fills are known before the first render |
+
+**What this choice shapes later.** The parts that callers come to lean
+on, and that are dear to change afterwards, are three: that a frame is
+something a caller announces (Q1); that its fills are queued before its
+first render (Q5); that renders of a frame run in call order, each
+visible to the next with nothing said by the caller. The number of
+sets, how tables are stored and when the renderer change is built can
+change without a caller noticing.
 
 ## Open questions introduced
 

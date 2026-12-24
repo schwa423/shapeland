@@ -6,25 +6,25 @@ item when he has gone over it. He may undo any of them.
 
 ## Approved by Josh, to be gone over
 
-- [ ] **D-118**: a tracer test looks at the measuring thread's track only.
-- [ ] **D-117**: helpers of the side scroller's tests gain a field and
+- [x] (kept, 2026-12-23) **D-118**: a tracer test looks at the measuring thread's track only.
+- [x] (kept, 2026-12-23) **D-117**: helpers of the side scroller's tests gain a field and
       match arms; no check changes.
-- [ ] **D-115**: five compiled functions differ in the tracer build, none
+- [x] (kept, 2026-12-23) **D-115**: five compiled functions differ in the tracer build, none
       because of a marker.
-- [ ] **D-114**: blurs shrink less (design/022); four times the texels at
+- [x] (kept, 2026-12-23, D-129) **D-114**: blurs shrink less (design/022); four times the texels at
       some sizes; the blur's input is drawn full size (drawing it small
       is pinned as OQ-59).
-- [ ] **D-116**: design/024, the image item: ten picks, new `SPEC.md`
+- [x] (all ten kept, 2026-12-23, D-131, D-133, D-134) **D-116**: design/024, the image item: ten picks, new `SPEC.md`
       text (Appendix A), protected files (Appendix C). The largest.
 
 ## Decided for him (D-119)
 
-- [ ] **A GPU stage that seems to start before its command buffer is cut**
+- [x] (kept, 2026-12-23, D-129) **A GPU stage that seems to start before its command buffer is cut**
       in the trace, the cut time kept in `clamped` (2026-12-22;
       `spinext/steps/t3-t.md`, rulings 3 and 6). Section 3 of design/021
       contradicts its own must-pass there.
 
-- [ ] **Small gaps in design/022 filled for the effects crate**
+- [x] (kept, 2026-12-23) **Small gaps in design/022 filled for the effects crate**
       (2026-12-22; `spinext/steps/e4-t.md`, "Rulings"): for example a blur
       with two different widths takes its scale from the smaller; slack
       goes to the front-most child first; when one effect does not fit,
@@ -33,30 +33,30 @@ item when he has gone over it. He may undo any of them.
       and when the named shares together are too much, the front-most app
       is served first (`spinext/steps/e4.md`, "Rulings").
 
-- [ ] **The same edit as `frames` in a second helper** (2026-12-22,
+- [x] (kept, 2026-12-23) **The same edit as `frames` in a second helper** (2026-12-22,
       tracer branch, `src/workloads/trace_glyph.rs`): the line that a
       block has exactly one track is gone, since GPU tracks now join it;
       the next line still checks that the first is the measuring
       thread's.
 
-- [ ] **Where the trace's arrow from CPU to GPU starts** (2026-12-23;
+- [x] (kept, 2026-12-23, D-129) **Where the trace's arrow from CPU to GPU starts** (2026-12-23;
       `spinext/steps/t3-t.md`, ruling 7): design/021 says the middle of
       the `submit` slice, but when the GPU starts before that middle the
       viewer drops the arrow (7 of 604 in smoke runs). It now starts at
       the earlier of that middle and the GPU slice's start.
 
-- [ ] **Small readings for the side scroller's timing blocks**
+- [x] (kept, 2026-12-23) **Small readings for the side scroller's timing blocks**
       (2026-12-23; `spinext/steps/a9.md`): for example half a pixel
       rounds to the right everywhere, and the order of the blocks. No
       check is loosened.
 
-- [ ] **Small readings for the shared-paths timing group** (2026-12-23;
+- [x] (kept, 2026-12-23) **Small readings for the shared-paths timing group** (2026-12-23;
       `spinext/steps/sl2-t.md`, "Rulings"): for example 16 MB means
       16,000,000 bytes, and each check frame gets a hash so that two
       builds can be compared. Side branch only; design/027 itself still
       waits for him.
 
-- [ ] **The tracer's acceptance, read with two small deviations**
+- [x] (kept, 2026-12-23) **The tracer's acceptance, read with two small deviations**
       (2026-12-23): the replay found the known slowdown, 97% of it in the
       two steps the design names, and led to the function by name. But the
       design wants "none" of it in the renderer's slices, and one zoom row
@@ -64,9 +64,159 @@ item when he has gone over it. He may undo any of them.
       wait for the GPU rose by more than a tenth of the difference. Both
       were read as noise of three runs a side, and the tracer was merged.
 
+- [x] (kept, 2026-12-23) **Images, small readings** (2026-12-23): when a drawing goes into an
+      image and several things are wrong with the call, which error is
+      reported first (the specification does not say; ruled: the frame's
+      own errors, then the image's).
+
+- [x] (kept, 2026-12-23) **CI was red for four days unnoticed** (12-19 to 12-23). One test
+      demanded that seeded inputs come out bit for bit alike on every
+      machine; their sine, cosine and `exp2` come from the system. The
+      test (`flatten_fixture_is_reproducible`) now recomputes the results
+      from the stored inputs, exactly, and allows the generator's inputs
+      their last bits. The stored file is unchanged. CI also names a
+      failed test publicly on the run, and runs all tests after a failure.
+- [x] (kept, 2026-12-23) **`flatten.json` in `check-fixtures.sh`** (step i1): the script was
+      repaired to know that file.
+
+- [x] (told 2026-12-23) **The list of side-scroller timing units grew by two** (2026-12-23,
+      `spinext-cute`): the test `game_units_are_in_no_default_set` names
+      the units, so it names the new scene's two as well. No check is
+      loosened.
+
+- [ ] **One line in a trace test's helper** (2026-12-23, `spinext-clock`):
+      `sample()` in `src/trace/tests/file.rs` builds the trace's header
+      record, which gains a field for the clock reading's error, so the
+      helper names it. No check changes.
+- [ ] **The clock reading for traces is finished although it moves little
+      here** (2026-12-23, D-129's step t7): on this Mac the stages were
+      already placed right to about 42 ns. It was built all the same: the
+      tests were done, a trace now states its own error, and other
+      machines need not have one clock for both.
+
+- [ ] **A third test of the demo's title** (2026-12-23, `spinext-demo`):
+      Josh approved the new wording and "the one test that checks it";
+      two do. `the_title_counts_clipped_fills` looked for `| cpu` after
+      the counts and now looks for `| frame`. Nothing loosened.
+- [ ] **Images in Shapeland's renderer interface: what the design left
+      open** (i6, 2026-12-23): a colour on a colour image is refused;
+      "plain" support includes shapes; an empty source is accepted and
+      draws nothing (Spinext's own renderer calls it an error); images are
+      written whole, no partial writes; an image a caller wrongly calls
+      opaque shows whatever that renderer shows. **To ask:** D-130 says a
+      wrong claim gives a defined picture on every renderer. That holds
+      for Spinext's; Vello ignores the word. Is that enough?
+
+- [ ] **Vello's images are textures of their own** (i6, 2026-12-23), where
+      design/024's text says "uploaded into an atlas": Vello's atlas is
+      limited, cannot be rewritten in place and panics when full. What the
+      renderer promises is as the design says.
+
+- [ ] **Shapes that are not finite, and huge circles** (i6, 2026-12-23): a
+      scene holding a shape with an infinite or undefined number is now
+      refused, for plain fills too; a circle beyond about 1.7 million
+      pixels in radius is drawn with a coarser curve, since Vello's
+      numbers could not place it to a tenth of a pixel. Before, both used
+      memory without end. Two rare gaps are left: a circle whose centre and
+      radius are both about 10^50 is not drawn where its edge should cross
+      the screen; many tiny images made and released without a frame hold
+      their memory until 4 MB of updates wait.
+
+- [ ] **Blur's memory budget counts a little more** (e6, 2026-12-23):
+      design/022 took the first of the two blur passes to be as large as
+      the result; it must also cover the rows above and below. The budget
+      now counts what is really used. Prediction P4 was wrong there.
+
+- [ ] **The test `sizes_per_d61` follows the larger demo window**
+      (2026-12-23): it held the old limit of 2048 a side; it now checks
+      4096, which he asked for. The main session missed it at first.
+
+- [ ] **Soft shadows in the demo are computed on the CPU** (e5,
+      2026-12-23), where design/022 has a GPU pass. **The reason given at
+      first was wrong:** the main session said that nothing outside a
+      renderer can write into its images on the GPU, but design/024's
+      `image_pass`, merged since, is made for that. The pixels are within
+      the bound either way. A 400 x 300 shadow takes 4 to 90 microseconds
+      of CPU when it is remade (rough). The GPU form is added with step e6
+      and the two are compared; the CPU form stays for the renderers that
+      run on the CPU. Also: a position's fraction is kept to 1/256 pixel; a
+      blur under 0.3 pixel counts as 0.3; only rounded rectangles cast them
+      so far.
+- [ ] **Steps side by side on the GPU are dropped** (2026-12-23;
+      `spinext/reports/dispatch-cost.md`): the test saved 99.5
+      microseconds a round where the line, set before, was 100. A real
+      saving of about 8% on that test, just under the line. He may still
+      want the next test, with the renderer's own work.
+- [ ] **My mistake: images on the GPU were merged without a timing the
+      step asked for** (2026-12-23): that frames without images did not
+      get slower. The comparison is queued (`i5-plain`, about 50
+      minutes); two more, for images themselves, need small additions.
+
+- [ ] **What counts towards the effects' memory limit** (e6, 2026-12-23):
+      working memory of the blur and the rounding of images count; hidden
+      things give theirs up first. Follows design/022's text; the first
+      ruling had left working memory out.
+- [ ] **Tracer, fast CPU renderer** (tr5, 2026-12-23): the parts of one very
+      large fill that threads share get no slice each, only a count, to stay
+      within 300 slices a frame.
+
+- [ ] **Frosted glass, how many a frame** (e8m, 2026-12-23): design/022's
+      1 ms rule names no display; it is read at 4K, the strictest timed.
+
+- [ ] **How exactly a blur's strength is tested** (e6, 2026-12-23): the
+      first test wanted every edge within 1% of the strength asked for. An
+      edge's place on the smaller grid moves that by up to about 1.5% either
+      way, by the approved method itself. The test now holds the average to
+      1% and each place to 2%. The blur's code did not change.
+
 ## Waiting for him
 
-- **Per-tile, after its stop lines were met** (`spinext/reports/per-tile-zoom.md`;
+- [ ] **design/028, images from outside** (`design/028-images-from-outside.md`,
+      reviewed twice): a producer hands over an image with a ready point
+      and gets it back when Spinext is done; the queue never waits. Four
+      questions, each with a pick. It asks for one exception to
+      design/024's prediction that an image copy takes one dispatch.
+
+- [ ] **design/029, paints** (`design/029-paints.md`, reviewed twice):
+      linear and radial gradients, and images at any position, scale and
+      rotation. Five questions, each with a pick, at its end. Nothing is
+      built before he approves; speed is not measured.
+
+- [ ] **Per-tile's three open points** (`research/spinext-per-tile-open-points.md`).
+      The new rule's 4% on Paris 2048 looks like the GPU lowering its own
+      clock because the rule gives it less to do. **Confirmed on 2026-12-23
+      in a second set of recordings, by a rule fixed beforehand** (the
+      first set had not confirmed it): in all three pairs the GPU spent 15
+      to 19 points more of its time below its top clock under the new
+      rule. That it makes up all of the 4% stays an inference. (Ordinary
+      pans were judged 9 to 20% faster;
+      the frame that rebuilds the margin up to 24% slower:
+      `spinext/reports/per-tile-pan-trimmed.md`.) Then: whether the line that ends
+      the rule is judged at an equal clock; growth 1.25 for the pool
+      (eleven rows of twelve under the line) with an exception for Tiger
+      2048 crossing back in; trimming only shapes larger than the guard
+      rectangle. About 65 lines on the side branch, asked with the
+      timing's result.
+
+- [x] (settled by the measurement, 2026-12-23) **Fewer GPU dispatches a
+      frame** (`spinext/reports/dispatch-cost.md`): one more GPU step
+      costs about 1.65 microseconds in a real frame, so the new sort is
+      not worth building (2% on Tiger). Instead the sort's steps get
+      their size from the CPU, at most 8% on Tiger, built under his
+      standing approval D-83 (branch `spinext-direct`); no pixel changes.
+- [ ] **Relaxing pixel identity by degrees** (`research/spinext-graded-identity.md`,
+      OQ-62). Four questions: keep path coverage exact (pick: yes); the
+      first budget on distance-field coverage (pick: yes); accept that a
+      fault under one level on a few values goes unseen; approve a
+      histogram count on the CPU as the next step. Blocks nothing.
+
+- (Gone over 2026-12-23: D-124, drafted for him to submit.)
+  **Two compiler or driver faults on this Mac's GPU, a report to Apple?**
+  Three standalone kernels show them (`spinext/reports/pt0k2/standalone/`).
+  Nothing is filed; that is his to decide.
+
+- (Gone over 2026-12-23: D-120, the measurement is approved and runs.)
+  **Per-tile, after its stop lines were met** (`spinext/reports/per-tile-zoom.md`;
   study `research/spinext-per-tile-slots.md`). Pick: go on in two steps
   with a stop between. First half a day of measuring that changes no
   kernel (split one stage's time; count slots). If slots cause under 80%
@@ -76,39 +226,68 @@ item when he has gone over it. He may undo any of them.
   coverage rule: under today's rule two frame kinds stay 4 to 21% slower
   (inferred).
 
-- [ ] **Two unclear sentences in design/024's approved spec text**
+- [x] (gone over 2026-12-23, D-126) **Two unclear sentences in design/024's approved spec text**
       (2026-12-23; `spinext/steps/i1.md`, "Rulings"): R46 on "images with
       equal texels" should say "of one kind and mark"; and nothing says
       what an opaque mark on a coverage image means (proposal: it cannot
       be written). Left as approved until he answers; blocks nothing.
 
-- [ ] **design/025**, frames that draw several images first: seven
+- [ ] (approved 2026-12-23, D-122; **to be understood better with him**
+      before the renderer part f2, a Vulkan port or an effects API leans
+      on it) **design/025**, frames that draw several images first: seven
       questions; the pick is to approve, build only the CPU model now,
       and wait for blur to show the need. Reviewed twice; ready for
       him. Its CPU model is built ahead on a side branch (D-83 item 3).
-- [ ] **Three small openings for gradients in design/024** (approved):
+- [x] (gone over 2026-12-23, D-126) **Three small openings for gradients in design/024** (approved):
       one word of its `SPEC.md` text (R37's footprint cut said of "a
       paint of R50's kind"), the paint kind as a switch with spare
       values, the kernel form as an index. The first changes approved
       spec text, so it waits for him; needed before step i1.
-- [ ] **design/026**, a Vulkan port: seven questions; reviewed twice. The
+- [x] (gone over 2026-12-23, D-128) **design/026**, a Vulkan port: seven questions; reviewed twice. The
       pick is to **wait for the per-tile decision**, then measure
       explicit ordering on Metal, then two steps without a download. The
       SDK (393 MB, a licence only he can accept) is a later request.
-- [ ] **design/022's prediction P6 as worded can fail** for a reason that
+- [x] (gone over 2026-12-23, D-126) **design/022's prediction P6 as worded can fail** for a reason that
       is not a fault: 32 sample lights in a row show steps of about 4/255
       at a point, 0.7 averaged over a pixel. Proposal: say "averaged over
       a pixel".
-- [ ] **What should a product show when a batch of shapes fails on the
-      GPU?** (from the per-tile probe, step pt0b; not urgent). Today's
-      probe makes every later frame an error while anything of that
-      batch is still in use.
-- [ ] **design/027**, paths without curves kept across zoom levels: four
+- [ ] **design/030, surviving a GPU failure** (OQ-71; reviewed twice).
+      Today's renderer panics when a batch of GPU work fails, and may end
+      the program while shutting down. Proposed: calls report the failure;
+      one call resets the renderer; the app redraws everything once, and
+      decides itself when to give up. Three questions: the course; how a
+      failure reaches the caller; what a reset releases (all). Whether a
+      Fuchsia product must survive a lost GPU at this layer is OQ-77.
+- [x] (gone over 2026-12-23: D-121, timed as built, then an automatic
+      form drafted) **design/027**, paths without curves kept across zoom levels: four
       questions; reviewed twice (the reviewer would build it). Softens
       Paris's zoom hitches by 11 to 17 ms, and by about 23 to 31 ms when
       zooming back out from past 7.5 times; no pixel changes; off by
       default; at most 16 MB kept. A close call.
-- [ ] **CPU threads for flattening are not merged** (h3c, 2026-12-22):
+- [x] (gone over 2026-12-23: dropped, D-125)
+      **CPU threads for flattening are not merged** (h3c, 2026-12-22):
       Paris's zoom hitches 10 to 11% shorter, but every steady Paris
       zoom frame 3 to 5% slower, which D-96 rules out. He may weigh it
       otherwise. The pick: leave it, and try design/027 for the hitches.
+- [x] (gone over 2026-12-23; D-123 answers its question)
+      **A real fault of the GPU renderer, 2026-12-18 to 2026-12-23**:
+      when memory was compacted twice in quick succession, a stored shape
+      could come out wrong, because the second pass overwrote a table the
+      first had yet to read. design/014 asked for the wait; the code left
+      it out. Fixed, with a test that shows the wrong shape. The check
+      that would have told us runs only in debug builds, and the full
+      check runs in release: that check is now always on. To discuss:
+      whether part of the GPU suite should also run in debug.
+- [x] (kept, 2026-12-23) **GPU images' small readings** (step i5's tests; `steps/i5.md`
+      lists them): the order of errors for a render into an image, when a
+      growth's copy runs, alignment, and what happens to words and reads
+      outside the pool.
+- [x] (kept, 2026-12-23) **Three timing-tool tests edited for Linux** (2026-12-23): they
+      expected a checksum, which design/009 has on macOS only. What they
+      check on macOS is unchanged.
+- [ ] **Frosted glass: a budget by area in place of a count.** The approved
+  design allows four panels a frame, or one. Proposed: the panels' total area
+  is limited, with a small surcharge each if the judged run shows one, and a
+  ceiling on their number (`research/spinext-backdrop-limit.md`). To decide
+  once the judged figures are in: whether, and how many milliseconds a frame
+  the panels may take.

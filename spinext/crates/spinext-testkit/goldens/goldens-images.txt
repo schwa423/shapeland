@@ -1,0 +1,45 @@
+# Spinext goldens of scenes with images: cpu's whole-frame renderings
+# (spinext-testkit src/goldens.rs, image_scenes()).
+# name WxH fnv1a64-of-target-bytes
+# Written by
+#   SPINEXT_WRITE_GOLDENS_IMAGES=1 cargo test --offline -p spinext-cpu --test goldens regenerate_image_goldens -- --ignored
+image/9.11-coverage 1x1 4d25467f9dcdc265
+image/9.11-opacity-128 4x2 9e960f80b737d341
+image/9.11-over-nothing 4x2 bb1c9be241fe50e5
+image/clamp-after-filtering 4x2 d202b28b9f00cc1d
+image/even-odd 10x9 2e79aef5b2ca6422
+image/groups-around-and-between 10x8 5b50723d891bee10
+image/m0 7x6 67752f3a25628347
+image/m1 7x6 9988c5b706aee834
+image/m2 7x6 a9c1de07021d50e0
+image/m3 7x6 3734a81412dd9185
+image/m4 7x6 c24558ac6dce5633
+image/m5 7x6 f6bfa99b097ba1e9
+image/m6 7x6 2c1b48c386abc3ed
+image/m7 7x6 e8c74d71566ce2f2
+image/m8 7x6 68704117817de19a
+image/off-the-edges 11x8 25e8a34a0d4dc06d
+image/one-texel-and-one-line 11x8 3122b4e7cc71b549
+image/opacity 10x6 4056e86225e1909e
+image/opaque-mark-m0 7x3 7c8979ef93422e0a
+image/opaque-mark-m1 13x5 417665054a656038
+image/p7-coverage-image 8x7 daba0392c1d352ab
+image/p7-coverage-raster 8x7 daba0392c1d352ab
+image/p7-image 6x4 c84a418c73cf45ee
+image/p7-instances 6x4 c84a418c73cf45ee
+image/p8-clipped-group 7x6 86d77246a169c110
+image/p8-clipped-image 7x6 86d77246a169c110
+image/p8-inside-isolated-group 7x6 2748ad5ac431728c
+image/p8-inside-isolated-image 7x6 2748ad5ac431728c
+image/p8-plain-group 7x6 05c14c7dcb57d39f
+image/p8-plain-image 7x6 05c14c7dcb57d39f
+image/p9-moved 7x6 dbf9629260142a0b
+image/p9-origin 7x6 dbf9629260142a0b
+image/page 128x60 dba99a2cda1d08ef
+image/r46-alone 10x7 4c0d47b8a145f169
+image/r46-atlas 10x7 4c0d47b8a145f169
+image/random-00 8x6 ab0c262759a1d225
+image/random-01 7x5 a6b7e942f7c218d5
+image/random-02 5x8 97d277fd1be47d4d
+image/random-03 5x9 27be824a084b9391
+image/windows 96x72 632b3a30517b2a30

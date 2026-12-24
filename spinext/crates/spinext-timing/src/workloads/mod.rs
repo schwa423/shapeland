@@ -38,8 +38,10 @@
 //! zoom frame of Tiger at 2048 × 2048 with its flush joined to the render
 //! and apart from it, and the `bench` and `bench-second` zoom frame of
 //! Paris at 1280 × 800 paced at 100 ms (the `flush-apart` and
-//! `bench-paced` blocks, design/019 section 8), and level crossings of
-//! Tiger and Paris with the paths without curves held once for all levels
+//! `bench-paced` blocks, design/019 section 8), the `bench` move frame of
+//! Paris under one instance that covers the surface, a fill or an image
+//! (the `image-cover` blocks, design/024 prediction 9), and level crossings
+//! of Tiger and Paris with the paths without curves held once for all levels
 //! or not (the `shared-levels` blocks, design/027 section 5,
 //! [`shared_levels`]); [`run_units`] runs them.
 //! design/017's counts, CPU only, are the subcommand [`flat_counts`]
@@ -60,6 +62,12 @@ use crate::stats::{SlowThresholds, pooled_median, quartiles, run_medians, slow_s
 use crate::trace::{TRACE_EVENTS, TraceMode};
 use crate::tsv::{SampleRecord, SummaryRecord};
 
+#[cfg(all(target_os = "macos", feature = "app-blocks"))]
+pub mod app_counts;
+#[cfg(all(target_os = "macos", feature = "app-blocks"))]
+pub mod app_text;
+#[cfg(all(target_os = "macos", feature = "app-blocks", feature = "baselines"))]
+pub mod app_text_baselines;
 #[cfg(all(target_os = "macos", feature = "baselines"))]
 pub mod baselines;
 pub mod bench;
@@ -75,6 +83,8 @@ pub mod crossing;
 #[cfg(target_os = "macos")]
 mod damage;
 pub mod display;
+#[cfg(all(target_os = "macos", feature = "app-blocks"))]
+pub mod first_heavy;
 #[cfg(target_os = "macos")]
 mod flat;
 #[cfg(target_os = "macos")]
@@ -86,11 +96,15 @@ mod flat_frame;
 mod flat_metal;
 #[cfg(target_os = "macos")]
 mod flush_overlap;
+#[cfg(all(target_os = "macos", feature = "app-blocks"))]
+pub mod game;
 #[cfg(target_os = "macos")]
 pub mod gpu_probe;
 pub mod grid;
 #[cfg(target_os = "macos")]
 mod host;
+#[cfg(target_os = "macos")]
+mod image_cover;
 #[cfg(target_os = "macos")]
 mod paced;
 #[cfg(target_os = "macos")]
@@ -98,6 +112,8 @@ mod prepare;
 pub mod shared_levels;
 #[cfg(target_os = "macos")]
 mod stages;
+#[cfg(all(test, target_os = "macos"))]
+mod trace_clock;
 #[cfg(all(test, target_os = "macos"))]
 mod trace_glyph;
 #[cfg(all(test, target_os = "macos"))]
@@ -274,6 +290,39 @@ pub enum Unit {
     /// `baselines` only, else the run is refused
     /// ([`BASELINES_NEEDS_FEATURE`]).
     Baselines(&'static str),
+    /// T tiles of a seeded order copied between two 1280 × 800 targets on
+    /// the CPU, for each T of 8, 64, 512 and 4,000 (the `tile-copy` group,
+    /// design/020 sections 1 and 2): with the feature `app-blocks` only,
+    /// else the run is refused.
+    TileCopy,
+    /// Frames of a page of body text on `metal` in place and `simd`, back
+    /// to back (the `text` group, design/020 sections 1 and 3): the page
+    /// and surface its name gives (`2k-1280x800`: 2,000 glyphs at 14 px;
+    /// `8k@28-3840x2160`: 8,000 at 28 px). Its own surface size, not the
+    /// parameters'. With the feature `app-blocks` only, else the run is
+    /// refused.
+    Text(&'static str),
+    /// The pages of [`Unit::Text`] drawn by Vello's renderers from their
+    /// glyph runs, back to back (the `text-baselines` group, design/020
+    /// sections 1 and 4): the page and surface its name gives, as
+    /// [`Unit::Text`]'s. With the features `app-blocks` and `baselines`
+    /// only, else the run is refused.
+    TextBaselines(&'static str),
+    /// A heavy frame after a run of light ones, `metal` in place (the
+    /// `first-heavy` group, design/020 sections 1 and 5): the heavy frame
+    /// back to back, and paced in cycles after 1, 10 and 30 light ones. The
+    /// scene and the surface size its name gives, not the parameters'. With
+    /// the feature `app-blocks` only, else the run is refused.
+    FirstHeavy(&'static str),
+    /// A side-scrolling scene, `metal` in place, driven on `FlatRenderer`
+    /// (the `game` group, design/020 sections 1 and 6): five layers that
+    /// scroll at fractions of the camera's speed, 500 shared instances and
+    /// eight turning characters, a block a layer policy. The surface size
+    /// its name gives, not the parameters'; `hills-` before it draws five
+    /// opaque hills for the layers, and `meadow-` is the drawn side scroller
+    /// with its own blocks. With the feature `app-blocks` only, else the run
+    /// is refused.
+    Game(&'static str),
     /// design/019 section 8 (step f0): `bench-second`'s zoom frame of a
     /// bench unit (`tiger-2048x2048`), no markers, in two blocks: the
     /// flush joined to the render (`joined`), and the flush apart
@@ -286,6 +335,12 @@ pub enum Unit {
     /// blocks: `bench`'s builder and `bench-second`'s (`second`).
     /// [`BENCH_PACED_UNITS`]; the group `bench-paced`.
     BenchPaced(&'static str),
+    /// design/024 prediction 9: `bench`'s move frame of a bench unit
+    /// (`paris-1280x800`, `paris-2048x2048`), with stage markers, under one
+    /// last instance that covers the surface ([`Params::cover`]): one block
+    /// ([`bench::image_cover_block`]), whose name does not say which cover.
+    /// [`IMAGE_COVER_UNITS`]; the group `image-cover`.
+    ImageCover(&'static str),
     /// design/027 section 5 (step s2): level crossings of a bench unit
     /// and its zoom frame, every stage's shared levels at
     /// [`shared_levels::SHARED_LEVELS_CAP`], one block for each of
@@ -330,10 +385,31 @@ impl Unit {
             Unit::FrameGpuFlatMetal(s) => format!("frame-gpuflat-metal:{s}"),
             Unit::BenchSecond(s) => format!("bench-second:{s}"),
             Unit::Baselines(s) => format!("baselines:{s}"),
+            Unit::TileCopy => "tile-copy".into(),
+            Unit::Text(s) => format!("text:{s}"),
+            Unit::TextBaselines(s) => format!("text-baselines:{s}"),
+            Unit::FirstHeavy(s) => format!("first-heavy:{s}"),
+            Unit::Game(s) => format!("game:{s}"),
             Unit::FlushApart(s) => format!("flush-apart:{s}"),
             Unit::BenchPaced(s) => format!("bench-paced:{s}"),
+            Unit::ImageCover(s) => format!("image-cover:{s}"),
             Unit::SharedLevels(s) => format!("shared-levels:{s}"),
         }
+    }
+
+    /// Whether the unit's blocks obey [`Params::image_form`]: the stage
+    /// set's (`flush` draws no frame) and `bench`'s.
+    ///
+    /// ```
+    /// use spinext_timing::workloads::Unit;
+    /// assert!(Unit::Bench("paris-1280x800").takes_image_form());
+    /// assert!(!Unit::Damage("glyph").takes_image_form());
+    /// ```
+    pub fn takes_image_form(self) -> bool {
+        matches!(
+            self,
+            Unit::Flush | Unit::Render(_) | Unit::StagePaced | Unit::Bench(_)
+        )
     }
 }
 
@@ -352,6 +428,77 @@ pub const BASELINES_UNITS: [Unit; 4] = [
 pub const BASELINES_NEEDS_FEATURE: &str =
     "the baselines blocks need spinext-timing built with --features baselines";
 
+/// The `tile-copy` units (design/020 section 1): the one unit
+/// `tile-copy`. Not in the default set; run only in a build with the
+/// feature `app-blocks`.
+pub const TILE_COPY_UNITS: [Unit; 1] = [Unit::TileCopy];
+
+/// Why a `tile-copy` unit is refused in a build without the feature
+/// `app-blocks`.
+pub const TILE_COPY_NEEDS_FEATURE: &str =
+    "the tile-copy blocks need spinext-timing built with --features app-blocks";
+
+/// The `text` units (design/020 section 1). Not in the default set; run
+/// only in a build with the feature `app-blocks`.
+pub const TEXT_UNITS: [Unit; 4] = [
+    Unit::Text("2k-1280x800"),
+    Unit::Text("8k-1920x1080"),
+    Unit::Text("32k-3840x2160"),
+    Unit::Text("8k@28-3840x2160"),
+];
+
+/// Why a `text` unit is refused in a build without the feature
+/// `app-blocks`.
+pub const TEXT_NEEDS_FEATURE: &str =
+    "the text blocks need spinext-timing built with --features app-blocks";
+
+/// The `text-baselines` units (design/020 section 1), over [`TEXT_UNITS`]'
+/// four pages. Not in the default set; run only in a build with the
+/// features `app-blocks` and `baselines`.
+pub const TEXT_BASELINES_UNITS: [Unit; 4] = [
+    Unit::TextBaselines("2k-1280x800"),
+    Unit::TextBaselines("8k-1920x1080"),
+    Unit::TextBaselines("32k-3840x2160"),
+    Unit::TextBaselines("8k@28-3840x2160"),
+];
+
+/// Why a `text-baselines` unit is refused in a build without both of the
+/// features `app-blocks` and `baselines`.
+pub const TEXT_BASELINES_NEEDS_FEATURES: &str =
+    "the text-baselines blocks need spinext-timing built with --features baselines,app-blocks";
+
+/// The `first-heavy` units (design/020 section 1). Not in the default set,
+/// not in [`PACED_UNITS`]; run only in a build with the feature
+/// `app-blocks`.
+pub const FIRST_HEAVY_UNITS: [Unit; 3] = [
+    Unit::FirstHeavy("glyph-1280x800"),
+    Unit::FirstHeavy("tiger-2048x2048"),
+    Unit::FirstHeavy("paris-move-1280x800"),
+];
+
+/// Why a `first-heavy` unit is refused in a build without the feature
+/// `app-blocks`.
+pub const FIRST_HEAVY_NEEDS_FEATURE: &str =
+    "the first-heavy blocks need spinext-timing built with --features app-blocks";
+
+/// The `game` units (design/020 section 1). Not in the default set, not in
+/// [`PACED_UNITS`]; run only in a build with the feature `app-blocks`.
+///
+/// The units `meadow-...` are the drawn side scroller (`game::meadow`), not
+/// a scene of the design's.
+pub const GAME_UNITS: [Unit; 5] = [
+    Unit::Game("1920x1080"),
+    Unit::Game("3840x2160"),
+    Unit::Game("hills-1920x1080"),
+    Unit::Game("meadow-1920x1080"),
+    Unit::Game("meadow-3840x2160"),
+];
+
+/// Why a `game` unit is refused in a build without the feature
+/// `app-blocks`.
+pub const GAME_NEEDS_FEATURE: &str =
+    "the game blocks need spinext-timing built with --features app-blocks";
+
 /// design/019 section 8: the `flush-apart` unit, Tiger at
 /// 2048 × 2048. Not in the default set.
 pub const FLUSH_APART_UNITS: [Unit; 1] = [Unit::FlushApart("tiger-2048x2048")];
@@ -359,6 +506,13 @@ pub const FLUSH_APART_UNITS: [Unit; 1] = [Unit::FlushApart("tiger-2048x2048")];
 /// design/019 section 8: the `bench-paced` unit, Paris at 1280 × 800.
 /// Not in the default set, not in [`PACED_UNITS`].
 pub const BENCH_PACED_UNITS: [Unit; 1] = [Unit::BenchPaced("paris-1280x800")];
+
+/// The `image-cover` units (design/024 prediction 9): Paris at both sizes.
+/// Not in the default set.
+pub const IMAGE_COVER_UNITS: [Unit; 2] = [
+    Unit::ImageCover("paris-1280x800"),
+    Unit::ImageCover("paris-2048x2048"),
+];
 
 /// design/027 section 5: the `shared-levels` units, Tiger and Paris at
 /// 1280 × 800. Not in the default set.
@@ -779,6 +933,35 @@ pub fn flat_counts(args: &[String]) -> Result<Vec<String>, (u8, String)> {
     flat_bench::counts::run_counts(&parsed).map_err(|e| (1, e))
 }
 
+/// The subcommand `spinext-timing app-counts <damage|text|ratios> --out
+/// DIR ...` (design/020 sections 1 and 2, CPU only), with the feature
+/// `app-blocks`. `damage [--s2 FILE]`: `DIR/damage.tsv`,
+/// `DIR/depth.tsv` and `DIR/damage-summary.tsv` over S2's nine
+/// recordings at Glyph, Line and Paragraph. `text`: `DIR/quality.tsv` and
+/// `DIR/concat.tsv` on the text page at sixteen ems. `ratios --data DIR`:
+/// `DIR/ratios.tsv` from a comparison's two `samples.tsv` (section 7).
+/// Returns the lines to print;
+/// an error for bad arguments (`Err((2, ...))`) or a failed check
+/// (`Err((1, ...))`: with `--s2 FILE`, a frame's instances, damaged
+/// pixels or `own_tiles` not the file's).
+///
+/// READING: the entry point and its result as [`flat_counts`]'s (design/020
+/// section 1: "CPU only as `flat-counts`"); the design names the command,
+/// not the function.
+#[cfg(all(target_os = "macos", feature = "app-blocks"))]
+pub fn app_counts(args: &[String]) -> Result<Vec<String>, (u8, String)> {
+    if args.first().map(String::as_str) == Some("text") {
+        let parsed = app_counts::parse_text_args(&args[1..]).map_err(|e| (2, e))?;
+        return app_counts::run_text(&parsed);
+    }
+    if args.first().map(String::as_str) == Some("ratios") {
+        let parsed = app_counts::parse_ratios_args(&args[1..]).map_err(|e| (2, e))?;
+        return app_counts::run_ratios(&parsed);
+    }
+    let parsed = app_counts::parse_args(args).map_err(|e| (2, e))?;
+    app_counts::run(&parsed)
+}
+
 /// The name of the block of the unit `flatten:{scene}`.
 ///
 /// ```
@@ -965,6 +1148,20 @@ pub fn rotated(units: &[Unit], rotation: usize) -> Vec<Unit> {
     units[k..].iter().chain(&units[..k]).copied().collect()
 }
 
+/// `blocks` in the order a unit of design/020's groups runs them
+/// (section 7): as listed when `rotation` ([`Params::rotation`]) is
+/// even, reversed when it is odd.
+///
+/// READING: one helper for every such group; the design states the rule,
+/// not where it lives.
+pub fn ordered_blocks<T>(blocks: Vec<T>, rotation: usize) -> Vec<T> {
+    let mut blocks = blocks;
+    if rotation % 2 == 1 {
+        blocks.reverse();
+    }
+    blocks
+}
+
 /// The workloads' parameters (design/009's defaults).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Params {
@@ -997,6 +1194,22 @@ pub struct Params {
     /// `bench` units run only this kind's block without markers. `None`
     /// (default): every kind, both blocks.
     pub bench_only: Option<bench::BenchKind>,
+    /// With `bench_only`, the `bench` units run the kind's block with
+    /// markers too (`run --bench-markers`). Default false.
+    pub bench_markers: bool,
+    /// The units that take it ([`Unit::takes_image_form`]) draw every frame
+    /// with the image form of `metal`'s composite, as a frame with an image
+    /// is drawn (`run --image-form`, design/024 prediction 4). Default
+    /// false.
+    pub image_form: bool,
+    /// What covers the surface in the `image-cover` blocks
+    /// (`run --cover`). `None` (default): [`bench::Cover::Fill`].
+    pub cover: Option<bench::Cover>,
+    /// The runs already in the output directory: the value [`rotated`]
+    /// takes for the run (design/020 sections 1 and 7). Read by the
+    /// groups of design/020 only, through [`ordered_blocks`]; not written
+    /// into the run's `params` item. Default 0.
+    pub rotation: usize,
     /// What the run does with a trace (`run --trace`, `--trace-discard`;
     /// design/021). Default [`TraceMode::Off`].
     pub trace: TraceMode,
@@ -1019,6 +1232,10 @@ impl Default for Params {
             probe_factor: 1,
             busy_fraction: 0.0,
             bench_only: None,
+            bench_markers: false,
+            image_form: false,
+            cover: None,
+            rotation: 0,
             trace: TraceMode::Off,
             trace_events: TRACE_EVENTS,
         }
@@ -1182,6 +1399,14 @@ pub struct BlockResult {
     ///   `flat_bytes_held_{v}`; then `bound_overflows`, the renderer's
     ///   counter after a `flush()` that follows the check, before the
     ///   timed frames;
+    /// - with [`Params::image_form`], the blocks of the units that take it
+    ///   and draw frames: `composite_form`, `image`, read from the renderer
+    ///   after the pixel check;
+    /// - the `image-cover` blocks: `pixels`, `note`, `cover`
+    ///   ([`bench::Cover::name`]), `composite_form` (`plain` or `image`), and
+    ///   for each steady frame `fills_in_view` (without the cover),
+    ///   `candidates`, `keys` (the render's keys) and `keys_skipped` (those
+    ///   under the cover, all but one a tile);
     /// - `time_constraint_set` (V2): the policy set, `{policy} (set)` or
     ///   `{policy} ({error})`;
     /// - `workgroup_join` (V2, paced): `joined` or the error;
@@ -1428,4 +1653,32 @@ pub fn summarize(samples: &[SampleRecord], slow: &SlowThresholds) -> Vec<Summary
         });
     }
     out
+}
+
+/// The block order of design/020's groups (section 7).
+#[cfg(test)]
+mod ordered_blocks_tests {
+    use super::ordered_blocks;
+
+    /// As listed for an even rotation, reversed for an odd one; one
+    /// block or none unchanged.
+    ///
+    /// Catches: a rotation left by `rotation` (as `rotated` does with
+    /// units) in place of a reversal (3 blocks at rotation 1: b c a, not
+    /// c b a); the parity inverted (run 0 reversed); the list reversed
+    /// at every rotation.
+    #[test]
+    fn reversed_on_odd_rotations() {
+        let listed = vec!["a", "b", "c"];
+        for (rotation, want) in [
+            (0, ["a", "b", "c"]),
+            (1, ["c", "b", "a"]),
+            (2, ["a", "b", "c"]),
+            (7, ["c", "b", "a"]),
+        ] {
+            assert_eq!(ordered_blocks(listed.clone(), rotation), want, "{rotation}");
+        }
+        assert_eq!(ordered_blocks(vec![1], 1), vec![1]);
+        assert_eq!(ordered_blocks(Vec::<u8>::new(), 3), Vec::<u8>::new());
+    }
 }

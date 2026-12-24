@@ -52,7 +52,8 @@ colours repeated is, byte for byte, a wide image item drawn from an
 image K texels wide and one texel high [C]. So the wide item (D-111,
 design/024 section 6) and gradients should be one design with one
 coordinate rule, not two rules side by side. Ramps are then ordinary
-images in the pool: uploads, the opaque mark and R46 come for nothing.
+images in the pool: uploads, the paint's opaque flag and R46 come for
+nothing.
 
 **What to do next.**
 1. Let design/023 and design/024 go ahead as approved; carry section
@@ -73,7 +74,7 @@ images in the pool: uploads, the opaque mark and R46 come for nothing.
 | 1 Kinds | linear and radial first, edge colour repeated; ramps of evenly spaced texels | 1 |
 | 2 Exactness | exact, in integers, for every kind; no tolerance, no budget; the seam, if one is ever wanted, is the ramp position P | 2 |
 | 3 Evaluation | a ramp that is an image in design/024's pool; two texels for two stops | 3 |
-| 4 Where the cost falls | in the blend only; the opaque mark is the ramp image's | 4 |
+| 4 Where the cost falls | in the blend only; opaque is said by the paint, not by the ramp image | 4 |
 | 5 Frames with no gradient | marked blocks and the stripped-source hash, as design/024; at most three forms | 5 |
 | 6 A door closed | none; three notes | 6 |
 | 7 Others | all use floats and a tolerance; most bake ramps | 7 |
@@ -258,7 +259,7 @@ ramp of two texels.**
 | Hard stops | a sharp, aliased edge | a blend one texel wide |
 | Memory | 2 words a stop | 4 bytes a texel: 1 KB at K = 256, 1 MB for 1,000 such |
 | Animated stops | rewrite the stops | upload K texels; design/024's uploads are one dispatch a command buffer |
-| New machinery | a stop table, a loop with a bound | none: the pool, the upload kernel, the opaque mark |
+| New machinery | a stop table, a loop with a bound | none: the pool, the upload kernel, the paint's opaque flag |
 
 A ramp in a buffer of its own differs from the pick only in being a
 second pool.
@@ -290,8 +291,8 @@ Nothing before it reads a ramp.**
 
 - **What an opaque gradient may hide:** exactly what an opaque fill
   hides (R41), where the raster's coverage is 255 over the tile, the
-  opacity is 255, the ramp image is marked opaque, the spread is not
-  decal and the kind is defined everywhere. The mark is meaning, as in
+  opacity is 255, the paint is opaque (R50), the spread is not decal
+  and the kind is defined everywhere. The flag is meaning, as in
   design/024's Q5: it forces alpha to 255. Vello's sparse strips make
   the same test on the CPU [R, VELLO `encode.rs`
   `may_have_transparency`; `vello_cpu` `bucketer.rs`].
@@ -345,9 +346,9 @@ Looked at and found open:
   paint. It rules out a gradient seen through a coverage image
   (gradient text from a glyph atlas; from glyph rasters it is fine).
   A limit to remember, not a closed door.
-- **R49's opaque mark is an image's:** opaque and translucent ramps
-  go in different atlas images. **R50's source rectangle and clamp**
-  are what a ramp row in an atlas needs.
+- **Opaque is said by the paint (R50), not by the image:** opaque and
+  translucent ramps can share an atlas image. **R50's source rectangle
+  and clamp** are what a ramp row in an atlas needs.
 - **The narrow item cannot itself draw a gradient,** even an upright
   one: a ramp one texel high enlarged by S has a footprint S pixels
   high [C, from R50]. It is why the wide rule is the place.

@@ -12,6 +12,7 @@
 //! slices (`kernels`), each with a scalar and a vector form ([`Kernels`]).
 
 mod compose;
+mod image;
 mod kernels;
 mod raster;
 
@@ -21,11 +22,12 @@ use std::num::NonZeroUsize;
 use spinext_core::flat::validate_placed;
 use spinext_core::flat_renderer::{FlatId, FlatRenderer, FlatStore};
 use spinext_core::{
-    Error, FlatPath, Frame, Intermediates, Placed, PreparedFill, RasterBytes, RasterId,
-    RasterValue, Renderer, Target, TileSize, TimelineValue, transform_flat, validate_prepared_fill,
-    validate_render,
+    Error, FlatPath, Frame, ImageDesc, ImageId, Intermediates, Placed, PreparedFill, RasterBytes,
+    RasterId, RasterValue, Renderer, Target, TexelRect, TileSize, TimelineValue, transform_flat,
+    validate_prepared_fill, validate_render_with_images,
 };
 
+use crate::image::Image;
 pub use crate::kernels::Kernels;
 #[doc(hidden)]
 pub use crate::raster::PARALLEL_SEGMENTS;
@@ -34,9 +36,10 @@ use crate::raster::Raster;
 /// A callback run in each worker thread as it starts, given its index.
 type ThreadStart = Box<dyn Fn(usize) + Send + Sync + 'static>;
 
-/// The `simd` renderer: rasterizes prepared fills, retains their rasters
-/// and composites frames, with its work spread over a fixed number of
-/// worker threads. Raster ids are never reused within one renderer.
+/// The `simd` renderer: rasterizes prepared fills, retains their rasters,
+/// holds images and composites frames, with its work spread over a fixed
+/// number of worker threads. Raster and image ids are never reused within
+/// one renderer.
 #[derive(Debug)]
 pub struct SimdRenderer {
     /// The number of worker threads, at least 1.
@@ -49,23 +52,26 @@ pub struct SimdRenderer {
     /// The id the next raster gets; ids only increase.
     next_id: u32,
     rasters: BTreeMap<RasterId, Raster>,
+    /// The id the next image gets; ids only increase.
+    next_image_id: u32,
+    images: BTreeMap<ImageId, Image>,
     /// The flattened paths uploaded (design/017).
     flats: FlatStore,
 }
 
 impl SimdRenderer {
-    /// A renderer holding no rasters, with as many worker threads as the
-    /// machine offers ([`std::thread::available_parallelism`], or 1 when
-    /// that is unknown).
+    /// A renderer holding no rasters and no images, with as many worker
+    /// threads as the machine offers
+    /// ([`std::thread::available_parallelism`], or 1 when that is unknown).
     pub fn new() -> Self {
         let n = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
         Self::with_threads(n)
     }
 
-    /// A renderer holding no rasters, with exactly `n` worker threads.
-    /// With `n` = 1 all work runs on the calling thread. It runs the
-    /// default forms of the row kernels ([`Kernels::default`], the vector
-    /// forms). This is the production constructor.
+    /// A renderer holding no rasters and no images, with exactly `n`
+    /// worker threads. With `n` = 1 all work runs on the calling thread.
+    /// It runs the default forms of the row kernels ([`Kernels::default`],
+    /// the vector forms). This is the production constructor.
     ///
     /// # Panics
     ///
@@ -80,11 +86,11 @@ impl SimdRenderer {
         Self::with_threads_and_kernels(n, Kernels::default())
     }
 
-    /// A renderer holding no rasters, with exactly `n` worker threads,
-    /// running the row kernels in the forms `kernels`. Its output is the
-    /// same whatever `kernels` is. The choice exists for measurement and
-    /// checking (see [`Kernels`]); [`SimdRenderer::with_threads`] is the
-    /// production constructor.
+    /// A renderer holding no rasters and no images, with exactly `n`
+    /// worker threads, running the row kernels in the forms `kernels`. Its
+    /// output is the same whatever `kernels` is. The choice exists for
+    /// measurement and checking (see [`Kernels`]);
+    /// [`SimdRenderer::with_threads`] is the production constructor.
     ///
     /// # Panics
     ///
@@ -151,6 +157,8 @@ impl SimdRenderer {
             kernels,
             next_id: 0,
             rasters: BTreeMap::new(),
+            next_image_id: 0,
+            images: BTreeMap::new(),
             flats: FlatStore::new(),
         }
     }
@@ -170,6 +178,10 @@ impl SimdRenderer {
             raster,
             instance: None,
         }
+    }
+
+    fn unknown_image(image: ImageId) -> Error {
+        Error::UnknownImage { image, paint: None }
     }
 }
 
@@ -213,13 +225,19 @@ impl Renderer for SimdRenderer {
             .ok_or(Self::unknown(raster))
     }
 
-    /// Renders a frame (R40, R44, R48) after checking it (R7). On error
-    /// the target is unchanged. Rendering reads the rasters and changes
-    /// no state of the renderer.
+    /// Renders a frame (R40, R44, R48, R50) after checking it (R7). On
+    /// error the target is unchanged. Rendering reads the rasters and the
+    /// images and changes no state of the renderer.
     fn render(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> Result<(), Error> {
-        validate_render(frame, target, |id| self.rasters.contains_key(&id))?;
+        validate_render_with_images(
+            frame,
+            target,
+            |id| self.rasters.contains_key(&id),
+            |id| self.images.get(&id).map(|i| i.desc),
+        )?;
         compose::render_frame(
             &self.rasters,
+            &self.images,
             frame,
             tile,
             target,
@@ -227,6 +245,35 @@ impl Renderer for SimdRenderer {
             self.kernels,
         );
         Ok(())
+    }
+
+    fn create_image(&mut self, desc: ImageDesc) -> Result<ImageId, Error> {
+        desc.validate()?;
+        let image = Image::new(desc);
+        let id = ImageId(self.next_image_id);
+        self.next_image_id = self
+            .next_image_id
+            .checked_add(1)
+            .expect("image ids exhausted: ids are never reused");
+        self.images.insert(id, image);
+        Ok(id)
+    }
+
+    fn write_image(&mut self, image: ImageId, rect: TexelRect, bytes: &[u8]) -> Result<(), Error> {
+        let held = self
+            .images
+            .get_mut(&image)
+            .ok_or(Self::unknown_image(image))?;
+        held.desc.validate_write(rect, bytes.len())?;
+        held.write(rect, bytes);
+        Ok(())
+    }
+
+    fn release_image(&mut self, image: ImageId) -> Result<(), Error> {
+        self.images
+            .remove(&image)
+            .map(|_| ())
+            .ok_or(Self::unknown_image(image))
     }
 }
 

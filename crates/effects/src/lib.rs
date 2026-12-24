@@ -40,6 +40,7 @@ pub use backdrop::{Ancestor, SessionEdge, backdrop_root};
 pub use grid::{Grid, Grown, Kernel, TexelRect, draws_input, grow_damage, reach, working_level};
 pub use limits::Limits;
 pub use projected::{Cast, Light, Projection, Receiver, projected_damage};
+pub use rects::Region;
 pub use regions::{Regions, blur_charge, shadow_bounds};
 pub use retention::{
     Backdrop, Draw, EffectFrame, Kept, Level, Reads, Retention, Slot, Surface, Work,

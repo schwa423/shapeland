@@ -1380,6 +1380,7 @@ fn full(
             })
             .collect(),
         damage: vec![surface],
+        paints: Vec::new(),
     };
     Ok((
         Built {
@@ -1474,6 +1475,15 @@ impl DemoRenderer {
 
     /// It as a [`Renderer`].
     pub fn renderer(&mut self) -> &mut dyn Renderer {
+        match self {
+            DemoRenderer::Cpu(r) => r,
+            DemoRenderer::Simd(r) => r,
+            DemoRenderer::Metal(r) => r.as_mut(),
+        }
+    }
+
+    /// It as a [`FlatRenderer`].
+    pub fn flat(&mut self) -> &mut dyn FlatRenderer {
         match self {
             DemoRenderer::Cpu(r) => r,
             DemoRenderer::Simd(r) => r,
@@ -1620,11 +1630,7 @@ impl Stage {
         let ids = self.cache.take_all();
         let flats = self.cache.rasters.take_all_flats();
         let rasters = self.release(&ids);
-        let r: &mut dyn FlatRenderer = match &mut self.renderer {
-            DemoRenderer::Cpu(r) => r,
-            DemoRenderer::Simd(r) => r,
-            DemoRenderer::Metal(r) => r.as_mut(),
-        };
+        let r = self.renderer.flat();
         let mut first = rasters;
         for id in flats {
             if let Err(e) = r.release_flat(id)

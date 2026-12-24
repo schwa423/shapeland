@@ -484,8 +484,9 @@ fn rotated_or_sheared_rectangles_are_refused() {
     assert_eq!(map_clip(&sh, [0, 0, 10, 10]), None);
 }
 
-/// `--size` (D-61): each side 256 to 2048; 4096 and anything past the
-/// ends refused; the argument twice refused.
+/// `--size` (D-61, its upper end raised at Josh's word on 2026-12-23):
+/// each side 256 to 4096; anything past the ends refused; the argument
+/// twice refused.
 #[test]
 fn sizes_per_d61() {
     for (v, want) in [
@@ -495,16 +496,19 @@ fn sizes_per_d61() {
         ("2048x256", (2048, 256)),
         ("1024x768", (1024, 768)),
         ("1600x1600", (1600, 1600)),
+        ("3456x1944", (3456, 1944)),
+        ("4096x4096", (4096, 4096)),
+        ("256x4096", (256, 4096)),
+        ("4096x256", (4096, 256)),
     ] {
         assert_eq!(parse_size(v), Ok(want), "{v}");
     }
     for bad in [
-        "2088x1600",
-        "4096x800",
-        "800x4096",
-        "4096x4096",
-        "2049x2048",
-        "2048x2049",
+        "8192x800",
+        "800x8192",
+        "8192x8192",
+        "4097x4096",
+        "4096x4097",
         "255x256",
         "256x255",
         "0x0",
@@ -517,5 +521,5 @@ fn sizes_per_d61() {
     assert_eq!(args(&["--size", "512x300"]).unwrap().size, (512, 300));
     assert!(args(&["--size", "512x300", "--size", "512x300"]).is_err());
     assert!(args(&["--size", "512x300", "--size", "600x400"]).is_err());
-    assert!(args(&["--size", "4096x800"]).is_err());
+    assert!(args(&["--size", "4097x800"]).is_err());
 }

@@ -1,0 +1,6 @@
+<?xml version="1.0"?>
+<!-- Made up by hand; no recording. -->
+<trace-query-result>
+<node xpath='//trace-toc[1]/run[1]/data[1]/table[1]'><schema name="gpu-counter-info" documentation="made up"><col><mnemonic>counter-id</mnemonic><name>counter-id</name><engineering-type>uint32</engineering-type></col><col><mnemonic>name</mnemonic><name>name</name><engineering-type>gpu-counter-name</engineering-type></col></schema><row><uint32 id="1" fmt="0">0</uint32><gpu-counter-name id="2" fmt="ALU Limiter">ALU Limiter</gpu-counter-name></row>
+<row><uint32 id="3" fmt="24">24</uint32><gpu-counter-name id="4" fmt="Compute Occupancy">Compute Occupancy</gpu-counter-name></row></node>
+</trace-query-result>

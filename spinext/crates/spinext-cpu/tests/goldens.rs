@@ -297,3 +297,31 @@ fn regenerate_goldens() {
         println!("wrote {}", file.display());
     }
 }
+
+/// Every golden scene with images, at tile sizes 4, 8 and 16, matches its
+/// golden.
+#[test]
+fn image_goldens_match() {
+    let report = goldens::check_goldens_images(&mut CpuRenderer::new());
+    assert_conforms(&report);
+    let cases = report.summary(Check::Goldens).map_or(0, |s| s.cases);
+    let list = goldens::load_image_list().expect("goldens-images.txt");
+    assert_eq!(cases, list.len(), "every golden compared\n{report}");
+}
+
+/// Writes `goldens-images.txt` from `cpu`. Ignored, and does nothing
+/// unless `SPINEXT_WRITE_GOLDENS_IMAGES` is set to 1: the variable of the
+/// other goldens does not rewrite this list, and a run of every ignored
+/// test does not either.
+#[test]
+#[ignore = "writes goldens-images.txt; set SPINEXT_WRITE_GOLDENS_IMAGES=1 and run with --ignored"]
+fn regenerate_image_goldens() {
+    let var = goldens::WRITE_IMAGES_VAR;
+    if std::env::var(var).as_deref() != Ok("1") {
+        println!("SKIPPED: {var} is not 1");
+        return;
+    }
+    let path =
+        goldens::regenerate_images(&mut CpuRenderer::new()).unwrap_or_else(|e| panic!("{e}"));
+    println!("wrote {}", path.display());
+}
