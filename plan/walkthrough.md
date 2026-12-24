@@ -372,6 +372,9 @@ item when he has gone over it. He may undo any of them.
       not of whether its target was spoilt by a later one that failed; while a
       failure is known it is reported before a caller's own mistakes; a call
       may report the failure of the very work it just sent.
+      From the recovery itself (g3): the big GPU buffers are used again as
+      they are, without being cleared; a picture finished before the failure
+      whose own error check nobody had read yet is no longer checked.
 - [ ] **Images from outside: two rulings after the step tests (design/028).**
       (a) If one picture is refused, the image could no longer be moved until
       its producer sent another. Ruled: only the picture itself, the part of it
