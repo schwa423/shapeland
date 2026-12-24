@@ -459,3 +459,8 @@ item when he has gone over it. He may undo any of them.
   wants the bound to be exact for over 3,800 of 5,000 segments, not 4,000
   (the new rule leaves out empty pieces; 3,815 are exact), and
   `model_narrow_coverage.rs` samples areas to 2,047, not 2,016.
+- [ ] **One more test line for design/035's step c2** (2026-12-24, branch
+  `spinext-cost2`): `reaches_at_the_limit` in
+  `spinext-effects/tests/edge_cases/mod.rs` expects the reason "size" for a blur
+  too strong to compute, where it said "transform". The approved design gives
+  that reason; its list of tests missed this one.
