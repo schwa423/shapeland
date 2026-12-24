@@ -2220,9 +2220,13 @@ rule makes unnecessary leave the list.
 
 ## D-155 — Effects: no built-in count but nesting; a caller's limit draws the fallback and says so (2026-12-24)
 
-Two of design/035's four questions (the design itself is not approved yet):
+Three of design/035's four questions (the design itself is not approved yet):
 
 - **Q1 (a):** the limit of 16 effects a display goes. Nesting stays at 4
   deep, and an effect it drops is reported.
 - **Q2 (a):** over a limit set by the layer above, the frame is drawn with
   the effect's fallback, and the client is told in that same frame.
+- **Q3 (a):** only the session that owns the display gets the measured GPU
+  time and what a frame in fact redrew; it may pass figures on. This part is
+  Shapeland's (a compositor's), not Spinext's: Spinext only says how long a
+  finished render took.
