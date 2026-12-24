@@ -617,11 +617,12 @@ pub fn build_frame<R: Renderer + ?Sized>(
 /// instance); an oversized fill ([`clip::OVERSIZED_PX`]) meeting G, or
 /// used as a group clip, is clipped to G ([`clip::clip_fill`], without the
 /// loops that miss G: [`super::loops`]) and placed at G's origin O;
-/// every other fill is prepared as [`build_frame`] prepares it. Group clips are never culled. On an error the cache
-/// (G included) and the renderer are as they were. A move within G
-/// (G not made again) shifts the last frame, as [`build_frame`]'s does:
-/// with L, every phase and G's place relative to the scene unchanged,
-/// every culling and clipping decision is the last frame's.
+/// every other fill is prepared as [`build_frame`] prepares it. Group
+/// clips are never culled. On an error the cache (G included) and the
+/// renderer are as they were. A move within G (G not made again) shifts
+/// the last frame, as [`build_frame`]'s does: with L, every phase and G's
+/// place relative to the scene unchanged, every culling and clipping
+/// decision is the last frame's.
 pub fn build_frame_guarded<R: Renderer + ?Sized>(
     scene: &DemoScene,
     view: &View,
