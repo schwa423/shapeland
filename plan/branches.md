@@ -20,7 +20,7 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-vk` | Whether independent GPU steps run faster side by side, on Metal (design/026, m1) | experiment | Measured and reported; the rest of the port waits for the per-tile decision (D-128) |
 | `probe-pad` | What one more dispatch costs in a real frame | throwaway measurement, never merged | `spinext/steps/pad.md` |
 | `spinext-i7` | Timing tools for images (design/024, i7) | merged | In `spinext` since 2026-12-23; can be cleaned up |
-| `spinext-direct` | The sort's steps get their size from the CPU (dispatch-cost report; D-83 item 1) | waiting | Built and reviewed; the judged timing, then a full check |
+| `spinext-direct` | The sort's steps get their size from the CPU (dispatch-cost report; D-83 item 1) | dropped | Tiger 2 to 3% faster, but Paris's deep zoom 2% slower in both runs (`spinext/reports/direct-sorts.md`) |
 | `probe-paced` | Two ways to keep steady-rate frames off the slow cores (`steps/paced2.md`) | active experiment, never merged | One short timing run |
 | `probe-backdrop` | What the second render of a blur-behind (backdrop) costs (`steps/e8m.md`) | active experiment, never merged | Compiling, then a short timing run |
 | `probe-ahead` | How short a level change gets when the next level is ready beforehand (`steps/ahead0.md`) | active experiment, never merged | Compiling, then a short timing run |

@@ -30,11 +30,13 @@ Tables: `data/sl3-bench`.
 
 - No `frame_wall` or `frame_cpu` row is established slower; Tiger's rows do
   not change.
-- `out-seen` reads drift for the GPU probe before the block, which is faster
-  beside the sharing build in both runs (434 to 259 µs, then 513 to 428). The
-  CPU probe does not move (within 2%), and nine tenths of this frame is CPU
-  time: `frame_cpu` 70.2 to 39.5 ms, 0.562, 0.565 the first time. By the
-  design's rule the row is still timed again (`sl3-bench-3`).
+- `out-seen` reads drift again. The probes that trip the rule in the repeat
+  are the GPU wall probe before the block (0.860, as in the first run) and the
+  GPU probe after it (0.836); in the first run the GPU probe before it moved
+  most (434 to 259 µs). The CPU probe does not move (within 2%), and nine
+  tenths of this frame is CPU time: `frame_cpu` 70.2 to 39.5 ms, 0.562, 0.565
+  the first time. By the design's rule the row is still timed again
+  (`sl3-bench-3`). `research/spinext-drift-guard.md` studies such cases.
 
 ## Memory
 

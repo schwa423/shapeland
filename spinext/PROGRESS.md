@@ -1251,3 +1251,4 @@ them are in the log below (search for "S2").
 - 2026-12-23 22:59 PST: Backdrop blur's code written, uncompiled; no new kernel. A reviewer reads it with the demo motions.
 - 2026-12-23 23:08 PST: Review of the backdrop blur and the demo motions: no stale picture found; four small fixes and one joined tree before the first compile (`steps/e8.md`, round two).
 - 2026-12-23 23:12 PST: Backdrop blur, demo motions and their tests are one pair of patches, uncompiled. Study started: how to judge a build that itself changes the GPU's clock (`steps/drift.md`).
+- 2026-12-23 23:23 PST: **j7 dropped by its rule** (Paris 1280 `deep-zoom` 1.022 and 1.025, established twice; `reports/direct-sorts.md`). Study of the drift guard in: in 108 of 1,796 blocks only a GPU probe moved, in none of 90 identical-build blocks; its question is on Josh's list. The report on shared levels names the right probes now.

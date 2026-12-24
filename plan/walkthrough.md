@@ -300,3 +300,10 @@ item when he has gone over it. He may undo any of them.
   screen's edge is drawn for the blur, so a panel at the edge does not darken,
   at some cost; the background counts as beneath; a panel inside a blur or
   inside another panel is refused for now.
+- [ ] **When our own change moves the GPU's clock** (`research/spinext-drift-guard.md`).
+  A timing is thrown out when the calibration job beside it changes speed. In
+  108 of 1,796 blocks only the GPU's job moved, which never happened when a
+  build was compared with itself (0 of 90). Proposed: from the next comparison
+  on, still judge CPU time, and a whole frame only where the GPU's clock could
+  not explain the difference; shown beside today's verdict at first. It was
+  thought of after seeing a row it would affect, so no past verdict changes.
