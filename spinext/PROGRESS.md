@@ -1330,3 +1330,4 @@ them are in the log below (search for "S2").
 - 2026-12-24 14:49 PST: r4 is ready for its first compile and run (`a66364d3`): the race in reading overflow words is fixed.
 - 2026-12-24 14:52 PST: Josh approved design/036 (D-163) and wants a standard stroker of our own: charter written (OQ-105). s1 and s2 start on `spinext-stroke`, writing only.
 - 2026-12-24 14:55 PST: D-164: code gives its reasons; added to the builders' shared rules.
+- 2026-12-24 14:56 PST: p4 and p5 (gradients in `simd` and Metal) read by a second agent: no must-fix, 150,000 random maps modelled agree with the rules' text; four should-fix points with the builder.
