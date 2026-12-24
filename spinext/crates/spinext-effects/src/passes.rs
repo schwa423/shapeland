@@ -3,7 +3,7 @@
 
 //! What effects ask of the passes that compute them.
 
-use shapeland_effects::{Kernel, TexelRect as Texels};
+use shapeland_effects::{Decisions, Kernel, NodeId, TexelRect as Texels};
 use spinext_core::{Error, Frame, ImageId, Renderer, TexelRect, TileSize};
 
 /// The tile size fragments are rendered with, and the unit of
@@ -133,6 +133,15 @@ impl PassLog {
 pub trait Passes {
     /// The renderer: for rasters, for new images, and for the frame.
     fn renderer(&mut self) -> &mut dyn Renderer;
+
+    /// The renders and the blurs asked for from here to the next such call
+    /// are for `node`, which is a `BackdropBlur` or a `Blur` and is drawn by
+    /// `decisions`. Passes that time what a frame asks for name the times by
+    /// it; for others it is nothing. Passes that wrap others hand it on, or
+    /// those have times without a name.
+    fn start_node(&mut self, node: NodeId, is_backdrop: bool, decisions: &Decisions) {
+        let _ = (node, is_backdrop, decisions);
+    }
 
     /// Renders `frame` by its own damage into `input`, a colour image of the
     /// frame's size, with [`FRAGMENT_TILE`] (design/022, call A). The image

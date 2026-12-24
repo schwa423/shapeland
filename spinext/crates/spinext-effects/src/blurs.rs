@@ -24,8 +24,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use shapeland_damage::PixelRect;
 use shapeland_effects::{
-    Decisions, Draw, EffectEntry, EffectFrame, Entry, Kernel, Level, Limits, NodeId, Reads, Region,
-    Regions, Retention, Slot, Surface, Verdict, Work, blur_charge, draws_input, working_level,
+    Decisions, Draw, EffectEntry, EffectFrame, Entry, Kernel, Level, Limits, NodeId, NodeWork,
+    Reads, Region, Regions, Retention, Slot, Surface, Verdict, Work, blur_charge, draws_input,
+    working_level,
 };
 use spinext_core::limits::MAX_PAINT_ENLARGEMENT;
 use spinext_core::{
@@ -33,6 +34,7 @@ use spinext_core::{
     Paint, Path, RasterId, Rect, SurfaceSize, TexelRect, Transform, prepare,
 };
 
+use crate::costs::{Remade, work_of};
 use crate::{BlurJob, CopyJob, MOST_REACH, Passes};
 
 /// A node with a `Blur` in one frame.
@@ -105,9 +107,26 @@ pub struct BlurFrame {
     pub damage: Vec<Rect>,
     /// What each node given is drawn as.
     items: Vec<Option<Item>>,
+    /// Of every blur drawn with its effect.
+    remade: Vec<Remade>,
 }
 
 impl BlurFrame {
+    /// What the frame made for every blur drawn with its effect, once each,
+    /// in no order, by the `decisions` it was taken with: all 0 where all
+    /// was kept. Where nothing was, area and passes are those of the charge,
+    /// and the bytes are more only by what images are rounded out by. An
+    /// image created to take another's place counts in the bytes, and the
+    /// copy into it is no pass; what is made anew in an image that stays is
+    /// no bytes.
+    ///
+    /// # Panics
+    ///
+    /// If `decisions` have no charge for one of them.
+    pub fn work(&self, decisions: &Decisions) -> Vec<NodeWork> {
+        work_of(&self.remade, decisions)
+    }
+
     /// Adds the `i`-th node given in front of what `frame`, of the
     /// surface's size, holds: its output as an image item with its opacity,
     /// or its content in a group; nothing if nothing of it is seen.
@@ -285,7 +304,7 @@ pub(crate) struct Plan<'a> {
     /// Whether its sigma is too small to matter.
     is_small: bool,
     /// Whether the passes can blur by its sigma and images can hold it.
-    is_honoured: bool,
+    is_within_size: bool,
     /// Whether anything of it is seen.
     pub is_seen: bool,
     pub frame: EffectFrame,
@@ -312,6 +331,24 @@ impl Plan<'_> {
         match level {
             Level::Input => moved(self.regions.input, back(self.node.origin)),
             Level::Output => self.regions.output.0,
+        }
+    }
+
+    /// What `work` makes, with images created for it of `bytes`. The rects
+    /// of a level do not overlap.
+    fn remade(&self, work: &Work, bytes: u64) -> Remade {
+        let area: u64 = work.input.iter().map(|r| r.area()).sum();
+        let is_blurred = work.output.iter().any(|t| !t.0.is_empty());
+        let blur = if is_blurred {
+            u64::from(self.frame.kernel.level) + 2
+        } else {
+            0
+        };
+        Remade {
+            node: self.node.node,
+            area,
+            passes: u64::from(area > 0) + blur,
+            bytes,
         }
     }
 
@@ -369,6 +406,8 @@ pub struct Blurs {
     images: BTreeMap<NodeId, Images>,
     /// Images no level uses any more, to be released.
     stale: Vec<ImageId>,
+    /// The bytes of all images ever created.
+    created: u64,
     /// The blurs of the last frame given, and which one each was inside.
     pub(crate) parents: BTreeMap<NodeId, Option<NodeId>>,
     /// [`Self::reserve_scratch`].
@@ -389,6 +428,7 @@ impl Blurs {
             kept: Retention::new(),
             images: BTreeMap::new(),
             stale: Vec::new(),
+            created: 0,
             parents: BTreeMap::new(),
             reserved: 0,
             owed: Vec::new(),
@@ -400,8 +440,8 @@ impl Blurs {
     /// alone: one entry with those of the blurs inside it. A node that
     /// shows nothing has no entry and nor has what is inside; one whose
     /// sigma is too small has only those of what is inside. One that no
-    /// image can hold is not honoured, nor is one whose sigma asks for more
-    /// than [`MOST_REACH`] texels.
+    /// image can hold is not within size, nor is one whose sigma asks for
+    /// more than [`MOST_REACH`] texels.
     pub fn entries(&self, node: &BlurNode) -> Vec<Entry> {
         let mut plans = Vec::new();
         let reads = Reads::Subtree;
@@ -442,21 +482,28 @@ impl Blurs {
             .collect();
 
         let works = self.advance(&mut plans);
-        let made = self.make_all(on, &plans, &works);
+        let made = self.make_all(on, &plans, &works, decisions);
         // One blur after the other uses the scratch.
         let effects = plans.iter().filter(|p| p.is_drawn());
         let scratch = effects.map(|p| p.scratch()).max().unwrap_or(0);
         let hidden = plans.iter().filter(|p| !p.is_drawn());
         let hidden: Vec<NodeId> = hidden.map(|p| p.node.node).collect();
-        if let Err(e) = made.and_then(|()| self.make_room(on, scratch, &hidden, room)) {
-            // The records say that the levels are made. The error to tell of
-            // is the first.
-            let _ = self.drop_kept(on);
-            // One rect for all, however many frames fail.
-            let owed = self.owed.iter();
-            self.owed = vec![owed.fold(PixelRect::EMPTY, |all, r| all.union(*r))];
-            return Err(format!("a blur: {e:?}"));
-        }
+        let made = made.and_then(|remade| {
+            self.make_room(on, scratch, &hidden, room)?;
+            Ok(remade)
+        });
+        let remade = match made {
+            Ok(remade) => remade,
+            Err(e) => {
+                // The records say that the levels are made. The error to tell
+                // of is the first.
+                let _ = self.drop_kept(on);
+                // One rect for all, however many frames fail.
+                let owed = self.owed.iter();
+                self.owed = vec![owed.fold(PixelRect::EMPTY, |all, r| all.union(*r))];
+                return Err(format!("a blur: {e:?}"));
+            }
+        };
 
         let made = plans.iter().zip(&works).filter(|(p, _)| p.is_drawn());
         let made = made.map(|(p, work)| (p.node.node, p.made(work)));
@@ -468,6 +515,7 @@ impl Blurs {
             made,
             damage: damage.filter(|r| !r.is_empty()).map(rect).collect(),
             items: top.iter().map(|i| self.item(&plans, *i)).collect(),
+            remade,
         })
     }
 
@@ -595,14 +643,15 @@ impl Blurs {
             parent,
             inside: Vec::new(),
             is_small,
-            is_honoured: is_in_reach(&kernel),
+            is_within_size: is_in_reach(&kernel),
             is_seen,
             frame,
             regions,
         };
         for level in [Level::Input, Level::Output] {
             let needed = plan.needed(level);
-            plan.is_honoured &= needed.is_empty() || desc_of(held_over(needed)).validate().is_ok();
+            let is_held = needed.is_empty() || desc_of(held_over(needed)).validate().is_ok();
+            plan.is_within_size &= is_held;
         }
         // One that is not seen has no verdict. Its record takes it as drawn
         // with its effect: if it was, hiding what it is inside changes
@@ -611,7 +660,7 @@ impl Blurs {
         let falls_back = is_seen && !is_drawn(node.node);
         plan.frame.draw = if !node.visible {
             Draw::Nothing
-        } else if is_small || !plan.is_honoured || falls_back {
+        } else if is_small || !plan.is_within_size || falls_back {
             Draw::Input
         } else {
             Draw::Effect
@@ -673,24 +722,29 @@ impl Blurs {
     }
 
     /// Carries out all that `works` ask for, the innermost blurs first, and
-    /// releases what is no longer kept.
+    /// releases what is no longer kept. Gives what was made for each blur
+    /// drawn.
     fn make_all(
         &mut self,
         on: &mut dyn Passes,
         plans: &[Plan],
         works: &[Work],
-    ) -> Result<(), Error> {
+        decisions: &Decisions,
+    ) -> Result<Vec<Remade>, Error> {
         let drawn = plans.iter().filter(|p| p.is_drawn());
         let sizes = drawn.map(|p| size_of(held_over(p.needed(Level::Input))));
         if let Some(size) = sizes.reduce(larger) {
             self.hold_cover(on, size)?;
         }
+        let mut remade = Vec::new();
         for (i, work) in works.iter().enumerate().rev() {
             if plans[i].is_drawn() {
-                self.make(on, plans, i, work, None)?;
+                on.start_node(plans[i].node.node, false, decisions);
+                remade.push(self.make(on, plans, i, work, None)?);
             }
         }
-        self.release_unused(on)
+        self.release_unused(on)?;
+        Ok(remade)
     }
 
     /// Lets go of what no blur drawn needs, for all to have `room` bytes:
@@ -745,7 +799,7 @@ impl Blurs {
     }
 
     /// Makes what the `i`-th plan, a drawn one, lacks: from its content, or
-    /// from what is `beneath` it.
+    /// from what is `beneath` it. Gives what that was.
     pub(crate) fn make(
         &mut self,
         on: &mut dyn Passes,
@@ -753,12 +807,13 @@ impl Blurs {
         i: usize,
         work: &Work,
         beneath: Option<&Frame>,
-    ) -> Result<(), Error> {
+    ) -> Result<Remade, Error> {
         let plan = &plans[i];
         let (id, origin, kernel) = (plan.node.node, plan.node.origin, plan.frame.kernel);
         let rendered = work.input.iter().map(|r| moved(*r, back(origin)));
         let rendered: Vec<PixelRect> = rendered.collect();
         let blurred: Vec<PixelRect> = work.output.iter().map(|t| t.0).collect();
+        let created = self.created;
 
         // The input's image is there if it is read, and if it stays kept.
         let mut copies = Vec::new();
@@ -772,8 +827,9 @@ impl Blurs {
         if !copies.is_empty() {
             on.copy(&copies)?;
         }
+        let remade = plan.remade(work, self.created - created);
         let Some(input) = input.filter(|_| !blurred.is_empty()) else {
-            return Ok(());
+            return Ok(remade);
         };
 
         let corner = |p: &Placed| [p.over.x0, p.over.y0];
@@ -806,7 +862,8 @@ impl Blurs {
             output_at: corner(&output),
             kernel,
             texels: work.output.clone(),
-        })
+        })?;
+        Ok(remade)
     }
 
     /// The image of one level, which holds `needed`: the one held if it is
@@ -837,6 +894,7 @@ impl Blurs {
             image: on.renderer().create_image(desc)?,
             size: [desc.width, desc.height],
         };
+        self.created += image.bytes();
         let new = Placed { image, over };
         if let Some(old) = held.replace(new) {
             self.stale.push(old.image.image);
@@ -983,9 +1041,9 @@ pub(crate) fn entries_of(plans: &[Plan], i: usize) -> Vec<Entry> {
     vec![Entry::Effect(EffectEntry {
         node: plan.node.node,
         backdrop: matches!(plan.frame.reads, Reads::Backdrop(_)),
-        honoured: plan.is_honoured,
-        // What no image can hold and no pass can blur is not honoured.
-        within_size: true,
+        // A node here has a uniform scale and no other transform.
+        honoured: true,
+        within_size: plan.is_within_size,
         charge: blur_charge(&plan.regions, plan.frame.kernel.level),
         inside,
     })]

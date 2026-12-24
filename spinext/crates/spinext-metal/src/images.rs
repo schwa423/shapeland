@@ -393,6 +393,8 @@ pub struct ImageRender {
     value: TimelineValue,
     timeline: SharedTimeline,
     /// `None` when there was nothing to render.
+    command_buffer: Option<Retained<CommandBuffer>>,
+    /// `None` when there was nothing to render.
     error: Option<ErrorWords>,
 }
 
@@ -421,6 +423,28 @@ impl ImageRender {
     /// At a command buffer up to the render's that ended in error.
     pub fn is_complete(&self) -> bool {
         self.timeline.poll() >= self.value
+    }
+
+    /// The render's GPU time in seconds: from the start to the end of its
+    /// command buffer, as the driver records them. `None` until
+    /// [`Self::is_complete`]; 0 when there was nothing to render. Polls,
+    /// never blocks, and reads nothing of the GPU's: a render whose time
+    /// nobody asks for costs what it would without this call.
+    ///
+    /// The command buffer also rasterizes the fills that were queued when
+    /// the render was issued, whether or not the frame draws them. What was
+    /// committed apart is not in the time: fills flushed before the render,
+    /// and a fill over the piece capacity.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::is_complete`].
+    pub fn gpu_seconds(&self) -> Option<f64> {
+        if !self.is_complete() {
+            return None;
+        }
+        let commands = self.command_buffer.as_ref();
+        Some(commands.map_or(0.0, |c| c.GPUEndTime() - c.GPUStartTime()))
     }
 
     /// Waits until the render has completed.
@@ -547,11 +571,13 @@ impl MetalRenderer {
                 Some(u) => ImageRender {
                     value: u.value,
                     timeline,
+                    command_buffer: Some(u.command_buffer),
                     error: Some(u.error),
                 },
                 None => ImageRender {
                     value: timeline.issued(),
                     timeline,
+                    command_buffer: None,
                     error: None,
                 },
             })

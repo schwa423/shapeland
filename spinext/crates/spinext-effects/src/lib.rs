@@ -16,9 +16,19 @@
 //!   drawn, what is kept of them and what they damage is
 //!   `shapeland-effects`'; here are the images.
 //! - [`Backdrops`]: the effect `BackdropBlur` (step e8), by the same passes.
+//!
+//! What a frame costs (design/035) is told in the records of
+//! `shapeland-effects`. Before it is made: the entries of [`Blurs`] and
+//! [`Backdrops`] hold each node's charge, and `decide` lists what is not
+//! drawn. When it is made: [`BlurFrame::work`] and [`BackdropFrame::work`].
+//! Once the GPU has finished it: `MetalPasses::take_costs`, for a frame that
+//! was asked for by `MetalPasses::start_frame`; on the CPU there are no
+//! times (`Times::Unavailable`). Work and times are for the root session,
+//! which `shapeland_effects::tell` sees to.
 
 mod backdrop;
 mod blurs;
+mod costs;
 pub mod coverage;
 mod cpu;
 mod geometry;

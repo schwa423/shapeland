@@ -933,11 +933,11 @@ pub fn a_fallback_is_no_effect(make: Make) {
         let plain = desk.without_effects(&[blur]);
         desk.expect(&plain, way);
     }
-    // What no image can hold is not honoured, whatever the allowance.
+    // What no image can hold falls back for its size, whatever the allowance.
     desk.limits = roomy();
     let verdicts = desk.verdicts(&[marks(Blur::new(1, [0, 0], 1e12))]);
-    let not_honoured = Verdict::FallsBack(Reason::Transform);
-    assert_eq!(verdicts, [(NodeId(1), not_honoured)]);
+    let too_large = Verdict::FallsBack(Reason::Size);
+    assert_eq!(verdicts, [(NodeId(1), too_large)]);
     desk.close();
 }
 
