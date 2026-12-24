@@ -1286,3 +1286,4 @@ them are in the log below (search for "S2").
 - 2026-12-24 08:26 PST: Rust 1.101.0 installed beside 1.100.1 for the style checks. Frosted glass (`spinext-e8`) in its full check; the demo is built. The straight-lines fix, the pieces count and the paints probe are under way.
 - 2026-12-24 09:03 PST: The straight-lines fix `39fea93` passes its tests but a smoke run shows it saves about 0.1 ms, not the 0.7 to 1.0 expected: the cause of the 2% is still open. Both forms are merged with `spinext` next and profiled; no judged timing before that.
 - 2026-12-24 09:27 PST: **Frosted glass merged** (`spinext-e8`, design/022 step e8, with the cards' animations): full check 3,408 passed, 0 failed. It also carries the first style fix for Rust 1.101.
+- 2026-12-24 10:20 PST: **Merged: images from outside (design/028, o1 and o2), the timing groups `windows` and `cards`, the style fixes for Rust 1.101.** One full check for all: 4,205 passed, 0 failed.

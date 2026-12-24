@@ -43,9 +43,9 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-stream` | design/033's first item on the checked commits (`spinext`, cpu1, tr5, cpu2) | waiting | When Josh approves design/033 and its timing holds; replaces `spinext-fc` |
 | `probe-run` | Whether a whole moving scene handed over as one list would halve a zooming frame (`steps/run0.md`) | experiment | Never merged |
 | `probe-cover` | How cheap a tile covered by one opaque shape can be (`steps/cov0.md`) | experiment | Never merged |
-| `spinext-fr0` | Timing groups for windows at 4K and for the cards with shadows and blur (`steps/fr0.md`) | active | After review and a full check |
+| `spinext-fr0` | Timing groups for application windows and cards | merged 2026-12-24 | Can be removed |
 | `spinext-gf` | Recovering when the GPU fails (design/030, steps g1 to g4) | active | When its checks pass; design approved (D-148) |
-| `spinext-im` | Images from outside: the bookkeeping (design/028, steps o1 and o2) | active | When its checks pass; design approved (D-148) |
+| `spinext-im` | Images from outside: the bookkeeping (design/028, steps o1 and o2) | merged 2026-12-24 | Can be removed |
 | `probe-paint` | Speed probe for gradients and placed images (design/029, step p0) | active experiment | Never: a probe |
 | `probe-chunks` | Count: working on only the part of a large outline in view (OQ-89) | active experiment | Never: a probe |
 | `spinext-e8` | Frosted glass and the cards' animations (design/022, step e8) | merged 2026-12-24 | Can be removed |
