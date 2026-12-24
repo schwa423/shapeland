@@ -1,10 +1,10 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Step g2 of design/030: a failed command buffer in the renderer, up to
-//! the recovery (section 5's check 1, and 3 before a reset), as cases of
-//! the GPU harness (`harness`, described in `gpu.rs`): each in a child
-//! process under API and shader validation, run only when
+//! Steps g2 and g3 of design/030: a failed command buffer in the renderer
+//! and the recovery from it (section 5's checks 1 to 3), as cases of the
+//! GPU harness (`harness`, described in `gpu.rs`): each in a child process
+//! under API and shader validation, run only when
 //! `SPINEXT_REQUIRE_METAL=1` is set.
 //!
 //! Every failure is made by the hook `Hooks::fail_commit(n)`: the n-th
@@ -23,6 +23,17 @@
 //!   rectangles; such a case is repeated and counts how often the wait
 //!   met the failure.
 //! - `wrappers_panic`, `drops_*`, `good_frames`, `reported_once_finished`.
+//! - `recovered_*`: the same cases, whose renderers are not dropped at the
+//!   failure but recovered, with the hook `Hooks::lose_at_recovery` that
+//!   overwrites what a recovery drops. A sweep then runs its script again
+//!   on the same renderer with a second and a third failure, one of them
+//!   in the first command buffer after a recovery, and at last to its end;
+//!   any other case draws [`cases::afterwards`]. Every pixel and raster
+//!   value is `cpu`'s, as a new renderer's are, every id and token from
+//!   before is refused, and no id is given twice
+//!   ([`cases::World::recover`]).
+//! - The rest: what else section 3 says of a recovery. Its limit of 2
+//!   seconds is tested on the model (`timeline_failure.rs`, `the_limit`).
 
 mod flat_common;
 mod harness;
@@ -161,11 +172,100 @@ cases! {
     /// The hook reports the command buffer once it has finished, not
     /// while it runs.
     reported_once_finished;
+
+    /// Mutations, of this and every `recovered_*` case: a recovery that
+    /// keeps the queue, the open group, the rasters' ids or bounds, the
+    /// pool's state, slots, pending releases or due compaction, the
+    /// target, the unread error words; that gives an id again; that leaves
+    /// a value lost not recorded.
+    recovered_sweep_plain;
+    /// Mutation: the open group kept.
+    recovered_sweep_early;
+    /// Mutation: the pool's holes or its due compaction kept.
+    recovered_sweep_compaction;
+    recovered_sweep_growth;
+    recovered_sweep_chunked;
+    recovered_sweep_chunked_inner;
+    /// Mutations: the image pool's ranges, uploads or growth copy kept; a
+    /// new image not zeroed.
+    recovered_sweep_images;
+    /// Mutations: the flat queue, the arena's records or the unread flat
+    /// rows kept.
+    recovered_sweep_flat;
+    recovered_sweep_from_composite;
+    recovered_sweep_from_sort;
+    recovered_sweep_from_place;
+    recovered_met_by_a_render;
+    recovered_met_by_a_frame_slot;
+    recovered_met_by_a_staging_set;
+    recovered_met_by_a_settling;
+    recovered_met_by_raster_value;
+    recovered_met_by_the_early_guard;
+    recovered_met_by_a_release;
+    recovered_met_by_a_token;
+    recovered_a_later_writer_lost;
+    recovered_an_open_pass;
+    recovered_wrappers_panic;
+
+    /// `recover()` with nothing latched changes nothing, on a new
+    /// renderer, with work in flight, and with a failed command buffer
+    /// that no call has seen.
+    ///
+    /// Mutation: a recovery that releases with nothing latched.
+    nothing_latched;
+    /// A token whose render completed before the failure, and whose target
+    /// no lost render writes, waits and gives its pixels after the
+    /// recovery, twice; one whose error word is unread does not read it.
+    ///
+    /// Mutations: the target kept; a frame slot's generation not moved on;
+    /// every token of an earlier value refused.
+    a_surviving_token;
+    /// A token complete before the failure whose target a lost band or a
+    /// lost render wrote is refused for good, though its own render is
+    /// complete; so is one of a render without damage.
+    ///
+    /// Mutation: a failed band not recorded with the target's writers.
+    an_older_token_of_a_lost_target;
+    /// The caller's `Target` is untouched by the failure and by the
+    /// recovery. A caller that forgets full damage keeps its own pixels
+    /// outside the damage, and gets zeros there from a render in place.
+    ///
+    /// Mutation: the target kept.
+    the_callers_target;
+    /// Each count of a recovered renderer's calls is a new one's, but for
+    /// the buffers it still has.
+    counters_after_a_recovery;
+    /// The timing probe goes on: what completed before the failure can
+    /// still be taken, and after it every render and flush is recorded.
+    ///
+    /// Mutation: the open entries kept.
+    the_probe_after_a_recovery;
+    /// The two texts of the wrappers' panics, by whether a poll or a wait
+    /// met the failure, and a lost token's after the recovery.
+    ///
+    /// Mutation: the recovery leaving which of them met the last.
+    panic_texts;
+    /// Memory that is used again holds a pattern: fills without a piece or
+    /// with empty rows, the pool read back against a new renderer's,
+    /// images never written, written in part, and grown after a growth
+    /// whose copy never ran.
+    ///
+    /// Mutations: a new image not zeroed; the growth copy kept.
+    dirty_memory;
+    /// Work still running at the recovery is waited for.
+    behind_a_long_frame;
+    /// A drop after a recovery reads no flat row of before it, and still
+    /// reports one of after it.
+    ///
+    /// Mutation: the unread flat rows kept.
+    drops_after_a_recovery;
 }
 
 #[cfg(target_os = "macos")]
 mod cases {
+    use std::collections::BTreeSet;
     use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
     use objc2::rc::autoreleasepool;
@@ -180,7 +280,7 @@ mod cases {
     use spinext_metal::images::ImageRender;
     use spinext_metal::metal::{MTLCreateSystemDefaultDevice, Tally, tally};
     use spinext_metal::renderer::testing::{
-        FlushLog, FrameLog, Hooks, ImageHooks, PoolLog, Stages,
+        FlushLog, FrameLog, Hooks, ImageHooks, ImageLog, PoolLog, Stages,
     };
     use spinext_metal::renderer::{InPlace, MetalRenderer};
     use spinext_testkit::compare::compare_exact;
@@ -188,7 +288,7 @@ mod cases {
     use super::flat_common::{K, UNIT, flat_of};
     use super::harness::{NO_DEVICE, PASSED};
     use super::image_cases::{cover_fill, desc, plain_paint, whole};
-    use super::stage_check::{fill, instance, rect};
+    use super::stage_check::{fill, instance, rect, triangle};
 
     const SIZE: SurfaceSize = SurfaceSize {
         width: 128,
@@ -209,6 +309,23 @@ mod cases {
     /// In the text of the hook's failure.
     const HOOK_TEXT: &str = "test hook";
 
+    /// The whole text of a wrapper's panic, before the failure's, where a
+    /// wait met it and where a poll did, and for work lost before a
+    /// recovery.
+    const WAIT_MET: &str = "internal error: a render's command buffer did not complete: ";
+    const POLL_MET: &str =
+        "internal error: a flush's or a joined render's command buffer did not complete: ";
+    const LOST_TEXT: &str =
+        "internal error: a render's command buffer did not complete: lost to an earlier failure";
+
+    /// Whether the case is a `recovered_*` one: [`World::end`] and
+    /// [`sweep`] go on with a recovery.
+    static RECOVER: AtomicBool = AtomicBool::new(false);
+
+    fn recovers() -> bool {
+        RECOVER.load(Ordering::Relaxed)
+    }
+
     /// In the text of a flat overflow's report.
     const OVERFLOW_TEXT: &str = "a flat chain exceeded its piece or item bound";
 
@@ -218,6 +335,9 @@ mod cases {
             return;
         }
         let name = case.strip_prefix("failure/").unwrap_or(case);
+        let recovered = name.strip_prefix("recovered_");
+        RECOVER.store(recovered.is_some(), Ordering::Relaxed);
+        let name = recovered.unwrap_or(name);
         autoreleasepool(|_| match name {
             "sweep_plain" => sweep(name, || fresh(Stages::All), plain, false),
             "sweep_early" => sweep(name, early_world, early, false),
@@ -249,6 +369,16 @@ mod cases {
             "drops_with_flat_rows_unread" => drops_with_flat_rows_unread(),
             "good_frames" => good_frames(),
             "reported_once_finished" => reported_once_finished(),
+            "nothing_latched" => nothing_latched(),
+            "a_surviving_token" => a_surviving_token(),
+            "an_older_token_of_a_lost_target" => an_older_token_of_a_lost_target(),
+            "the_callers_target" => the_callers_target(),
+            "counters_after_a_recovery" => counters_after_a_recovery(),
+            "the_probe_after_a_recovery" => the_probe_after_a_recovery(),
+            "panic_texts" => panic_texts(),
+            "dirty_memory" => dirty_memory(),
+            "behind_a_long_frame" => behind_a_long_frame(),
+            "drops_after_a_recovery" => drops_after_a_recovery(),
             _ => panic!("unknown case {case}"),
         });
         println!("{PASSED}: {case}");
@@ -347,6 +477,26 @@ mod cases {
         long: Option<usize>,
         /// The call that met the failure, and what it counted.
         met: Option<(String, Tally)>,
+        /// Whether a recovery overwrites what it drops.
+        lose: bool,
+        /// Whether the renderer has recovered.
+        again: bool,
+        /// The counts that go on through a recovery, as they were at the
+        /// last.
+        base: (PoolLog, ImageLog),
+        /// Every id given out, none twice.
+        rasters_seen: BTreeSet<RasterId>,
+        flats_seen: BTreeSet<FlatId>,
+        images_seen: BTreeSet<ImageId>,
+        /// The ids given out, the tokens (with whether each was complete)
+        /// and the lost values, first and last, from before the last
+        /// recovery.
+        old_rasters: Vec<RasterId>,
+        old_flats: Vec<FlatId>,
+        old_images: Vec<ImageId>,
+        old_tokens: Vec<(InPlace, bool)>,
+        old_renders: Vec<(ImageRender, bool)>,
+        lost: Vec<(TimelineValue, TimelineValue)>,
     }
 
     impl World {
@@ -362,7 +512,44 @@ mod cases {
                 renders: Vec::new(),
                 long: None,
                 met: None,
+                lose: true,
+                again: false,
+                base: Default::default(),
+                rasters_seen: BTreeSet::new(),
+                flats_seen: BTreeSet::new(),
+                images_seen: BTreeSet::new(),
+                old_rasters: Vec::new(),
+                old_flats: Vec::new(),
+                old_images: Vec::new(),
+                old_tokens: Vec::new(),
+                old_renders: Vec::new(),
+                lost: Vec::new(),
             }
+        }
+
+        /// Compactions since the last recovery.
+        fn compactions(&self) -> u32 {
+            self.r.pool_log().compactions - self.base.0.compactions
+        }
+
+        /// Growths of the raster pool since the last recovery.
+        fn grows(&self) -> u32 {
+            self.r.pool_log().grows - self.base.0.grows
+        }
+
+        /// Records a raster of both, whose id is new; its index.
+        fn hold(&mut self, metal: RasterId, cpu: RasterId) -> usize {
+            let new = self.rasters_seen.insert(metal);
+            assert!(new, "{}: {metal:?} given twice", self.what);
+            self.held.push(Some((metal, cpu)));
+            self.held.len() - 1
+        }
+
+        fn hold_flat(&mut self, metal: FlatId, cpu: FlatId) -> usize {
+            let new = self.flats_seen.insert(metal);
+            assert!(new, "{}: {metal:?} given twice", self.what);
+            self.flats.push((metal, cpu));
+            self.flats.len() - 1
         }
 
         /// Makes a call that fails exactly when it leaves a failure
@@ -399,15 +586,16 @@ mod cases {
             let ids = self.call("rasterize_all", |r| r.rasterize_all(fills))?;
             assert_eq!(ids.len(), fills.len());
             let cpu = self.cpu.rasterize_all(fills).expect("cpu");
-            self.held.extend(ids.into_iter().zip(cpu).map(Some));
+            for (id, cpu) in ids.into_iter().zip(cpu) {
+                self.hold(id, cpu);
+            }
             Ok(first)
         }
 
         fn add_one(&mut self, fill: &PreparedFill) -> Result<usize, Error> {
             let id = self.call("rasterize", |r| r.rasterize(fill))?;
             let cpu = self.cpu.rasterize(fill).expect("cpu");
-            self.held.push(Some((id, cpu)));
-            Ok(self.held.len() - 1)
+            Ok(self.hold(id, cpu))
         }
 
         /// Releases rasters: always `Ok`, without a wait. An error here
@@ -566,6 +754,8 @@ mod cases {
 
         fn create(&mut self, d: ImageDesc) -> Result<usize, Error> {
             let metal = self.call("create_image", |r| r.create_image(d))?;
+            let new = self.images_seen.insert(metal);
+            assert!(new, "{}: {metal:?} given twice", self.what);
             let cpu = self.cpu.create_image(d).expect("cpu");
             self.images.push(Image {
                 metal,
@@ -632,8 +822,17 @@ mod cases {
         fn upload(&mut self, flat: &FlatPath) -> Result<usize, Error> {
             let metal = self.call("upload_flat", |r| r.upload_flat(flat))?;
             let cpu = self.cpu.upload_flat(flat).expect("cpu");
-            self.flats.push((metal, cpu));
-            Ok(self.flats.len() - 1)
+            Ok(self.hold_flat(metal, cpu))
+        }
+
+        /// Flat path `k` placed `at` pixels right and down.
+        fn place(&mut self, k: usize, at: i64) -> Result<usize, Error> {
+            let (flat, cpu) = self.flats[k];
+            let id = self.call("rasterize_placed", |r| {
+                r.rasterize_placed(flat, &place_at(at))
+            })?;
+            let cpu = self.cpu.rasterize_placed(cpu, &place_at(at)).expect("cpu");
+            Ok(self.hold(id, cpu))
         }
 
         /// What section 2 says of a failure latched, then a drop:
@@ -647,7 +846,54 @@ mod cases {
         /// - every release of a held id is `Ok`, and of one released an
         ///   unknown id;
         /// - the drop returns, and the tokens are refused after it.
+        ///
+        /// In a `recovered_*` case, a recovery in place of the drop, and
+        /// [`afterwards`].
         pub fn end(mut self) {
+            let completed = self.refused();
+            if recovers() {
+                self.recover(false);
+                assert_eq!(afterwards(&mut self), Ok(()), "{}: again", self.what);
+                self.finish();
+                return;
+            }
+            let what = self.what.clone();
+            let start = tally();
+            self.releases();
+            assert_eq!(
+                tally().since(start),
+                Tally::default(),
+                "{what}: counted by a release while failed"
+            );
+
+            let Self {
+                r, tokens, renders, ..
+            } = self;
+            dropped(&what, r);
+            for t in &tokens {
+                assert_eq!(t.is_complete(), t.value() <= completed, "{what}: {t:?}");
+                assert_eq!(t.try_wait(), Err(Error::GpuFailed), "{what}: {t:?}");
+                assert_eq!(t.try_pixels(), Err(Error::GpuFailed), "{what}: {t:?}");
+            }
+            for t in &renders {
+                assert_eq!(t.is_complete(), t.value() <= completed, "{what}: {t:?}");
+                assert_eq!(t.try_wait(), Err(Error::GpuFailed), "{what}: {t:?}");
+            }
+        }
+
+        /// The last value issued, while failed: every value above
+        /// `completed` up to it is lost, and no later one.
+        fn last_issued(&self, completed: TimelineValue) -> TimelineValue {
+            let mut issued = completed;
+            while self.r.is_lost(issued.next()) {
+                issued = issued.next();
+            }
+            issued
+        }
+
+        /// The checks of [`Self::end`] up to the releases; the frozen
+        /// completed.
+        fn refused(&mut self) -> TimelineValue {
             let what = self.what.clone();
             let failure = self
                 .r
@@ -659,23 +905,19 @@ mod cases {
             if let Some(v) = failure.value {
                 assert_eq!(v, completed.next(), "{what}: completed");
             }
-            let mut issued = completed;
-            while self.r.is_lost(issued.next()) {
-                issued = issued.next();
-            }
+            let issued = self.last_issued(completed);
             assert!(
                 failure.value.is_none_or(|v| v <= issued),
                 "{what}: the failed value is not lost"
             );
-            for v in 0..=completed.get() {
-                assert!(!self.r.is_lost(tv(v)), "{what}: completed value {v} lost");
+            // Of those completed, only what an earlier recovery lost.
+            for v in (0..=completed.get()).map(tv) {
+                let lost = self.lost.iter().any(|&(a, b)| (a..=b).contains(&v));
+                assert_eq!(self.r.is_lost(v), lost, "{what}: {v:?}");
             }
-            // The last value lost is the last issued.
-            let text = panic_text(&what, || _ = self.r.try_wait_until(issued.next()));
-            assert!(
-                text.contains("above the last value issued"),
-                "{what}: {text}"
-            );
+            // The failure comes before the value never issued.
+            let above = self.r.try_wait_until(issued.next());
+            assert_eq!(above, Err(Error::GpuFailed), "{what}: above issued");
 
             self.tokens_refused(completed);
             self.calls_refused();
@@ -689,32 +931,211 @@ mod cases {
                 "{what}: committed while failed"
             );
 
-            self.releases();
-            assert_eq!(
-                tally().since(start),
-                Tally::default(),
-                "{what}: counted by a release while failed"
-            );
+            completed
+        }
 
-            let Self {
-                r, tokens, renders, ..
-            } = self;
-            let dropping = Instant::now();
-            drop(r);
+        /// The recovery (section 3), after [`Self::refused`], with section
+        /// 2's column (c) checked and the world as new, but for the ids,
+        /// tokens and values of before; how long the call took. `released`:
+        /// every id is released first, else held.
+        fn recover(&mut self, released: bool) -> Duration {
+            let what = format!("{}: the recovery", self.what);
+            let completed = self.r.completed();
+            let issued = self.last_issued(completed);
+            if released {
+                self.releases();
+            }
+            // Hooks, which a recovery leaves as they are.
+            self.r.hold_images(false);
+            self.r.force_error_word(false);
+            self.r.lose_at_recovery(self.lose);
+
+            let start = tally();
+            let began = Instant::now();
+            assert_eq!(self.r.recover(), Ok(()), "{what}");
+            let took = began.elapsed();
+            assert_eq!(tally().since(start), Tally::default(), "{what}: counted");
+
+            if issued > completed {
+                self.lost.push((completed.next(), issued));
+            }
+            assert_eq!(self.r.failure(), None, "{what}");
+            assert_eq!(self.r.completed(), issued, "{what}: completed");
+            for v in (0..=issued.get() + 1).map(tv) {
+                let lost = self.lost.iter().any(|&(a, b)| (a..=b).contains(&v));
+                assert_eq!(self.r.is_lost(v), lost, "{what}: {v:?}");
+            }
+            assert_eq!(self.r.try_wait_until(issued), Ok(()), "{what}");
+            self.r.wait_until(issued);
+            let text = panic_text(&what, || _ = self.r.try_wait_until(issued.next()));
             assert!(
-                dropping.elapsed() < Duration::from_secs(10),
-                "{what}: the drop took {:?}",
-                dropping.elapsed()
+                text.contains("above the last value issued"),
+                "{what}: {text}"
             );
+            assert_eq!(self.r.queued_fills(), 0, "{what}: queued");
+            assert_eq!(self.r.recover(), Ok(()), "{what}: again");
+
+            self.old_rasters = self.rasters_seen.iter().copied().collect();
+            self.old_flats = self.flats_seen.iter().copied().collect();
+            self.old_images = self.images_seen.iter().copied().collect();
+            for t in std::mem::take(&mut self.tokens) {
+                let done = t.value() <= completed;
+                self.old_tokens.push((t, done));
+            }
+            for t in std::mem::take(&mut self.renders) {
+                let done = t.value() <= completed;
+                self.old_renders.push((t, done));
+            }
+            self.held.clear();
+            self.flats.clear();
+            self.images.clear();
+            self.cpu = CpuRenderer::new();
+            self.long = None;
+            self.met = None;
+            self.again = true;
+            self.base = (self.r.pool_log(), self.r.image_log());
+            self.old_refused();
+            took
+        }
+
+        /// Every id of before the last recovery is unknown, and every lost
+        /// token refused; none of it encodes, waits or reads.
+        fn old_refused(&mut self) {
+            let what = format!("{}: from before a recovery", self.what);
+            let start = tally();
+            for &raster in &self.old_rasters {
+                let unknown = Error::UnknownRaster {
+                    raster,
+                    instance: None,
+                };
+                let value = self.r.raster_value(raster).err();
+                assert_eq!(value, Some(unknown), "{what}: raster_value");
+                assert_eq!(self.r.ready_at(raster), Err(unknown), "{what}: ready_at");
+                assert_eq!(self.r.release(raster), Err(unknown), "{what}: release");
+                assert!(self.r.bytes(raster).is_err(), "{what}: bytes");
+            }
+            for &flat in &self.old_flats {
+                let unknown = Error::UnknownFlat(flat);
+                let placed = self.r.rasterize_placed(flat, &place_at(0));
+                assert_eq!(placed, Err(unknown), "{what}: rasterize_placed");
+                assert_eq!(self.r.release_flat(flat), Err(unknown), "{what}");
+                assert!(self.r.flat_bytes(flat).is_err(), "{what}: flat_bytes");
+            }
+            for &image in &self.old_images {
+                let unknown = Error::UnknownImage { image, paint: None };
+                let written = self
+                    .r
+                    .write_image(image, TexelRect::new(0, 0, 1, 1), &[0; 4]);
+                assert_eq!(written, Err(unknown), "{what}: write_image");
+                let pass = self.r.image_pass(&[image], &[]).err();
+                assert_eq!(pass, Some(unknown), "{what}: image_pass");
+                assert_eq!(self.r.release_image(image), Err(unknown), "{what}");
+            }
+
+            // Frames that name one.
+            let clean = pattern(SIZE);
+            let mut target = Target::from_bytes(SIZE, clean.clone());
+            if let Some(&raster) = self.old_rasters.last() {
+                let mut f = Frame::new(SIZE, BACKGROUND);
+                f.instances = vec![whole(raster, Color::WHITE, 255)];
+                f.damage = vec![Rect::of_surface(SIZE)];
+                let unknown = Error::UnknownRaster {
+                    raster,
+                    instance: Some(0),
+                };
+                let drawn = self.r.render(&f, TILE, &mut target);
+                assert_eq!(drawn, Err(unknown), "{what}: render");
+                let drawn = self.r.render_in_place(&f, TILE, &f.damage).err();
+                assert_eq!(drawn, Some(unknown), "{what}: render_in_place");
+            }
+            let held = self.held.iter().flatten().next().copied();
+            if let (Some(&image), Some((raster, _))) = (self.old_images.last(), held) {
+                let mut f = Frame::new(SIZE, BACKGROUND);
+                f.instances = vec![whole(raster, Color::WHITE, 255)];
+                f.paints = vec![plain_paint(image, desc(1, 1, ImageKind::Color), true)];
+                f.damage = vec![Rect::of_surface(SIZE)];
+                let drawn = self.r.render(&f, TILE, &mut target);
+                let unknown = Error::UnknownImage {
+                    image,
+                    paint: Some(0),
+                };
+                assert_eq!(drawn, Err(unknown), "{what}: a paint");
+            }
+            assert!(target.as_bytes() == clean, "{what}: the target written");
+
+            for (t, done) in &self.old_tokens {
+                let what = format!("{what}: {t:?}");
+                assert_eq!(t.is_complete(), *done, "{what}: is_complete");
+                if !done {
+                    token_lost(&what, &self.r, t);
+                }
+            }
+            for (t, done) in &self.old_renders {
+                let what = format!("{what}: {t:?}");
+                assert_eq!(t.is_complete(), *done, "{what}: is_complete");
+                if !done {
+                    assert_eq!(t.try_wait(), Err(Error::GpuFailed), "{what}");
+                    assert_eq!(panic_text(&what, || t.wait()), LOST_TEXT, "{what}");
+                }
+            }
+            assert_eq!(tally().since(start), Tally::default(), "{what}: counted");
+        }
+
+        /// The end of a renderer that recovered and drew: what is from
+        /// before is still refused, and the drop is as any.
+        fn finish(mut self) {
+            assert_eq!(self.r.failure(), None, "{}: at its end", self.what);
+            self.old_refused();
+            let Self {
+                what,
+                r,
+                tokens,
+                old_tokens,
+                ..
+            } = self;
+            dropped(&what, r);
             for t in &tokens {
-                assert_eq!(t.is_complete(), t.value() <= completed, "{what}: {t:?}");
-                assert_eq!(t.try_wait(), Err(Error::GpuFailed), "{what}: {t:?}");
-                assert_eq!(t.try_pixels(), Err(Error::GpuFailed), "{what}: {t:?}");
+                assert_eq!(t.try_wait(), Ok(()), "{what}: {t:?} after the drop");
             }
-            for t in &renders {
-                assert_eq!(t.is_complete(), t.value() <= completed, "{what}: {t:?}");
-                assert_eq!(t.try_wait(), Err(Error::GpuFailed), "{what}: {t:?}");
+            for (t, done) in &old_tokens {
+                assert_eq!(t.is_complete(), *done, "{what}: {t:?} after the drop");
+                if !done {
+                    assert_eq!(t.try_wait(), Err(Error::GpuFailed), "{what}: {t:?}");
+                }
             }
+        }
+
+        /// The rasters `of` drawn in place on all of a surface of `size`;
+        /// the token, and `cpu`'s pixels.
+        fn token(&mut self, size: SurfaceSize, of: &[usize]) -> Result<(InPlace, Vec<u8>), Error> {
+            let [f, cpu_f] = self.frames(size, of, None);
+            let token = self.call("render_in_place", |r| {
+                r.render_in_place(&f, TILE, &f.damage)
+            })?;
+            let mut want = Target::new(size);
+            self.cpu.render(&cpu_f, TILE, &mut want).expect("cpu");
+            Ok((token, want.as_bytes().to_vec()))
+        }
+
+        /// Image `image` painted through raster `cover` in `color`, on a
+        /// dark background, in both.
+        fn paint(&mut self, cover: usize, image: usize, color: Color) -> Result<(), Error> {
+            let i = &self.images[image];
+            let (id, cpu_id) = self.held[cover].expect("a held raster");
+            let [f, cpu_f] = [(id, i.metal), (cpu_id, i.cpu)].map(|(raster, image)| {
+                let mut f = Frame::new(SIZE, Color::new(20, 40, 60, 255));
+                f.instances = vec![whole(raster, color, 255)];
+                f.paints = vec![plain_paint(image, i.desc, false)];
+                f.damage = vec![Rect::of_surface(SIZE)];
+                f
+            });
+            let mut got = Target::new(SIZE);
+            self.call("a paint", |r| r.render(&f, TILE, &mut got))?;
+            let mut want = Target::new(SIZE);
+            self.cpu.render(&cpu_f, TILE, &mut want).expect("cpu");
+            let cmp = compare_exact(&got, &want);
+            assert!(cmp.equal(), "{}: image {image} painted: {cmp}", self.what);
+            Ok(())
         }
 
         fn tokens_refused(&self, completed: TimelineValue) {
@@ -811,6 +1232,42 @@ mod cases {
                 "render_in_place, no damage",
                 r.render_in_place(&f, TILE, &[]).err(),
             );
+            // Invalid input: the failure comes first (section 2, (a)).
+            let raster = RasterId(u32::MAX - 1);
+            let (flat, image) = (FlatId(u32::MAX - 1), ImageId(u32::MAX - 1));
+            refused("raster_value, unknown", r.raster_value(raster).err());
+            refused("ready_at, unknown", r.ready_at(raster).err());
+            refused(
+                "rasterize_placed, unknown",
+                r.rasterize_placed(flat, &placed).err(),
+            );
+            refused(
+                "write_image, unknown",
+                r.write_image(image, TexelRect::new(0, 0, 1, 1), &[0; 4])
+                    .err(),
+            );
+            refused(
+                "image_pass, unknown",
+                r.image_pass(&[image], &[image]).err(),
+            );
+            refused(
+                "create_image, empty",
+                r.create_image(desc(0, 0, ImageKind::Color)).err(),
+            );
+            let mut naming = Frame::new(SIZE, BACKGROUND);
+            naming.instances = vec![whole(raster, Color::WHITE, 255)];
+            naming.damage = vec![Rect::of_surface(SIZE)];
+            refused(
+                "render, unknown",
+                r.render(&naming, TILE, &mut target).err(),
+            );
+            refused(
+                "render_in_place, unknown",
+                r.render_in_place(&naming, TILE, &naming.damage).err(),
+            );
+            let mut small = Target::new(SurfaceSize::new(16, 16));
+            refused("render, another size", r.render(&f, TILE, &mut small).err());
+            assert!(target.as_bytes() == clean, "{what}: the target written");
             refused("try_flush", r.try_flush().err());
             refused(
                 "try_wait_until",
@@ -850,6 +1307,30 @@ mod cases {
         }
     }
 
+    /// Drops `r`, which waits for nothing long.
+    fn dropped(what: &str, r: MetalRenderer) {
+        let dropping = Instant::now();
+        drop(r);
+        assert!(
+            dropping.elapsed() < Duration::from_secs(10),
+            "{what}: the drop took {:?}",
+            dropping.elapsed()
+        );
+    }
+
+    /// `t`, lost before a recovery of `r`, or its target written by a lost
+    /// render: every call that would give its pixels fails.
+    fn token_lost(what: &str, r: &MetalRenderer, t: &InPlace) {
+        assert_eq!(t.try_wait(), Err(Error::GpuFailed), "{what}");
+        assert_eq!(t.try_pixels(), Err(Error::GpuFailed), "{what}");
+        let buffer = r.try_in_place_buffer(t).err();
+        assert_eq!(buffer, Some(Error::GpuFailed), "{what}: buffer");
+        assert_eq!(panic_text(what, || t.wait()), LOST_TEXT, "{what}");
+        assert_eq!(panic_text(what, || drop(t.pixels())), LOST_TEXT, "{what}");
+        let text = panic_text(what, || _ = r.in_place_buffer(t));
+        assert_eq!(text, LOST_TEXT, "{what}: buffer");
+    }
+
     // ------------------------------------------------------ the sweeps
 
     /// A script: calls until the first that meets the failure.
@@ -860,6 +1341,8 @@ mod cases {
     /// runs to its end. `inner`: whether some command buffer of the script
     /// is to have no value. A script commits the same command buffers each
     /// time, so the failed values are 1, 2, 3 up to the last issued.
+    ///
+    /// In a `recovered_*` case each renderer goes on: see [`go_on`].
     fn sweep(name: &str, make: impl Fn() -> MetalRenderer, script: Script, inner: bool) {
         let mut values = Vec::new();
         let mut without = 0;
@@ -881,9 +1364,59 @@ mod cases {
                 None => without += 1,
             }
             println!("{what}: {:?}, met by {met}", w.r.failure());
-            w.end();
+            if recovers() {
+                w.refused();
+                go_on(w, n, script);
+            } else {
+                w.end();
+            }
         }
         panic!("{name}: more than {MOST} command buffers");
+    }
+
+    /// Recovers `w`, failed at command buffer `n` of `script`, and runs the
+    /// script again with the same one failed (if it still commits as many:
+    /// what grew does not grow again), recovers and fails its first,
+    /// recovers and runs it to its end. The ids are held at one recovery
+    /// and released before the next.
+    fn go_on(mut w: World, n: u64, script: Script) {
+        let what = w.what.clone();
+        let mut released = n % 2 == 0;
+        for fail in [n, 1] {
+            w.recover(released);
+            released = !released;
+            w.what = format!("{what}, then {fail}");
+            w.r.fail_commit(fail);
+            if script(&mut w).is_ok() {
+                assert!(fail > 1, "{}: nothing committed", w.what);
+                w.r.fail_commit(0);
+                w.finish();
+                return;
+            }
+            w.refused();
+        }
+        w.recover(released);
+        w.what = format!("{what}, then none");
+        assert_eq!(script(&mut w), Ok(()), "{}", w.what);
+        w.finish();
+    }
+
+    /// Drawn by a renderer that recovered, at [`Stages::All`]: every kind
+    /// of thing it holds, made again.
+    pub fn afterwards(w: &mut World) -> Result<(), Error> {
+        plain(w)?;
+        let cover = w.add(&[cover_fill()])?;
+        let unwritten = w.create(desc(13, 9, ImageKind::Color))?;
+        w.paint(cover, unwritten, Color::WHITE)?;
+        let a = w.create(desc(16, 16, ImageKind::Color))?;
+        w.write(a, 7)?;
+        w.show(&[], Some((cover, a)))?;
+        let flat = w.upload(&flat_square())?;
+        let placed = w.place(flat, 3)?;
+        w.value(placed)?;
+        w.render_into(unwritten, &[placed])?;
+        w.paint(cover, unwritten, Color::WHITE)?;
+        w.render(&w.all(), None)
     }
 
     fn plain(w: &mut World) -> Result<(), Error> {
@@ -919,6 +1452,7 @@ mod cases {
     }
 
     fn early(w: &mut World) -> Result<(), Error> {
+        w.r.set_tail_floor(u32::MAX);
         w.add(&squares(10))?;
         w.render(&w.all(), None)?;
         assert_eq!(w.r.flush_log().early, 2, "{}: T1s", w.what);
@@ -947,19 +1481,19 @@ mod cases {
         w.release(0..6)?;
         w.add(&squares(2))?;
         w.render(&w.all(), None)?;
-        assert_eq!(w.r.pool_log().compactions, 1, "{}: a render's", w.what);
+        assert_eq!(w.compactions(), 1, "{}: a render's", w.what);
         w.add(&tall(8))?;
         w.render(&w.all(), None)?;
         w.release(10..18)?;
         w.flush()?;
-        assert_eq!(w.r.pool_log().compactions, 2, "{}: alone", w.what);
+        assert_eq!(w.compactions(), 2, "{}: alone", w.what);
         w.value(6)?;
         w.add(&tall(8))?;
         w.render(&w.all(), None)?;
         w.release(18..26)?;
         let last = w.add_one(&squares(1)[0])?;
         w.value(last)?;
-        assert_eq!(w.r.pool_log().compactions, 3, "{}: a flush's", w.what);
+        assert_eq!(w.compactions(), 3, "{}: a flush's", w.what);
         w.render(&w.all(), None)
     }
 
@@ -970,18 +1504,19 @@ mod cases {
         r
     }
 
+    /// After a recovery the pool has grown already, in part or in full.
     fn growth(w: &mut World) -> Result<(), Error> {
         w.add(&squares(2))?;
         w.render(&w.all(), None)?;
-        let first = w.r.pool_log().grows;
-        assert!(first >= 1, "{}: no growth", w.what);
+        let first = w.grows();
+        assert!(w.again || first >= 1, "{}: no growth", w.what);
         w.add(&tall(6))?;
         w.flush()?;
-        let second = w.r.pool_log().grows;
-        assert!(second > first, "{}: no second growth", w.what);
+        let second = w.grows();
+        assert!(w.again || second > first, "{}: no second growth", w.what);
         w.add(&tall(40))?;
         w.show(&w.all(), None)?;
-        assert!(w.r.pool_log().grows > second, "{}: no third", w.what);
+        assert!(w.again || w.grows() > second, "{}: no third", w.what);
         w.render(&w.all(), None)
     }
 
@@ -1052,13 +1587,16 @@ mod cases {
         w.write(a, 90)?;
         w.r.hold_images(false);
         w.show(&[first + 1], Some((cover, a)))?;
-        assert_eq!(w.r.image_log().upload_dispatches, 1, "{}", w.what);
+        let uploads = w.r.image_log().upload_dispatches - w.base.1.upload_dispatches;
+        assert_eq!(uploads, 1, "{}", w.what);
         // The pool grows, its copy at the head of the next frame that
         // names an image.
         let b = w.create(square)?;
-        assert_eq!(w.r.image_log().grows, 1, "{}", w.what);
+        let grows = w.r.image_log().grows - w.base.1.grows;
+        assert!(grows == 1 || (w.again && grows == 0), "{}: {grows}", w.what);
         w.draw(&[first], Some((cover, a)))?;
-        assert_eq!(w.r.image_log().copy_dispatches, 1, "{}", w.what);
+        let copies = w.r.image_log().copy_dispatches - w.base.1.copy_dispatches;
+        assert_eq!(copies, u64::from(grows), "{}", w.what);
         w.render_into(b, &[first, first + 1])?;
         let render = w.renders.pop().expect("rendered into");
         let waited = w.call("ImageRender::try_wait", |_| render.try_wait());
@@ -1098,7 +1636,7 @@ mod cases {
         // One at a time: queued, then the render's.
         let one = w.call("rasterize_placed", |r| r.rasterize_placed(id, &place_at(2)))?;
         let want = w.cpu.rasterize_placed(cpu, &place_at(2)).expect("cpu");
-        w.held.push(Some((one, want)));
+        w.hold(one, want);
         w.render(&w.all(), None)?;
         let batch: Vec<Placed> = (0..4).map(place_at).collect();
         let pairs = |id: FlatId| batch.iter().map(|&p| (id, p)).collect::<Vec<_>>();
@@ -1106,12 +1644,14 @@ mod cases {
             r.rasterize_placed_all(&pairs(id))
         })?;
         let want = w.cpu.rasterize_placed_all(&pairs(cpu)).expect("cpu");
-        w.held.extend(many.into_iter().zip(want).map(Some));
+        for (id, cpu) in many.into_iter().zip(want) {
+            w.hold(id, cpu);
+        }
         assert_eq!(w.r.queued_fills(), 0, "{}: T2", w.what);
         let checked = CheckedFlat::new(path).expect("a valid path");
         let up = w.call("upload_checked", |r| r.upload_checked(&checked))?;
         let cpu_up = w.cpu.upload_checked(&checked).expect("cpu");
-        w.flats.push((up, cpu_up));
+        w.hold_flat(up, cpu_up);
         let witness = |id| {
             let placed = CheckedPlaced::new(checked.figures(), place_at(5)).expect("in range");
             [(id, placed)]
@@ -1120,7 +1660,9 @@ mod cases {
             r.rasterize_checked_all(&witness(up))
         })?;
         let want = w.cpu.rasterize_checked_all(&witness(cpu_up)).expect("cpu");
-        w.held.extend(last.into_iter().zip(want).map(Some));
+        for (id, cpu) in last.into_iter().zip(want) {
+            w.hold(id, cpu);
+        }
         w.value(w.held.len() - 1)?;
         w.show(&w.all(), None)?;
         w.render(&w.all(), None)
@@ -1138,7 +1680,7 @@ mod cases {
             w.add_one(f)?;
         }
         w.add(&squares(21))?;
-        assert!(w.r.pool_log().grows >= 1, "{}: no growth", w.what);
+        assert!(w.again || w.grows() >= 1, "{}: no growth", w.what);
         w.render(&w.all(), None)?;
         assert!(w.r.key_log().passes.len() >= 2, "{}: no bands", w.what);
         w.show(&w.all(), None)?;
@@ -1543,6 +2085,12 @@ mod cases {
     /// unread: a circle of more pieces than the forced reserve of 16, whose
     /// kernels keep to the reserve and say so. Flushed and not waited for.
     fn overflowed(fail: bool) -> MetalRenderer {
+        let mut r = fresh(Stages::All);
+        overflow(&mut r, fail);
+        r
+    }
+
+    fn overflow(r: &mut MetalRenderer, fail: bool) {
         let points = (0..256)
             .map(|i| {
                 let a = std::f64::consts::TAU * f64::from(i) / 256.0;
@@ -1552,7 +2100,6 @@ mod cases {
                 ]
             })
             .collect();
-        let mut r = fresh(Stages::All);
         r.force_flat_reserve(16, u32::MAX);
         let id = r
             .upload_flat(&flat_of(points, vec![256]))
@@ -1566,7 +2113,6 @@ mod cases {
             r.fail_commit(1);
         }
         r.flush_no_wait();
-        r
     }
 
     fn drops_with_flat_rows_unread() {
@@ -1711,5 +2257,557 @@ mod cases {
             }
         }
         panic!("the long frame was never seen running");
+    }
+
+    // ------------------------------------------------------ the recovery
+
+    /// Fills that keep a renderer's memory in use before a failure, and
+    /// fills whose rasters are empty in part or in full.
+    fn odd_fills() -> Vec<PreparedFill> {
+        let apart = [rect(0, 0, 6, 4), rect(2, 40, 9, 44)].concat();
+        vec![
+            fill(Vec::new(), FillRule::NonZero),
+            triangle(),
+            fill(apart, FillRule::NonZero),
+            fill(rect(3, 3, 3, 9), FillRule::NonZero),
+            fill(rect(1, 5, 9, 5), FillRule::EvenOdd),
+            squares(1).remove(0),
+            tall(1).remove(0),
+            fill(Vec::new(), FillRule::EvenOdd),
+        ]
+    }
+
+    /// Fails the next command buffer, a flush's, and recovers.
+    fn fail_a_flush(w: &mut World) {
+        w.add(&squares(2)).expect("queued");
+        w.r.fail_commit(1);
+        assert_eq!(w.flush(), Err(Error::GpuFailed), "{}", w.what);
+        w.refused();
+        w.recover(false);
+    }
+
+    fn nothing_latched() {
+        let mut w = World::new("nothing latched", fresh(Stages::All));
+        w.r.lose_at_recovery(true);
+        assert_eq!(w.r.recover(), Ok(()), "a new renderer");
+        w.add(&squares(3)).expect("queued");
+        let cover = w.add(&[cover_fill()]).expect("queued");
+        let image = w
+            .create(desc(16, 16, ImageKind::Color))
+            .expect("an image is made");
+        w.write(image, 5).expect("written");
+        let flat = w.upload(&flat_square()).expect("uploaded");
+        w.draw(&[0, 1], None).expect("draws");
+        w.add(&squares(1)).expect("queued");
+        let queued = w.r.queued_fills();
+
+        let start = tally();
+        assert_eq!(w.r.recover(), Ok(()), "work in flight");
+        assert_eq!(tally().since(start), Tally::default(), "counted");
+        assert_eq!(w.r.queued_fills(), queued, "the queue");
+        assert!(!w.r.is_lost(w.tokens[0].value()));
+        assert_eq!(w.tokens[0].try_wait(), Ok(()));
+        w.show(&[0, 1, 2], Some((cover, image))).expect("draws");
+        w.place(flat, 3).expect("the path is held");
+        w.render(&w.all(), None).expect("draws");
+        assert_eq!(w.r.recover(), Ok(()), "work complete");
+        w.render(&w.all(), None).expect("draws");
+        w.finish();
+
+        // It asks what is latched and polls nothing.
+        let mut w = unseen("a failure not seen yet");
+        w.r.lose_at_recovery(true);
+        let_it_end();
+        assert_eq!(w.r.recover(), Ok(()));
+        assert_eq!(w.r.failure(), None, "seen by it");
+        let raster = w.held[0].expect("held").0;
+        assert!(w.r.bytes(raster).is_ok(), "released");
+        until_latched(&w.what, &w.r);
+        w.refused();
+        w.recover(false);
+        assert_eq!(afterwards(&mut w), Ok(()));
+        w.finish();
+    }
+
+    fn a_surviving_token() {
+        for lose in [false, true] {
+            let what = format!("a surviving token, overwritten {lose}");
+            let mut w = World::new(&what, fresh(Stages::All));
+            w.lose = lose;
+            w.add(&squares(4)).expect("queued");
+            let small = SurfaceSize::new(64, 48);
+            let (older, older_want) = w.token(small, &[0, 1]).expect("draws");
+            assert_eq!(older.try_wait(), Ok(()));
+            let k = w
+                .create(desc(16, 16, ImageKind::Color))
+                .expect("an image is made");
+            w.render_into(k, &[0]).expect("draws");
+            let into = w.renders.pop().expect("rendered into");
+            // Complete, its error word not read.
+            let (current, current_want) = w.token(SIZE, &[1, 2, 3]).expect("draws");
+            let start = Instant::now();
+            while !current.is_complete() {
+                assert!(start.elapsed() < Duration::from_secs(60), "{what}");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+
+            for round in 0..2 {
+                w.add(&squares(2)).expect("queued");
+                w.r.fail_commit(1);
+                assert_eq!(w.flush(), Err(Error::GpuFailed), "{what}");
+                for t in [&older, &current] {
+                    assert!(t.is_complete(), "{what}: while failed");
+                    assert_eq!(t.try_wait(), Err(Error::GpuFailed), "{what}");
+                    assert_eq!(t.try_pixels(), Err(Error::GpuFailed), "{what}");
+                }
+                assert!(into.is_complete());
+                assert_eq!(into.try_wait(), Err(Error::GpuFailed), "{what}");
+                w.refused();
+                w.recover(false);
+
+                for drawn in [false, true] {
+                    let what = format!("{what}, round {round}, drawn {drawn}");
+                    if drawn {
+                        assert_eq!(afterwards(&mut w), Ok(()), "{what}");
+                    }
+                    for t in [&older, &current] {
+                        assert!(t.is_complete() && !w.r.is_lost(t.value()), "{what}");
+                        assert_eq!(t.try_wait(), Ok(()), "{what}");
+                        t.wait();
+                        assert!(w.r.try_in_place_buffer(t).is_ok(), "{what}");
+                    }
+                    assert!(into.is_complete(), "{what}");
+                    assert_eq!(into.try_wait(), Ok(()), "{what}");
+                    into.wait();
+                    // The older one's target was no longer the renderer's.
+                    assert!(older.pixels() == older_want, "{what}: the older");
+                    let kept = current.pixels() == current_want;
+                    assert_eq!(kept, !lose, "{what}: the renderer's target");
+                }
+            }
+            w.finish();
+            assert!(older.pixels() == older_want, "{what}: after the drop");
+        }
+    }
+
+    fn an_older_token_of_a_lost_target() {
+        for stages in [Stages::Composite, Stages::Sort, Stages::All] {
+            let what = format!("an older token, {stages:?}");
+            let banded = stages != Stages::All;
+            let r = if banded {
+                banded_world(stages)
+            } else {
+                fresh(stages)
+            };
+            let mut w = World::new(&what, r);
+            w.lose = false;
+            w.add(&squares(24)).expect("queued");
+            let all = w.all();
+            let small = SurfaceSize::new(64, 48);
+            let (other, other_want) = w.token(small, &[0]).expect("draws");
+            let (older, _) = w.token(SIZE, &all).expect("draws");
+            assert_eq!(other.try_wait(), Ok(()));
+            assert_eq!(older.try_wait(), Ok(()));
+            // A render without a damaged tile: a token of the same target.
+            let empty = Frame::new(SIZE, BACKGROUND);
+            let idle = w.r.render_in_place(&empty, TILE, &[]).expect("nothing");
+            assert_eq!(idle.try_wait(), Ok(()));
+
+            w.r.fail_commit(1);
+            let [f, _] = w.frames(SIZE, &all, None);
+            let lost = w.r.render_in_place(&f, TILE, &f.damage);
+            if banded {
+                // The band's own commit was waited for within the call.
+                assert_eq!(lost.err(), Some(Error::GpuFailed), "{what}");
+                let value = w.r.failure().expect("latched").value;
+                assert_eq!(value, None, "{what}: not a band's");
+            } else {
+                drop(lost);
+                until_latched(&what, &w.r);
+            }
+            w.refused();
+            w.recover(false);
+            for drawn in [false, true] {
+                let what = format!("{what}, drawn {drawn}");
+                if drawn {
+                    assert_eq!(plain(&mut w), Ok(()), "{what}");
+                }
+                assert!(older.is_complete(), "{what}: its render completed");
+                token_lost(&what, &w.r, &older);
+                token_lost(&format!("{what}, no damage"), &w.r, &idle);
+                assert_eq!(other.try_wait(), Ok(()), "{what}: another target's");
+                assert!(other.pixels() == other_want, "{what}: another target's");
+            }
+            w.finish();
+        }
+    }
+
+    fn the_callers_target() {
+        for in_place in [false, true] {
+            let what = format!("the caller's target, then in place {in_place}");
+            let mut w = World::new(&what, fresh(Stages::All));
+            w.add(&squares(4)).expect("queued");
+            let mut mine = Target::from_bytes(SIZE, pattern(SIZE));
+            let [f, _] = w.frames(SIZE, &[0, 1], None);
+            assert_eq!(w.r.render(&f, TILE, &mut mine), Ok(()));
+            let good = mine.as_bytes().to_vec();
+
+            w.r.fail_commit(1);
+            let [f, _] = w.frames(SIZE, &[2, 3], None);
+            let failed = w.r.render(&f, TILE, &mut mine);
+            assert_eq!(failed, Err(Error::GpuFailed), "{what}");
+            assert!(mine.as_bytes() == good, "{what}: written at the failure");
+            w.refused();
+            w.recover(false);
+            assert!(mine.as_bytes() == good, "{what}: written at the recovery");
+
+            // The first frame after it damages a part.
+            w.add(&squares(4)).expect("queued");
+            let [mut f, mut cpu_f] = w.frames(SIZE, &[0, 1, 2, 3], None);
+            let part = Rect::new(8, 0, 24, 20);
+            f.damage = vec![part];
+            cpu_f.damage = vec![part];
+            let (got, mut want) = if in_place {
+                let token = w.r.render_in_place(&f, TILE, &f.damage).expect("draws");
+                let got = Target::from_bytes(SIZE, token.pixels());
+                (got, Target::new(SIZE))
+            } else {
+                assert_eq!(w.r.render(&f, TILE, &mut mine), Ok(()), "{what}");
+                (mine, Target::from_bytes(SIZE, good.clone()))
+            };
+            w.cpu.render(&cpu_f, TILE, &mut want).expect("cpu");
+            let cmp = compare_exact(&got, &want);
+            assert!(cmp.equal(), "{what}: {cmp}");
+            assert_eq!(afterwards(&mut w), Ok(()), "{what}");
+            w.finish();
+        }
+    }
+
+    /// Of `n`-th calls' counts, what does not depend on the buffers a
+    /// renderer has, and the buffers created.
+    fn without_buffers(
+        w: &World,
+        counts: &[(FrameLog, FlushLog, PoolLog, Tally)],
+    ) -> Vec<((FrameLog, FlushLog, PoolLog, Tally), u32)> {
+        counts
+            .iter()
+            .map(|&(mut frame, mut flush, mut pool, tally)| {
+                let created = frame.buffers_created + flush.buffers_created;
+                frame.buffers_created = 0;
+                flush.buffers_created = 0;
+                pool.grows -= w.base.0.grows;
+                pool.compactions -= w.base.0.compactions;
+                ((frame, flush, pool, tally), created)
+            })
+            .collect()
+    }
+
+    fn counters_after_a_recovery() {
+        let mut new = World::new("a new renderer", fresh(Stages::All));
+        let want = counted(&mut new);
+        for before in ["nothing", "a flush", "frames"] {
+            let what = format!("recovered after {before}");
+            let mut w = World::new(&what, fresh(Stages::All));
+            if before == "frames" {
+                counted(&mut w);
+                w.draw(&w.all(), None).expect("draws");
+            }
+            if before == "nothing" {
+                // The first command buffer, a render's.
+                w.add(&squares(2)).expect("queued");
+                w.r.fail_commit(1);
+                assert_eq!(w.render(&[0], None), Err(Error::GpuFailed), "{what}");
+                w.refused();
+                w.recover(false);
+            } else {
+                fail_a_flush(&mut w);
+            }
+            let got = counted(&mut w);
+            assert_eq!(got.len(), want.len());
+            let pairs = without_buffers(&w, &got)
+                .into_iter()
+                .zip(without_buffers(&new, &want));
+            for (k, ((got, made), (want, made_new))) in pairs.enumerate() {
+                assert_eq!(got, want, "{what}: call {k}");
+                assert!(made <= made_new, "{what}: call {k} made {made}");
+            }
+            assert_eq!(got.last().map(|c| c.0), want.last().map(|c| c.0));
+            w.finish();
+        }
+    }
+
+    /// A script for the probe: two renders in place, a flush apart, a
+    /// waited render with a flush in it.
+    fn probed(w: &mut World) -> Result<(), Error> {
+        w.add(&squares(3))?;
+        w.show(&w.all(), None)?;
+        w.show(&w.all(), None)?;
+        w.add(&squares(2))?;
+        w.flush()?;
+        w.add(&squares(2))?;
+        w.render(&w.all(), None)
+    }
+
+    fn the_probe_after_a_recovery() {
+        let mut new = World::new("a new renderer", fresh(Stages::All));
+        new.r.set_probe(false).expect("a probe");
+        probed(&mut new).expect("nothing fails");
+        let want = new.r.take_render_times();
+        let want_flushes = new.r.take_flush_times();
+        assert_eq!((want.len(), want_flushes.len()), (3, 1), "the control");
+
+        for taken in [false, true] {
+            let what = format!("probed, taken before the failure {taken}");
+            let mut w = World::new(&what, fresh(Stages::All));
+            w.r.set_probe(false).expect("a probe");
+            probed(&mut w).expect("nothing fails yet");
+            if taken {
+                assert_eq!(w.r.take_render_times().len(), 3, "{what}");
+                assert_eq!(w.r.take_flush_times().len(), 1, "{what}");
+            }
+            // Open entries: renders in place and a flush, the first failed.
+            w.r.fail_commit(1);
+            let _ = w.draw(&w.all(), None).and_then(|()| {
+                w.add(&squares(1))?;
+                w.flush_unwaited()?;
+                w.draw(&w.all(), None)
+            });
+            until_latched(&what, &w.r);
+            w.refused();
+            w.recover(false);
+
+            let kept = w.r.take_render_times();
+            let most = if taken { 0 } else { 3 };
+            assert!(kept.len() <= most, "{what}: {} kept", kept.len());
+            for (k, (got, want)) in kept.iter().zip(&want).enumerate() {
+                assert_eq!((got.keys, got.in_place), (want.keys, want.in_place));
+                assert!(got.gpu_end >= got.gpu_start, "{what}: entry {k}");
+            }
+            let flushes = w.r.take_flush_times();
+            assert!(flushes.len() <= usize::from(!taken), "{what}");
+
+            let before = w.r.completed();
+            probed(&mut w).expect("nothing fails");
+            let got = w.r.take_render_times();
+            assert_eq!(got.len(), 3, "{what}: renders after it");
+            for (got, want) in got.iter().zip(&want) {
+                assert_eq!((got.keys, got.in_place), (want.keys, want.in_place));
+            }
+            let got = w.r.take_flush_times();
+            assert_eq!(got.len(), 1, "{what}: flushes after it");
+            assert!(got[0].value > before && !got[0].early, "{what}");
+            w.finish();
+        }
+    }
+
+    /// The text of every wrapper's panic while failed.
+    fn assert_texts(w: &mut World, text: &str) {
+        let what = w.what.clone();
+        let t = w.tokens.last().expect("a token");
+        assert_eq!(panic_text(&what, || t.wait()), text);
+        assert_eq!(panic_text(&what, || drop(t.pixels())), text);
+        assert_eq!(panic_text(&what, || _ = w.r.in_place_buffer(t)), text);
+        assert_eq!(panic_text(&what, || w.r.wait_until(tv(0))), text);
+        assert_eq!(panic_text(&what, || w.r.flush()), text);
+    }
+
+    fn panic_texts() {
+        repeated("both texts", |what| {
+            // `completed()` meets the first, a poll.
+            let mut w = unseen(&format!("{what}, a poll"));
+            until_latched(what, &w.r);
+            let error = w.r.failure().expect("latched").error;
+            assert!(error.contains(HOOK_TEXT), "{what}: {error}");
+            assert_texts(&mut w, &format!("{POLL_MET}{error}"));
+            w.refused();
+            w.recover(false);
+            w.r.flush();
+
+            // A wait meets the second, if the long frames still run.
+            w.what = format!("{what}, a wait");
+            w.long().expect("nothing fails yet");
+            w.r.fail_commit(1);
+            w.long().expect("not waited for");
+            let token = w.tokens.pop().expect("drawn");
+            let text = panic_text(what, || token.wait());
+            w.tokens.push(token);
+            let error = w.r.failure().expect("latched").error;
+            let waited = text == format!("{WAIT_MET}{error}");
+            assert!(waited || text == format!("{POLL_MET}{error}"), "{text}");
+            assert_texts(&mut w, &text);
+            // Its lost tokens' texts are the recovery's checks.
+            w.refused();
+            w.recover(false);
+            w.finish();
+            waited
+        });
+    }
+
+    fn dirty_memory() {
+        // The raster pool, its spare buffers and the arena.
+        let mut w = World::new("dirty rasters", fresh(Stages::All));
+        w.add(&[tall(40), squares(40)].concat()).expect("queued");
+        w.render(&w.all(), None).expect("draws");
+        w.release(0..60).expect("nothing fails yet");
+        w.add(&squares(3)).expect("queued");
+        w.render(&w.all(), None).expect("draws");
+        assert_eq!(w.compactions(), 1, "no spare buffers");
+        let ring: Vec<[i32; 2]> = (0..64)
+            .map(|k| [320 * (k % 8), 40 * k + 320 * (k % 2)])
+            .collect();
+        let flat = w.upload(&flat_of(ring, vec![64])).expect("uploaded");
+        w.place(flat, 1).expect("queued");
+        w.render(&w.all(), None).expect("draws");
+        fail_a_flush(&mut w);
+
+        let mut new = World::new("a new renderer", fresh(Stages::All));
+        for w in [&mut w, &mut new] {
+            let first = w.add(&odd_fills()).expect("queued");
+            w.flush().expect("nothing fails");
+            for k in first..first + odd_fills().len() {
+                w.value(k).expect("nothing fails");
+            }
+        }
+        let (got, want) = (w.r.pool(), new.r.pool());
+        assert_eq!(got.state, want.state, "the pool's ends");
+        assert_eq!(got.headers, want.headers, "headers");
+        assert!(got.entries == want.entries, "entries");
+        assert!(got.row_starts == want.row_starts, "row words");
+        for w in [&mut w, &mut new] {
+            let flat = w.upload(&flat_square()).expect("uploaded");
+            let k = w.place(flat, 2).expect("queued");
+            w.value(k).expect("nothing fails");
+            w.show(&w.all(), None).expect("draws");
+            w.render(&w.all(), None).expect("draws");
+        }
+        // A compaction into the spare buffers.
+        w.add(&tall(30)).expect("queued");
+        w.render(&w.all(), None).expect("draws");
+        let last = w.held.len();
+        w.release(last - 28..last).expect("nothing fails");
+        w.add(&odd_fills()).expect("queued");
+        w.render(&w.all(), None).expect("draws");
+        assert_eq!(w.compactions(), 1, "no compaction after it");
+        for k in w.all() {
+            w.value(k).expect("nothing fails");
+        }
+        w.finish();
+
+        dirty_images();
+    }
+
+    fn dirty_images() {
+        const RED: Color = Color::new(200, 0, 0, 255);
+        for pending in [false, true] {
+            let what = format!("dirty images, a growth's copy pending {pending}");
+            let mut w = World::new(&what, image_world());
+            let cover = w.add(&[cover_fill()]).expect("queued");
+            let square = desc(16, 16, ImageKind::Color);
+            let a = w.create(square).expect("an image is made");
+            w.write(a, 9).expect("written");
+            w.paint(cover, a, Color::WHITE).expect("draws");
+            if pending {
+                let b = w.create(square).expect("an image is made");
+                w.write(b, 77).expect("written");
+                let log = w.r.image_log();
+                assert_eq!((log.grows, log.copy_dispatches), (1, 0), "{what}");
+            }
+            fail_a_flush(&mut w);
+
+            let cover = w.add(&[cover_fill()]).expect("queued");
+            let odd = desc(7, 5, ImageKind::Coverage);
+            let kinds = [desc(5, 3, ImageKind::Color), odd, odd];
+            let made: Vec<usize> = kinds
+                .iter()
+                .map(|&d| w.create(d).expect("an image is made"))
+                .collect();
+            for &k in &made {
+                w.paint(cover, k, RED).expect("draws");
+            }
+            // A part of a coverage image, no word of it whole.
+            let part = TexelRect::new(1, 1, 4, 3);
+            let i = &w.images[made[2]];
+            let (id, cpu_id) = (i.metal, i.cpu);
+            assert_eq!(w.r.write_image(id, part, &[210; 6]), Ok(()), "{what}");
+            w.cpu.write_image(cpu_id, part, &[210; 6]).expect("cpu");
+            w.paint(cover, made[2], RED).expect("draws");
+
+            // More than the pool holds: a growth whose copy is pending,
+            // with zeros staged for what is new.
+            let grows = w.r.image_log().grows;
+            let large = w
+                .create(desc(40, 40, ImageKind::Color))
+                .expect("an image is made");
+            assert_eq!(w.r.image_log().grows, grows + 1, "{what}: no growth");
+            for k in [large, made[2], made[0], made[1]] {
+                w.paint(cover, k, RED).expect("draws");
+            }
+            w.write(large, 31).expect("written");
+            w.paint(cover, large, Color::WHITE).expect("draws");
+            w.finish();
+        }
+    }
+
+    fn behind_a_long_frame() {
+        repeated("a recovery behind a long frame", |what| {
+            let mut w = World::new(what, fresh(Stages::All));
+            w.lose = false;
+            w.long().expect("nothing fails yet");
+            assert_eq!(w.tokens[0].try_wait(), Ok(()), "{what}");
+            w.add(&squares(1)).expect("queued");
+            w.r.fail_commit(1);
+            let issued = w.flush_unwaited().and_then(|()| w.long()).is_ok();
+            until_latched(what, &w.r);
+            w.refused();
+            let took = w.recover(false);
+            assert!(took < Duration::from_secs(3), "{what}: took {took:?}");
+            assert_eq!(afterwards(&mut w), Ok(()), "{what}");
+            w.finish();
+            // One sleep at least: the long frame was running.
+            issued && took >= Duration::from_millis(1)
+        });
+    }
+
+    fn drops_after_a_recovery() {
+        for lose in [false, true] {
+            let what = format!("flat rows unread at a recovery, overwritten {lose}");
+            let mut r = overflowed(true);
+            until_latched(&what, &r);
+            r.lose_at_recovery(lose);
+            assert_eq!(r.recover(), Ok(()), "{what}");
+            assert_eq!(r.bound_overflows(), 0, "{what}: read by the recovery");
+            let start = tally();
+            drop(r);
+            assert_eq!(tally().since(start), Tally::default(), "{what}: the drop");
+        }
+
+        // An overflow after a recovery is reported as ever.
+        let mut r = overflowed(true);
+        until_latched("an overflow after a recovery", &r);
+        assert_eq!(r.recover(), Ok(()));
+        overflow(&mut r, false);
+        let text = panic_text("an overflow after a recovery", move || drop(r));
+        assert!(text.contains(OVERFLOW_TEXT), "{text:?}");
+
+        // Error words unread, overwritten: neither the drop nor the frames
+        // that take their slots read them.
+        for drawn in [false, true] {
+            let what = format!("error words unread at a recovery, drawn {drawn}");
+            let mut w = World::new(&what, fresh(Stages::All));
+            w.add(&squares(3)).expect("queued");
+            w.draw(&[0, 1], None).expect("draws");
+            w.r.fail_commit(1);
+            let _ = w.draw(&[2], None);
+            until_latched(&what, &w.r);
+            w.refused();
+            w.recover(false);
+            if drawn {
+                w.add(&squares(3)).expect("queued");
+                for _ in 0..3 {
+                    w.draw(&[0, 1, 2], None).expect("draws");
+                }
+            }
+            w.finish();
+        }
     }
 }

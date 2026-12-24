@@ -1030,6 +1030,8 @@ fn the_timeline_alone() {
     assert_eq!(t.check(), Err(Error::GpuFailed));
     assert_eq!(t.try_poll(), Err(Error::GpuFailed));
     assert_eq!(t.try_wait_until(tv(1)), Err(Error::GpuFailed));
+    // A known failure comes before a value never issued.
+    assert_eq!(t.try_wait_until(tv(99)), Err(Error::GpuFailed));
     assert_eq!((t.waits(), t.source().waited().len()), (0, 0));
     let lost = |t: &Timeline<ScriptedQueue>| -> Vec<u64> {
         (0..=4).filter(|&v| t.is_lost(tv(v))).collect()
@@ -1054,4 +1056,38 @@ fn the_timeline_alone() {
     assert_eq!(lost(&t), [2, 3]);
     assert_eq!(commit(&mut t), tv(4));
     assert!(!t.is_lost(tv(4)));
+}
+
+/// The text a panicking call takes from a failure, by whether a poll or a
+/// wait met it; and for work lost before a reset, whichever met that one.
+///
+/// Mutation: `reset` leaving which of them met the last failure.
+#[test]
+fn the_panic_text() {
+    let mut t = Timeline::new(ScriptedQueue::new());
+    for (k, polled) in [true, false, true, true, false, false]
+        .into_iter()
+        .enumerate()
+    {
+        let v = t.issued().get() + 1;
+        let ticket = t.source_mut().ticket();
+        assert_eq!(t.commit(ticket), tv(v));
+        let error = format!("error {k}");
+        t.source_mut().fail(v, &error).expect("it runs");
+        let (met, text) = if polled {
+            (t.try_poll().err(), POLL_TEXT)
+        } else {
+            (Some(t.latch(Some(tv(v)), error.clone())), WAIT_TEXT)
+        };
+        assert_eq!(met, Some(Error::GpuFailed));
+        assert_eq!(t.panic_text(), format!("{text}{error}"));
+        // A later one changes nothing.
+        let _ = t.try_poll();
+        let _ = t.latch(None, "a later one".to_owned());
+        assert_eq!(t.panic_text(), format!("{text}{error}"));
+        assert_eq!(t.reset(), Ok(()));
+        let lost = format!("{WAIT_TEXT}lost to an earlier failure");
+        assert_eq!(t.panic_text(), lost);
+        assert!(t.is_lost(tv(v)));
+    }
 }
