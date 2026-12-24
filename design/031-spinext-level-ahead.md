@@ -8,15 +8,17 @@ D-125 to be narrowed, as "Amendments" says. No `SPEC.md` rule.
 ## Summary
 
 **A zoom on a large scene shows one long frame each time it passes a
-detail level: once per doubling inward, once per factor of four outward.
-On Paris that frame is 74.1 ms (42.3 inward) among frames of 25, because
-every path in view is flattened, checked and uploaded inside it. This
-design makes the next level from three quarters of an octave away:
-flattened on a thread the embedder lends, uploaded in slices on the
-frames before. No pixel changes. No frame waits for the thread.**
+detail level: once per doubling inward, once per factor of four outward,
+because every path in view that the level lacks is flattened, checked
+and uploaded inside it. This design makes the next level from three
+quarters of an octave away: flattened on a thread the embedder lends,
+uploaded in slices on the frames before. No pixel changes. No frame
+waits for the thread. It is built on design/032 (approved), which
+already keeps every path without curves for all levels.**
 
-**What the frame can become** [M, `spinext/reports/level-ahead-probe.md`,
-16 runs; the work done ahead is outside the timed frame]:
+**What the frame can become, with nothing shared** [M,
+`spinext/reports/level-ahead-probe.md`, 16 runs; a jump between two
+views; the work done ahead is outside the timed frame]:
 
 | Paris 1280 × 800, `frame_wall`, ms | Out | In |
 |---|---|---|
@@ -25,58 +27,55 @@ frames before. No pixel changes. No frame waits for the thread.**
 | flattened and uploaded ahead | 24.0 | 19.9 |
 | the same view with its level still held | 21.9 | 19.3 |
 
-**On top of design/027** (shared levels; timed three times, its main row
-never formally judged, acceptance the owner's open decision). If it is
-accepted, today's frame is its measured one [M,
-`spinext/reports/shared-levels.md`]; the floor is taken to be the same
-[I, so the gain too: the two were never timed together]:
+**What is left to gain on top of design/032.** In a smooth zoom the
+frames before the edge have shown, and so shared, nearly every
+curve-free path; only paths with curves are made at the crossing:
 
-| With design/027, ms | Its frame | With this design | Gain on top |
+| Motion | The crossing with design/032 | With this design | Gain |
 |---|---|---|---|
-| out, shapes seen before | 43.5 | 24.0 | about 20 |
-| out, new shapes | 60.9 | 24.0 | about 37 |
-| in, new shapes | 31.4 to 33.7 | 19.9 | about 13 |
+| smooth zoom out (edge at norm 0.5) | 12 to 14 ms above a held level | at it | **12 to 14 ms** [I, section 6] |
+| smooth zoom in (edge at norm 2) | 7 to 13 above | at it | **about 10 ms** [I, section 6] |
+| a jump (60.9 ms out, 32.6 in [M]) | unchanged | unchanged | **none**: a jump is not predicted |
 
-So it is still worth building with design/027 in place: the frames it
-leaves are 12 to 35 ms above their neighbours (25.6 out, about 19 in),
-and this design brings each down to them. Flattening ahead
-alone would give about half of each gain [I] and leave a hitch.
+- The most a smooth zoom out could gain is about 20 ms: 43.5 [M,
+  `spinext/reports/shared-levels.md`, `out-seen`] to 24.0, at the
+  bench's view, whose curves carry twice the points of the real edge.
+- **Is it worth building?** Modestly. It removes one frame half as long
+  again as its neighbours, once per level, in smooth zooms only. It
+  shortens no other frame, and work on every frame (design/033) ranks
+  above it. Without sharing it would have been 50 ms.
 
-**How much of it a zoom gets depends on its speed** [I from the rows
-above; outward, the full lead, lender on a performance core]:
+**How much of it a zoom gets depends on its speed** [I; outward, the
+full lead, lender on a performance core; "left" is what stays in the
+crossing above a held level]:
 
-| Zoom a frame | Frames of lead | Slice, ms a frame | Uploaded at the edge: no 027 / 027 new / 027 seen | Crossing frame, ms, same three |
+| Zoom a frame | Frames of lead | Slice, ms a frame: no sharing / 032 | Uploaded at the edge: no sharing / 032 | Left, ms: no sharing / 032 |
 |---|---|---|---|---|
-| today | | | none | 74.1 / 60.9 / 43.5 [M] |
-| 1% (a doubling in 1.8 s) | 52 | 0.5 | all / all / all | 24 / 24 / 24 |
-| 3% (0.6 s) | 18 | 1.7 | all / all / all | 24 / 24 / 24 |
-| 5% (0.36 s) | 11 | 2.5 | 84% / all / all | 28 / 24 / 24 |
-| 10% (0.18 s) | 5 | 2.5 | 34% / 46% / 76% | 41 / 34 / 26 |
-| 20% | 3 | 2.5 | 8% / 11% / 19% | 48 / 41 / 32 |
-| a jump in one frame | 0 | | none | today's |
+| nothing ahead | | | none | 52 [M] / 12 to 14 |
+| 1% (a doubling in 1.8 s) | 52 | 0.4 / 0.1 | all / all | 2 / 0 |
+| 3% (0.6 s) | 18 | 1.2 / 0.4 | all / all | 2 / 0 |
+| 5% (0.36 s) | 11 | 2.2 / 0.6 | all / all | 2 / 0 |
+| 10% (0.18 s) | 5 | 2.6 / 1.5 | 48% / all | 16 / 0 |
+| 20% | 3 | 2.6 / 2.6 | 12% / 43% | 25 / 3 |
+| a jump in one frame | 0 | | none | all of it |
 
-- The measured frames are the bench's jump between norms 4.26 and
-  1.065, not an edge a zoom crosses. A zoom that starts nearer the edge
-  falls down the table the same way.
 - **Two motions gain less:** a zoom that turns round after an upload
-  (flattening ahead only: 50.0 ms without design/027), and a scene that
-  changes every frame (nothing).
+  (flattening ahead only), and a scene that changes every frame (nothing).
 - **Cost on the frame's thread:** in an approach, a slice of at most
   10% of the frame's own recent time, and a submit and a cancel of
   constant size; otherwise one comparison a frame. A turn wastes one
   level's flattening on the lender, at most once per half octave.
-- **Cost in memory:** a third level held from the first approach in a
-  band until the level changes: Paris 27.3 MB of arena for 16.6 (about
-  18 for 14 with design/027), up to 23 MB of results on the heap while
-  they wait, and an arena that may end one doubling larger (section 5).
-- **Order.** Both halves are built and judged as one step: flattening
-  ahead alone leaves 50.0 ms outward, twice its neighbours, and about 34
-  to 43 with design/027 [I]. The owner's word on design/027 comes first, since
-  it sets what the lender makes and which rows are judged.
-- **What ends it:** a zoom through an edge at 3% a frame whose longest
-  frame is over 8 ms above its neighbours, or under 10 ms shorter than
-  with the setting off; a steady block slower on a repeated run; any
-  frame's bytes changed.
+- **Cost in memory:** a third level of the paths with curves, held from
+  the first approach in a band until the level changes: up to 4.6 MB of
+  arena on Paris with design/032 (10.6 without sharing), and about as
+  much again on the heap while results wait (section 5).
+- **Order.** After design/032 is merged into `spinext`. Both halves are
+  built and judged as one step: flattening ahead alone is worth 7 to 8
+  of the 12 to 14 ms [I].
+- **What ends it:** in a smooth zoom through an edge at 3% a frame, a
+  crossing frame more than 6 ms above its neighbours, or less than 6 ms
+  (out) or 4 ms (in) shorter than with the setting off; a steady block
+  slower on a repeated run; any frame's bytes changed (section 7).
 
 | Question | Pick | Gives up |
 |---|---|---|
@@ -85,8 +84,8 @@ above; outward, the full lead, lender on a performance core]:
 | Q3. Where it runs | one thread the embedder owns, any core | D-40, D-57 and D-125 narrowed; on an efficiency core 20% a frame is late |
 | Q4. No thread to lend | today's behaviour | such an embedder gains nothing |
 | Q5. The slice | what is left over the frames left, at most 10% of the recent frames' time | frames near their limit run up to 10% longer in an approach |
-| Q6. Memory | one ahead level, kept until the level changes; results on the heap capped at 32 MB (assumed) | the arena may double once more, for good, without design/027 |
-| Q7. Order | one step, after the owner's word on design/027 | no half is judged alone |
+| Q6. Memory | one ahead level, kept until the level changes; results on the heap capped at 32 MB (assumed) | the arena may double once more, for good, where sharing is off |
+| Q7. Order | one step, after design/032 is merged; whether to build it at all for 10 to 14 ms is the owner's | no half is judged alone |
 | Q8. Stops | as above | |
 
 ## Terms
@@ -111,7 +110,7 @@ Figures: Paris 1280 × 800, one M1 Max, 16 runs.
   loop is not touched and no frame joins a thread.**
 - Goals: the crossing no longer than its neighbours where the lead
   allows; bytes equal to today's; every cost to the frame's thread
-  bounded; valid with and without design/027. Non-goals: a first frame;
+  bounded; valid with sharing on or off. Non-goals: a first frame;
   a jump; clipped fills; `spinext-core`; the renderer's interface;
   Tiger in the window, whose stage is cleared as its stroke scale
   changes [R, `spinext-timing/src/demo/window.rs` 703-731].
@@ -147,7 +146,7 @@ two directions.**
 | Motion | What happens |
 |---|---|
 | reverses before the edge | job cancelled; what is uploaded stays; a second swing resumes with a job for what is missing |
-| turns round after an upload (a nudge in past −0.75, then out past −1.25) | the second level is flattened ahead, not uploaded: 50.0 ms for 24.0 without design/027 [M]; accepted, section 5 |
+| turns round after an upload (a nudge in past −0.75, then out past −1.25) | the second level is flattened ahead, not uploaded: its upload, about 5 ms of the 12 to 14 [I] (26 of 50 without sharing [M]), stays in the crossing; accepted, section 5 |
 | drifts, or pans between two zooms | a further job for the new predicted view |
 | hovers at an outward edge (from level 8: norms 1.9, 2.1) | two cold crossings, as today; the second has no lead |
 | a jump past a band | today's frame; the ahead level is retired after it |
@@ -160,16 +159,18 @@ and it runs only for a path the layer does not hold.**
 
 - **Submit, O(1):** the job's number, level and predicted view, and a
   shared pointer to the resolved fills' table [R, `demo/frame.rs` 340-345].
-- **The lender** culls, runs `CheckedFlat::new(flatten(path, rule,
-  level))` (pure, `spinext-core` [R, `spinext-core/src/flat.rs` 238,
-  676, 967]) and sends chunks of 512 paths, first a table from fill to
-  place. Each job has its own cancel flag. It stops at the heap cap.
+- **The lender** culls, runs `CheckedFlat::flatten(path, rule, level)`
+  (design/032's constructor, pure, `spinext-core`; any other gives a
+  result that is never shared) and sends chunks of 512 paths, first a
+  table from fill to place. Each job has its own cancel flag. It stops
+  at the heap cap.
 - **Poll, bounded:** the frame takes arrived chunks as pointers (at most
   99 for Paris) and copies nothing. A cancelled or finished job's chunks
   go back to the lender to be freed.
 - **Handover.** `make` uses a ready path only if the job's number is the
-  current one, its level equals the frame's bit for bit, its fills table
-  is the frame's by address, and the result is not an error; otherwise
+  current one, its level equals the frame's bit for bit or it is marked
+  curve-free (design/032: valid at every level), its fills table is the
+  frame's by address, and the result is not an error; otherwise
   it flattens at the frame's level, as today. The results hold the
   table's pointer until the frame lets go of them, so its address is
   not reused. A scene in which any fill or anchor changes every frame
@@ -177,13 +178,12 @@ and it runs only for a path the layer does not hold.**
   wrong level [R, `layer.rs` 108-112] is a last check, never expected:
   the demo would turn it into an R19 fill [R, `demo/frame.rs`
   1086-1112], which changes pixels.
-- **With design/027**, if accepted, in D-121's automatic form (the
-  layer finds curve-free paths itself): the lender mirrors which paths
-  are shared,
-  fed with each commit's curve-free misses, and makes every other path
-  of the predicted view, curve-free ones never shown included. A clear
-  or a switch of renderer empties the mirror. A stale one wastes lender
-  time or leaves an ordinary miss.
+- **What the lender makes** (design/032): it mirrors which paths are
+  shared, fed by the miss closure with each mark it sees at a request,
+  and makes every other path of the predicted view, curve-free ones
+  never shown included. A clear or a switch of renderer empties the
+  mirror. A stale one (a failed commit, the cap) wastes lender time or
+  leaves an ordinary miss.
 - Uploads at the crossing are in request order [R, `layer.rs` 642-652]:
   flat ids, tables and bytes equal today's.
 
@@ -195,8 +195,9 @@ current at the crossing as a kept level is today. Detail: Appendix.**
 - `Layer::upload_ahead(r, level, flats, budget_bytes) ->
   Result<usize, Error>`: `upload_checked` for ready paths until the
   budget is spent. A path the target's map or the shared map already
-  holds is skipped and nothing is uploaded for it. On an error what was
-  uploaded stays and that path is left to miss.
+  holds is skipped and nothing is uploaded for it. A marked flat goes
+  to the shared map at once, with its bit set (design/032). On an error
+  what was uploaded stays and that path is left to miss.
 - `Layer::drop_ahead(r, max) -> Result<usize, Error>`: from the first
   call the ahead map serves no frame; each call releases up to `max`
   flats. The renderer's interface is unchanged. The ahead level's
@@ -205,6 +206,9 @@ current at the crossing as a kept level is today. Detail: Appendix.**
   caller cancels the job and calls `drop_ahead` before any slice. A
   path in the ahead map is a hit and `make` is not asked, so without
   this a fill replaced under its id would show its old outline.
+  `drop_ahead` leaves shared flats: for a curve-free fill the caller
+  also does what design/032's contract asks of it today, a new id or
+  sharing switched off and on, which retires them.
 - `begin_frame` records which map serves the frame, once. At the commit
   the ahead level becomes current, the level left becomes kept, and the
   old kept level is retired after the commit succeeds (`commit_flat`'s
@@ -219,7 +223,7 @@ current at the crossing as a kept level is today. Detail: Appendix.**
   stage is dropped, never by a frame. Spinext's crates gain no thread.
 - **Any core** (Q3): no frame waits, the bits are the same, and three
   times the work [M ratio, `research/spinext-paced-frames.md`] fits
-  every row of the Summary but the last two. No class above utility.
+  every row of the Summary but the last. No class above utility.
 - **No thread** (Q4), or a lender that has panicked: submit fails and
   frames are today's. Flattening in slices on the frame's thread is not
   offered (design/018 (c): 29 ms added to the frames before [M, the probe]).
@@ -242,7 +246,7 @@ current at the crossing as a kept level is today. Detail: Appendix.**
   three levels live, Paris 27.3 MB, inside today's 32 MiB; two swings in
   one band add nothing. Peak: a jump while an ahead level is held
   uploads a fourth, 37.9 MB, so the arena doubles to 64 MiB for good
-  (24.7 MB and no growth with design/027). In general one level above
+  (24.7 MB at most and no growth with design/032). In general one level above
   today's peak, so at most one doubling.
 - **Frame's thread:** poll, slice, submit, cancel and bounded drops. A
   later flush may compact (17 MB copied, 1 to 2 ms [I]) as after any
@@ -254,37 +258,62 @@ current at the crossing as a kept level is today. Detail: Appendix.**
 
 ### 6. What the crossing still pays
 
-| ms | Out, no 027 [M] | In, no 027 [M] | Out, 027 seen | Out, 027 new | In, 027 new |
-|---|---|---|---|---|---|
-| today's frame | 74.1 | 42.3 | 43.5 [M] | 60.9 [M] | 32.6 [M] |
-| moved by flattening ahead | 24.2 | 13.2 | about 9 [I] | about 18 [I] | about 7 [I] |
-| moved by uploading ahead | 26.0 | 9.2 | about 10 [I] | about 19 [I] | about 5 [I] |
-| left | 24.0 | 19.9 | 24.0 [I] | 24.0 [I] | 19.9 [I] |
+| ms, a jump between the bench's views | Out [M] | In [M] |
+|---|---|---|
+| nothing shared, all made in the frame | 74.1 | 42.3 |
+| moved by flattening ahead (frame time; the work itself 28.6, 14.9) | 24.2 | 13.2 |
+| moved by uploading ahead (frame time; the work itself 18.8, 8.4) | 26.0 | 9.2 |
+| left | 24.0 | 19.9 |
 
-- The design/027 columns take its measured frame, assume the same
-  floor, and split the difference as the outward and inward rows
-  without it split. "Seen": 14,744 curved paths are made; "new": 35,864
-  outward, 5,836 inward [M counts, `spinext/reports/shared-levels.md`].
-- A frame lasts as long as its GPU work once the first commit is made
-  (same report, `in-cold`; `spinext/reports/cpu-trace-paris.md`: 8.1 of
-  19.3 ms of the returning frame is waiting), so CPU time moved out
-  after that commit does not all show. The measured rows include this;
-  the inferred ones may be high by a few ms.
+- **A cost for any job** [C, fitted to the two columns' work, 50,620
+  paths with 1,277,120 points and 20,592 with 725,289]: flattening 165
+  ns a path and 15.9 a point; uploading 279 ns a path and 3.7 a point.
+  Two points fix two numbers: it is a rule of thumb.
+- **Smooth zoom out with design/032.** The 14,744 paths with curves are
+  made, at level 0.5. They hold 576,658 points at level 2 [C,
+  design/027]; a curve's count goes as the square root of the level, so
+  half, and more if lines among them keep theirs: 290,000 to 375,000
+  [I]. By the rule: 7.0 to 8.4 ms of flattening and 5.2 to 5.5 of
+  upload, 12 to 14 ms. Outward the GPU waits for the CPU (`gpu_gap`
+  5.8 ms in the cold frame [M]), so nearly all of it is frame time.
+- **Smooth zoom in.** At norm 2 the view holds between view B's 5,836
+  curved paths and all 14,744; taking 7,000 to 11,000 with 50 points
+  each at level 4 [I]: 10 to 16 ms of work. Inward the frame lasts as
+  long as its GPU work once the first commit is made, so less shows
+  (`in-cold`: 15.4 ms of CPU saved 9.6 of frame [M]): 7 to 13.
+- **A jump with design/032** makes 35,864 paths outward and 5,836
+  inward (60.9 and 32.6 ms [M]) and gains nothing here.
+- The item that settles the two inferred counts: the segments of
+  `through`'s check frames at the two edges.
 
-### 7. The timing group
+### 7. The timing group and how the stop is judged
 
-Group `level-ahead`, opt-in, Paris at 1280 × 800, levels kept 2; the
-setting from one constant, so `compare` judges two builds.
+Group `level-ahead`, opt-in, Paris at 1280 × 800, levels kept 2, on a
+tree with design/032; the setting from one constant, so `compare`
+judges two builds.
 
-- **`through`** carries the stop: a smooth zoom through one edge each
-  way at 1, 3, 5 and 10% a frame, with the real thread, trigger and
-  budget rule; also a zoom that drifts, and "zoom in, pan, zoom in".
-  Rows: the longest frame; the median of the ten before.
-- `ready`, `uploaded` (the probe's kinds, the ceilings); `cancel` (the
-  frame of a cancel and of a `drop_ahead`); `wrong` (a jump the other
-  way with an ahead level held, and a return to the kept level with
-  one held); `approach`
-  (steady zoom frames with the lender working).
+- **`through`:** a smooth zoom through one edge each way at 1, 3, 5 and
+  10% a frame, with the real thread, trigger and budget rule; also a
+  zoom that drifts, and "zoom in, pan, zoom in".
+- **The frames named.** In each pass the *crossing frame* is the one
+  whose level differs from the frame before; its *neighbours* are the
+  ten frames before it. The block's rows: `cross` (the crossing
+  frame), `near` (the neighbours' median) and `cross_over` (their
+  difference, per pass).
+- **How it is judged.** "Shorter than with the setting off" is
+  `compare`'s verdict on `cross` between the two builds. "Above its
+  neighbours" is no comparison of builds: it is read from the build
+  with the setting on, as the median over its 16 runs of `cross_over`,
+  and fails when that median, or its lower quartile, is over the limit.
+- **A row that reads "drift"** is timed again. If it reads drift twice,
+  the stop is read from `frame_cpu` of the same row where the CPU probe
+  did not move and the interval is clear of the limit; otherwise it
+  goes to the owner. The rule on neighbours needs one build only and is
+  not touched by drift between builds.
+- Other kinds: `ready`, `uploaded` (the probe's, the ceilings);
+  `cancel` (the frame of a cancel and of a `drop_ahead`); `wrong` (a
+  jump the other way with an ahead level held, and a return to the kept
+  level with one held); `approach` (steady zoom, lender working).
 
 ### Amendments
 
@@ -300,31 +329,37 @@ setting from one constant, so `compare` judges two builds.
 ## Steps
 
 Tests first (their own agent); `check.sh fast`; one mutation caught.
-The probe's two rules have passed (24.2 and 26.0 ms against 15).
+**Before la1: design/032's steps merged into `spinext`.** The probe's
+two rules have passed (24.2 and 26.0 ms against 15).
 
 | Step | Does | Must pass |
 |---|---|---|
 | la1 | `spinext-retain`: setting, trigger, frames left, the ahead map, `upload_ahead`, `drop_ahead` | `flat_layer_ahead.rs`; every existing test unedited |
 | la2 | the demo: lender, job, handover, slices | bytes equal on and off under the scripted lender, on `cpu`, `simd`, `metal` |
-| la3 | the group; judged run, 16 a side, with design/027's setting as the owner decided it; report; then the window | "Predictions" |
+| la3 | the group; judged run, 16 a side; report; then the window | "Predictions" |
 
 ## Predictions
 
-Judged against the same sequence with the setting off; `through`
-crosses at norms 2 and 0.5, not yet measured.
+On the tree with design/032, sharing on, against the setting off.
 
 | Row | Predicted | False if |
 |---|---|---|
-| `through` 3%, longest frame | within 4 ms of the median of the ten before | more than 8 ms above it: ends the design |
-| the same, against the setting off | out: 50 shorter without design/027; 20 (seen) to 37 (new) with it. In: 22; 13 with it | under 10 shorter outward: ends the design |
-| `uploaded`, `ready` | the probe's 24.0 and 50.0 out, 19.9 and 29.1 in | more than 3 ms above |
-| `through` 10% | between the 3% row and today's | above today's by more than 1 ms |
-| `through`, median of the ten before | up to 10% above steady zoom | more |
+| `through` 3%, `cross_over`, setting on | under 3 ms, each way | over 6 ms: ends the design |
+| `through` 3%, `cross`, out | 12 to 14 ms shorter | under 6 shorter: ends the design |
+| `through` 3%, `cross`, in | 7 to 13 ms shorter | under 4 shorter: ends the design |
+| `through` 10% | as 3% (all uploaded) | `cross` longer than with the setting off |
+| `through`, `near` | under 3% above the setting off | over 10% |
+| `ready`, out and in (a jump: 35,864 and 5,836 paths made) | about 43 and 26 [I: 60.9 and 32.6 less the flattening by section 6's rule] | more than 4 ms above |
+| `uploaded`, out and in | 24.0 and 19.9, as without sharing | more than 3 ms above |
 | `approach`, `cancel`: longest frame | under 1 ms above steady zoom | over 2 ms |
 | `wrong` | the cold crossing's time, plus under 3 ms | more |
 | every `bench` and `bench-second` block, setting off | no verdict | slower, established and repeated (D-66) |
 | bytes of every check frame | equal | any difference |
 | arena after `through` without a jump | today's capacity | larger |
+
+The limits of 6 and 4 ms are half the low end of each prediction: a
+design that gains what section 6 expects passes with room, one that
+gains under half does not earn its thread and its memory.
 
 ## Testing plan
 
@@ -379,27 +414,29 @@ crosses at norms 2 and 0.5, not yet measured.
 - **Open questions introduced:** a hint for an animated zoom or a jump;
   the two caps' figures.
 - **Approval covers:** la1 to la3; the amendments; the predictions and
-  stops. Not: the setting's default outside the demo's window,
-  `SPEC.md`, design/027's acceptance.
-- **Not known:** the two designs timed together; the lender's time for
-  a level (on the frame's own thread 28.6 ms out, 14.9 in [M, rows
-  `ahead_flatten`, `spinext/reports/data/ahead0-2`]); Paris's counts at norms 2 and 0.5; what a working second
-  core and a shared allocator do to the frame; how often real zooming
-  turns or jumps.
+  stops. Not: the setting's default outside the demo's window, `SPEC.md`.
+- **Not known:** this design and design/032 timed together; Paris's
+  paths and points at norms 2 and 0.5; a zoom frame's time there; what
+  a working second core and a shared allocator do to the frame; how
+  often real zooming turns or jumps.
 
 ## Appendix: the slices
 
-- **Cost.** Upload and insert: about 2.45 ns a byte [C: 26.0 ms over
-  10.63 MB, the probe; as frame time, so I for a slice]. The demo keeps
-  a running figure.
-- **Size.** A level is 10.6 MB without design/027, 7.7 with it for new
-  paths, 4.7 for paths seen before [C]. The cap on a 25.6 ms frame is
-  2.5 ms, 1.03 MB: 10.3, 7.5 and 4.6 slices.
+- **Cost** [M, rows `ahead_upload` and `ahead_flatten`,
+  `spinext/reports/data/ahead0-2`]: uploading a level on the frame's
+  thread is 18.8 ms outward (10.63 MB, 1.77 ns a byte) and 8.4 inward
+  (6.01 MB, 1.40); flattening it, 28.6 and 14.9. The demo keeps a
+  running figure for its budget.
+- **Size.** Without sharing: 18.8 ms, 7.3 slices at the cap of 2.56 ms
+  (10% of a 25.6 ms frame). With design/032 at the real outward edge:
+  5.2 to 5.5 ms [I, section 6], 2.3 to 3.0 MB, about two slices.
 - **Lead.** 0.75 ln 2 ÷ ln(1 + rate) frames, two of them for the submit
-  and the first chunks. The Summary's shares are (frames − 2) × 1.03 MB
-  over the level's bytes; its crossing figures are section 6's "left"
-  plus the share not uploaded of "moved by uploading ahead".
-- **Other.** At 4 ms a frame the cap is 0.4 ms, 160 KB. A slice that
-  grows the arena copies the buffer, 1 to 2 ms [I], as the crossing
-  does today. Paths uploaded ahead get earlier flat ids; pixels and
-  raster values do not depend on them.
+  and the first chunks. A slice is the work left over the frames left,
+  at most the cap. The Summary's shares are (frames − 2) × 2.56 ms over
+  the upload's ms; "left" is the share not uploaded of the frame time
+  uploading ahead moves (26.0 without sharing, 5.4 with), plus the 2.1
+  ms the probe leaves above a held level without sharing.
+- **Other.** At 4 ms a frame the cap is 0.4 ms. A slice that grows the
+  arena copies the buffer, 1 to 2 ms [I], as the crossing does today.
+  Paths uploaded ahead get earlier flat ids; pixels and raster values
+  do not depend on them.

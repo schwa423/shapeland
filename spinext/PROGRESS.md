@@ -1270,3 +1270,4 @@ them are in the log below (search for "S2").
 - 2026-12-24 04:01 PST: All timing ended 04:00:20. Compiling begins: shared levels' base and design/032, frosted glass (branch `spinext-e8`), cpu2, and one integration of cpu1 and tr5.
 - 2026-12-24 04:05 PST: **Traced run of Paris** (`reports/cpu-trace-paris.md`): of a 25.5 ms steady zoom, placing shapes takes 10.2, the commit 7.8 (2.9 its own bookkeeping), waiting for the GPU 4.8. Both items of design/033 pass their figures.
 - 2026-12-24 04:06 PST: design/033 finished with the trace's figures and the rulings of `steps/fc.md`; its questions wait for Josh (card 25).
+- 2026-12-24 04:13 PST: design/031 corrected after a recheck: on top of shared levels it saves 12 to 14 ms on one frame a level, only in smooth zooms; suggested to Josh: wait.
