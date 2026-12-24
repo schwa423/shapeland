@@ -1073,3 +1073,7 @@ section.
   of a tile that an edge can touch. Exact, perhaps a quarter to half fewer
   bytes on Paris (not counted), no time gained on the M1 Max; it matters on a
   phone. Later: a CPU-only count decides whether a probe is worth it.
+- **OQ-85 — Dither and noise.** Raised by D-143: which dither, if any, for soft
+  gradients, shadows and blurs, that stays exact between renderers, does not
+  crawl when content moves, and survives opacity and soft edges.
+  `research/spinext-dither.md`.

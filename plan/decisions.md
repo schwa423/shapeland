@@ -2058,3 +2058,16 @@ it. It is counted before anything is built (`spinext/steps/pt0q.md`);
 cutting only shapes larger than the rectangle
 (`research/spinext-per-tile-open-points.md`, section 3, a) stays as the
 fallback.
+
+## D-143 — Paints: smaller copies of an image come from above; no dither yet (2026-12-24)
+
+design/029, questions 2 and 3, the picks. An image drawn much smaller than
+it is needs a copy within a factor of two of its drawn size, supplied by the
+layer above the renderer. Josh's reason: the higher level is where the
+flexibility belongs (a caller may do something simple, or keep a chain of
+smaller copies made when needed); it may move into the renderer some day.
+
+No dither against bands in long soft gradients now. Before dither is added,
+the state of the art in dither and noise is studied, blue noise and the
+rendering talk on the game "Inside" as starting points; what is found may
+serve the effects as well (OQ-85, `research/spinext-dither.md`).
