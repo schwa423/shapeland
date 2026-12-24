@@ -1,8 +1,31 @@
+diff --git a/spinext/COUNTERS.md b/spinext/COUNTERS.md
+index c853425..a723dbf 100644
+--- a/spinext/COUNTERS.md
++++ b/spinext/COUNTERS.md
+@@ -35,9 +35,15 @@ pixels fall into tiles, so they take a shift (sx, sy) with
+ (⌊(i + sx)/T⌋, ⌊(j + sy)/T⌋). Shift (0, 0) is the raster's own tiling.
+ 
+ - `segments`: the prepared fill's segment count (R21 counts the same).
+-- `pieces`: the number of pieces (R25) over all segments. A piece whose
+-  cover and area are both 0 still counts; a horizontal segment has
+-  none (R23).
++- `pieces`: the number of contributions (R26) other than (0, 0), over
++  all band pieces (R24) of all segments: the pairs (band piece, pixel)
++  for which R26 gives a cover or an area that is not 0. They are
++  counted before any summing, so two that cancel in one pixel count as
++  two. A band piece has at least one (the pixel of its cover) and at
++  most one a pixel column from ⌊xl / 32⌋ to ⌈xr / 32⌉ − 1 (in the one
++  column ⌊xl / 32⌋ where that range is empty); a horizontal segment has
++  none (R23). The name is kept from the rule this one
++  replaced, under which it counted the pieces between a segment's cuts.
+ - `entries`: the number of entries.
+ - `edge_tiles(T, sx, sy)`: tiles that contain at least one entry.
+ - `span_tiles(T, sx, sy)`: tiles that contain no entry, and that
 diff --git a/spinext/SPEC.md b/spinext/SPEC.md
-index 78319f2d..9038741a 100644
+index 78319f2..edd74cd 100644
 --- a/spinext/SPEC.md
 +++ b/spinext/SPEC.md
-@@ -95,10 +95,13 @@ image's size as its surface, the image must be a colour image, and no
+@@ -95,13 +95,17 @@ image's size as its surface, the image must be a colour image, and no
  paint of the frame may name it.
  
  **R8 (integer ranges, informative consequence of R7).** Within the
@@ -10,17 +33,24 @@ index 78319f2d..9038741a 100644
 -numerators |2n + d| < 2^44 (i64); per-pixel cover |c| ≤ 2^25 and area
 -|a| ≤ 2016·2^20 < 2^31 (i32); the coverage accumulator V of section 5
 -satisfies |V| < 2^32 (i64). Section 6, including the factor of R48,
-+limits, every quantity in sections 4 and 5 fits as follows: in R24,
-+h ≤ 32, w ≤ 2^21 and the row-cut numerators |2n + d| < 2^44 (i64); in
-+R25, h·(c − xl)² < 2^47 (i64), and K(c) ≤ 2^26 + 2^12 for
-+c ≤ 32·r + 32, beyond which R26 needs no K; per-pixel cover |c| ≤ 2^25 and area |a| ≤ 2047·2^20 < 2^31
-+(i32); the coverage accumulator V of section 5 satisfies |V| < 2^32
-+(i64). Wider integers are one way to compute R24 and R25, not a
-+requirement: any arithmetic that gives the same integers conforms. Section 6, including the factor of R48,
- needs only values ≤ 65025 + 255, except R50, whose largest intermediate
- is 255·4S² + 2S² = 66,977,792 at m = 8 and whose |nx|, |ny| are below
- 2^23: unsigned and signed 32 bits.
-@@ -390,91 +393,159 @@ From here on everything is integer. A prepared segment is
+-needs only values ≤ 65025 + 255, except R50, whose largest intermediate
+-is 255·4S² + 2S² = 66,977,792 at m = 8 and whose |nx|, |ny| are below
+-2^23: unsigned and signed 32 bits.
++limits, every quantity in sections 4 and 5 fits as follows: in R24, h ≤
++32, w ≤ 2^21 and the row-cut numerators |2n + d| < 2^44 (i64); in R25,
++h·(c − xl)² < 2^47 (i64), and K(c) ≤ 2^26 + 2^12 for c ≤ 32·r + 32,
++beyond which R26 needs no K; per-pixel cover |c| ≤ 2^25 and area |a| ≤
++2047·2^20 < 2^31 (i32); the coverage accumulator V of section 5
++satisfies |V| < 2^32 (i64). Wider integers are one way to compute R24
++and R25, not a requirement: any arithmetic that gives the same integers
++conforms. Section 6, including the factor of R48, needs only values ≤
++65025 + 255, except R50, whose largest intermediate is 255·4S² + 2S² =
++66,977,792 at m = 8 and whose |nx|, |ny| are below 2^23: unsigned and
++signed 32 bits.
+ 
+ ## 2. Scene model
+ 
+@@ -390,91 +394,161 @@ From here on everything is integer. A prepared segment is
  **R23 (horizontal segments).** A segment with y0 = y1 contributes
  nothing.
  
@@ -146,7 +176,9 @@ index 78319f2d..9038741a 100644
 +*Informative.* s·T(i) is, but for R25's rounding, twice the area of
 +the part of pixel (i, j) within the band and right of the band piece,
 +signed by the segment's direction; by R31 it is all that the band piece
-+adds to V(i, j), whatever q is. q only says in which pixel the pair
++adds to V(i, j), whatever q is. q is not free: the raster value (R29)
++and equality of rasters (R30) depend on it; coverage does not. q only
++says in which pixel the pair
 +form carries the cover: a pixel from which on T is never 0, found from
 +xl, w and h alone, so that every area is at most 2047 in magnitude.
 +
@@ -163,18 +195,18 @@ index 78319f2d..9038741a 100644
 +
 +*Why the areas are in range (informative).* The inequality at i is
 +h·(64·d + 1024) ≥ w with d = 32·i − xl, and h·(64·d + 1024) / w is the
-+rise of h·(c − xl)² / w from c = 32·i to c = 32·i + 32. From q on,
-+T ≥ 1: at q = p because T(p) ≠ 0; at i > p, where 32·i + 32 ≤ xr the
-+unrounded rise is at least 1, so the floor rises, and where
-+32·i < xr < 32·i + 32, K(32·i) < h·w < K(32·i + 32); from r on
-+T = 64·h. (If T(p) ≠ 0 the inequality already holds at p + 1: either
-+32·p + 32 ≥ xr, and then w ≤ 32, or h·d² ≥ w for the d ≤ 32 of
-+c = 32·p + 32, and then w / h ≤ 32·d.) At a pixel i with p < i < q the inequality fails, so
-+w > 64·d + 1024 > d + 32: the pixel lies wholly within the piece's
-+span and the rise over it is under 1, so T(i) is 0 or 1; and T(p) = 0
-+where p < q. T(i) ≤ 64·h because the unrounded K rises by at
-+most 64·h, an integer, over one pixel. Hence 0 ≤ 64·h − T(i) ≤ 2047
-+from q on, and |area| ≤ 1 before it.
++rise of h·(c − xl)² / w from c = 32·i to c = 32·i + 32. From q on, T ≥
++1: at q = p because T(p) ≠ 0; at i > p, where 32·i + 32 ≤ xr the
++unrounded rise is at least 1, so the floor rises, and where 32·i < xr <
++32·i + 32, K(32·i) < h·w < K(32·i + 32); from r on T = 64·h. (If T(p) ≠
++0 the inequality already holds at p + 1: either 32·p + 32 ≥ xr, and then
++w ≤ 32, or h·d² ≥ w for the d ≤ 32 of c = 32·p + 32, and then w / h ≤
++32·d.) At a pixel i with p < i < q the inequality fails, so w > 64·d +
++1024 > d + 32: the pixel lies wholly within the piece's span and the
++rise over it is under 1, so T(i) is 0 or 1; and T(p) = 0 where p < q.
++T(i) ≤ 64·h because the unrounded K rises by at most 64·h, an integer,
++over one pixel. Hence 0 ≤ 64·h − T(i) ≤ 2047 from q on, and |area| ≤ 1
++before it.
 +
 +*What is as before (informative).* A band piece that crosses no column
 +line (xr ≤ 32·p + 32) contributes to pixel p alone, cover s·h and
@@ -246,7 +278,7 @@ index 78319f2d..9038741a 100644
  
  Consequence: placing a retained raster at offset (dx, dy) (R12) gives
  exactly the result of rasterizing the fill whose prepared vertices are
-@@ -482,11 +553,11 @@ moved by (32·dx, 32·dy).
+@@ -482,11 +556,11 @@ moved by (32·dx, 32·dy).
  
  **P3 (closed paths cancel).** For each pixel row j, the covers of a
  prepared fill sum to zero across the row: Σ_i cover(i, j) = 0. Reason:
@@ -263,7 +295,7 @@ index 78319f2d..9038741a 100644
  displacements restricted to a horizontal strip is zero, because each
  crossing into the strip is matched by a crossing out. Combined with
  section 5 this gives: every pixel to the right of all of a row's
-@@ -495,13 +566,15 @@ contributions has V = 0 and so coverage 0. In particular coverage is
+@@ -495,13 +569,15 @@ contributions has V = 0 and so coverage 0. In particular coverage is
  zero outside the bounding box of the prepared vertices.
  
  **P4 (shared edges).** A segment traversed in the opposite direction,
@@ -286,7 +318,7 @@ index 78319f2d..9038741a 100644
  
  ## 5. Coverage
  
-@@ -511,10 +584,13 @@ the accumulated value of pixel (i, j) is
+@@ -511,10 +587,13 @@ the accumulated value of pixel (i, j) is
      V(i, j) = 64·Σ_{i' ≤ i} cover(i', j) − area(i, j)
  
  where the sum runs over all pixels of row j at or to the left of i in
@@ -304,7 +336,7 @@ index 78319f2d..9038741a 100644
  
  **R32 (NonZero).** v = min(|V|, 2048); coverage = ⌊(255·v + 1024) /
  2048⌋ (the nearest integer to 255·v / 2048, ties up).
-@@ -532,24 +608,34 @@ under NonZero, and under EvenOdd v = 3072, then 4096 − 3072 = 1024, so
+@@ -532,24 +611,34 @@ under NonZero, and under EvenOdd v = 3072, then 4096 − 3072 = 1024, so
  directed segments at point p is the sum, over the segments crossing
  the horizontal line through p strictly to the left of p, of +1 for a
  segment going down (increasing y) and −1 for one going up. With this
@@ -339,35 +371,19 @@ index 78319f2d..9038741a 100644
 -neighbour.
 +gets 255 and a pixel fully outside gets 0. Reason: within the closed
 +band of the pixel's row, a segment that is not horizontal and does not
-+meet the open square lies wholly at or left of x = 32·i, or wholly at or right of
-+x = 32·i + 32. So do the two ends of its band piece: each is the
-+segment's exact point on a row line or rhu of one, and rhu of a value
-+that is at most (at least) an integer is at most (at least) that
-+integer. For a band piece with xr ≤ 32·i, K(32·i + 32) − K(32·i) =
-+64·h exactly; for one with xl ≥ 32·i + 32, T(i) = 0; neither uses
-+R25's floor. So V = 64·Σ s·h over the band pieces at or left of the
-+pixel, which is 2048 times the winding number of the prepared polygon
-+in the open square.
++meet the open square lies wholly at or left of x = 32·i, or wholly at or
++right of x = 32·i + 32. So do the two ends of its band piece: each is
++the segment's exact point on a row line or rhu of one, and rhu of a
++value that is at most (at least) an integer is at most (at least) that
++integer. For a band piece with xr ≤ 32·i, K(32·i + 32) − K(32·i) = 64·h
++exactly; for one with xl ≥ 32·i + 32, T(i) = 0; neither uses R25's
++floor. So V = 64·Σ s·h over the band pieces at or left of the pixel,
++which is 2048 times the winding number of the prepared polygon in the
++open square.
  
  For a fill made of lines only: rounding moves every vertex by at most
  1/64 px in each coordinate, so if the transformed, unrounded polygon
-@@ -577,12 +663,12 @@ w. For a pixel P let:
- **R36 (bound).** If, within P (except on a set of zero area), w takes at
- most two values and those are consecutive integers, then
- 
--    |coverage(P) − 255·A(P)| ≤ 1/2 + 255·( n_c(P)·129/8192 + n_v(P)·137/4096 )
-+    |coverage(P) − 255·A(P)| ≤ 1/2 + 255·( n_c(P)·132/8192 + n_v(P)·137/4096 )
- 
--in units of coverage levels (1/255). Per segment this is about 4.02
-+in units of coverage levels (1/255). Per segment this is about 4.11
- levels for crossing rounding and 8.53 for vertex rounding. For a
- polygon whose vertices are already on the 1/32 grid, n_v = 0 and a
--pixel crossed by one edge is within 4.52 levels.
-+pixel crossed by one edge is within 4.61 levels.
- 
- *Derivation (informative).*
- 
-@@ -594,22 +680,27 @@ pixel crossed by one edge is within 4.52 levels.
+@@ -594,22 +683,34 @@ pixel crossed by one edge is within 4.52 levels.
     k and k+1 in P, then ∫_P w = k + (area where w = k+1) and
     A(P) = f(∫_P w) exactly (for NonZero both values are ≥ 0 or both ≤ 0;
     for EvenOdd the triangle wave picks the odd part). So the error is at
@@ -391,27 +407,34 @@ index 78319f2d..9038741a 100644
 +3. *Split.* Let w' be the winding number of the band pieces (R34) and
 +   w_r that of the prepared polygon. Then V/2048 − ∫_P w =
 +   (V/2048 − ∫_P w') + ∫_P (w' − w_r) + ∫_P (w_r − w).
-+4. *Crossing rounding.* Take one prepared segment and the pixel row of
-+   P. Within that row's band the segment is a straight line, and its
++4. *Crossing rounding.* Take one prepared segment and the pixel row
++   of P. Within that row's band the segment is a straight line, and its
 +   band piece is the straight line between the same two heights whose
 +   ends are moved along x by at most δ each (R24); so at every height
-+   the two are at most δ apart along x. Each segment changes w' − w_r
-+   by ±1 between itself and its band piece and by nothing elsewhere,
-+   so it changes ∫_P (w' − w_r) by at most the area between the two
-+   lines inside P: at most δ times the height of P, 128/8192 px². The
-+   floors of R25 change V/2048 − ∫_P w' by less than 1/2048 =
-+   4/8192 px² for a band piece that crosses a column line of P, and by
-+   nothing for any other (R31). A segment that does not meet the closed
++   the two are at most δ apart along x. Each segment changes w' − w_r by
++   ±1 between itself and its band piece and by nothing elsewhere, so it
++   changes ∫_P (w' − w_r) by at most the area between the two lines
++   inside P: at most δ times the height of P, 128/8192 px². The floors
++   of R25 change V/2048 − ∫_P w' by less than 1/2048 = 4/8192 px² for a
++   band piece that crosses a column line of P, and by nothing for any
++   other (R31). The two do not reach their largest values together:
++   their sum is at most 128/8192 px². In doubled square subpixels (2048
++   to a pixel) the exact share of P is monotone in each end's x, so the
++   first term is largest when both ends move by half a subpixel to the
++   same side; it is then at most h, and at most 1024/w. For h ≤ 31 the
++   sum is below 31 + 1; for w ≥ 65 it is below 16 + 1; for h = 32 and w
++   ≤ 64 all cases (xl mod 32, w, side) were computed exactly and none is
++   above 32. 32/2048 = 128/8192. A segment that does not meet the closed
 +   square of P adds neither term: by R35's reason the segment and its
-+   band piece both lie at or left of P's left column line, or both at
-+   or right of its right one, within the row's band, so nothing lies
++   band piece both lie at or left of P's left column line, or both at or
++   right of its right one, within the row's band, so nothing lies
 +   between them inside P and the piece crosses neither line. So each
-+   segment counted by n_c adds less than 132/8192 px², and no other
-+   segment adds anything.
++   segment counted by n_c adds at most 128/8192 px², which the bound
++   rounds up to 129.
  5. *Vertex rounding.* w_r − w is the sum, over edges a → b of the
     original polygon, of the winding number of the region swept between
     a → b and its rounded version a_r → b_r. Each point of the edge moves
-@@ -630,10 +721,12 @@ For a fill prepared by R19b, the original polygon is the polygon of the
+@@ -630,10 +731,10 @@ For a fill prepared by R19b, the original polygon is the polygon of the
  exact rationals (S_x / 2^39, S_y / 2^39) in subpixels; R36 applies to
  it unchanged.
  
@@ -420,27 +443,13 @@ index 78319f2d..9038741a 100644
 -(bound there 38.1), the largest ratio of error to bound was 0.965, and
 -the largest error on grid-vertex polygons was 7.31 levels.
 +*Observed (informative).* [To be filled by the reference prototype at
-+step r1, in the form of the sentence this replaces: polygons and
-+pixels counted, the largest error and the bound there, the largest
-+ratio of error to bound, the largest error on grid-vertex polygons.
-+The study that preceded this text, on other polygons (718,500 pixels),
-+saw at most 8.22 levels and at most 0.966 of the bound.]
++step r1, in the form of the sentence this replaces: polygons and pixels
++counted, the largest error and the bound there, the largest ratio of
++error to bound, the largest error on grid-vertex polygons.]
  
  ## 6. Compositing
  
-@@ -884,7 +977,10 @@ from an earlier frame or made again; or the implementation (`cpu`,
-    including each of G2 to G7 at its boundary; errors for every limit
-    of R7 and every malformed input, for both.
- 2. Raster value equality with the `cpu` reference, compared in
--   canonical form (R30), for every raster.
-+   canonical form (R30), for every raster. An implementation that
-+   keeps a raster as coverage and cannot give its raster value is
-+   compared instead by the coverage (R32 or R33) of every pixel of the
-+   raster's grid, against the coverage of `cpu`'s raster value.
- 3. P1: shuffled segment order gives an equal raster value.
- 4. P2: moving prepared vertices by whole pixels moves the raster value;
-    placing a retained raster at an offset equals rasterizing the moved
-@@ -918,8 +1014,8 @@ from an earlier frame or made again; or the implementation (`cpu`,
+@@ -918,8 +1019,8 @@ from an earlier frame or made again; or the implementation (`cpu`,
  ## 9. Worked examples
  
  All numbers below are output of a reference prototype of sections 3 to
@@ -451,7 +460,7 @@ index 78319f2d..9038741a 100644
  
  ### 9.1 Pixel-aligned rectangle
  
-@@ -930,10 +1026,12 @@ Prepared segments: (32, 32)→(96, 32), (96, 32)→(96, 64),
+@@ -930,10 +1031,12 @@ Prepared segments: (32, 32)→(96, 32), (96, 32)→(96, 64),
  (96, 64)→(32, 64), (32, 64)→(32, 32).
  
  - (32, 32)→(96, 32) and (96, 64)→(32, 64) are horizontal: nothing.
@@ -468,7 +477,7 @@ index 78319f2d..9038741a 100644
  
  Raster value: (1, 1) = (−32, 0), (3, 1) = (32, 0).
  
-@@ -950,46 +1048,54 @@ Vertices: 0.5·32 = 16, 0.25·32 = 8, 4.6·32 = 147.2 → 147,
+@@ -950,46 +1053,54 @@ Vertices: 0.5·32 = 16, 0.25·32 = 8, 4.6·32 = 147.2 → 147,
  1.8·32 = 57.6 → 58. Segments: (16, 8)→(147, 58), (147, 58)→(16, 58),
  (16, 58)→(16, 8).
  
@@ -555,7 +564,7 @@ index 78319f2d..9038741a 100644
  
  ### 9.3 Overlapping subpaths under each fill rule
  
-@@ -998,8 +1104,9 @@ LineTo(0, 1) Close MoveTo(1.5, 0) LineTo(3.5, 0) LineTo(3.5, 1)
+@@ -998,8 +1109,9 @@ LineTo(0, 1) Close MoveTo(1.5, 0) LineTo(3.5, 0) LineTo(3.5, 1)
  LineTo(1.5, 1) Close`.
  
  Contributions: (64, 0)→(64, 32): (2, 0, 32, 0); (0, 32)→(0, 0):
@@ -567,26 +576,3 @@ index 78319f2d..9038741a 100644
  
  Row 0, pixels 0..4: V = −2048, −3072, −2048, −1024, 0.
  
-diff --git a/spinext/COUNTERS.md b/spinext/COUNTERS.md
-index c8534256..a723dbf3 100644
---- a/spinext/COUNTERS.md
-+++ b/spinext/COUNTERS.md
-@@ -35,9 +35,15 @@ pixels fall into tiles, so they take a shift (sx, sy) with
- (⌊(i + sx)/T⌋, ⌊(j + sy)/T⌋). Shift (0, 0) is the raster's own tiling.
- 
- - `segments`: the prepared fill's segment count (R21 counts the same).
--- `pieces`: the number of pieces (R25) over all segments. A piece whose
--  cover and area are both 0 still counts; a horizontal segment has
--  none (R23).
-+- `pieces`: the number of contributions (R26) other than (0, 0), over
-+  all band pieces (R24) of all segments: the pairs (band piece, pixel)
-+  for which R26 gives a cover or an area that is not 0. They are
-+  counted before any summing, so two that cancel in one pixel count as
-+  two. A band piece has at least one (the pixel of its cover) and at
-+  most one a pixel column from ⌊xl / 32⌋ to ⌈xr / 32⌉ − 1 (in the one
-+  column ⌊xl / 32⌋ where that range is empty); a horizontal segment has
-+  none (R23). The name is kept from the rule this one
-+  replaced, under which it counted the pieces between a segment's cuts.
- - `entries`: the number of entries.
- - `edge_tiles(T, sx, sy)`: tiles that contain at least one entry.
- - `span_tiles(T, sx, sy)`: tiles that contain no entry, and that

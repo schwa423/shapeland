@@ -25,8 +25,8 @@ running the study's tests; step r1's prototype is the real second
 implementation.
 
 The text and the study's code differ in form in three places, none in
-result: the text has no "i = r" clause (never decisive: see
-`for-owner.md` and the proof in R26); the text lists contributions in
+result: the text has no "i = r" clause (never decisive: the proof is in
+R26); the text lists contributions in
 columns p to r − 1, the code loops to r and finds (0, 0) there unless
 p = r; the text's ⌈w / h⌉ is the code's `-floor_div(-w, h)`.
 
@@ -195,14 +195,18 @@ K(960) = 29491, K(992) = 31490, K(1024) = 32000 + 64·24 = 33536:
 (30, 0, 0, 2048 − 1999 = 49), (31, 0, 0, 2048 − 2046 = 2). 32
 contributions, one a column from 0 to 31.
 
-**23. design/023 section 2's case.** (0, 0)→(2093348, 1). h = 1,
-w = 2,093,348, p = 0, r = 65,418. T(0) = 0. q is the least i ≥ 1 with
-2048·i + 1024 ≥ 2,093,348, that is i ≥ 1021.64: q = 1022 (0-based;
-design/023's text says 1,019, the study 1,022). The first nonzero T
-is at i = 45: K(1472) = ⌊2166784 / 2093348⌋ = 1 and K(1440) = 0. Before
-q, T is 0 or 1 (510 of the 1,022 pixels have 1 and so the pair
-(0, −1)); at q − 1, q, q + 1 the pairs are (0, −1), (1, 63), (0, 63).
-T ≥ 1 from q to r. 64,394 contributions in all.
+**23. design/023 section 2's case, within R7.** (−1048576, 0)→
+(1044772, 1): that case's piece moved 32,768 pixels left, so that both
+ends are within R7's 2^20. h = 1, w = 2,093,348, p = −32,768,
+r = 32,650. T(p) = 0. With d = 32·i − xl = 32·(i − p), q is the least
+i > p with 2048·(i − p) + 1024 ≥ 2,093,348, that is i − p ≥ 1021.64:
+q = p + 1022 = −31,746 (design/023's text says 1,019 from p, the study
+1,022). The first nonzero T is at i = p + 45 = −32,723: there
+K(32·i + 32) = ⌊1472² / 2093348⌋ = ⌊2166784 / 2093348⌋ = 1 and
+K(32·i) = ⌊1440² / 2093348⌋ = 0. Before q, T is 0 or 1 (510 of the
+1,022 pixels have 1 and so the pair (0, −1)); at q − 1, q, q + 1 the
+pairs are (0, −1), (1, 63), (0, 63). T ≥ 1 from q to r. 64,394
+contributions in all.
 
 ## Worked example 9.2
 

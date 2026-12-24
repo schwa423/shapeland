@@ -222,20 +222,23 @@ def main():
     for name, seg in CASES:
         show(name, seg)
 
-    # 23: design/023 section 2's case, h = 1, w = 2,093,348, xl = 0.
-    seg = (0, 0, 2093348, 1)
+    # 23: design/023 section 2's case, h = 1, w = 2,093,348, moved 32,768
+    # pixels left so that both ends are within R7.
+    seg = (-1048576, 0, 1044772, 1)
+    assert all(abs(v) <= 2**20 for v in seg)
     b = bands_text(seg)[0]
+    p, r = b["xl"] // 32, -((-b["xr"]) // 32)
     q = q_text(b)
-    first = next(i for i in range(0, 70000) if T(b, i) != 0)
-    print("== 23 very wide", seg, "p=%d r=%d q=%d first nonzero T at i=%d" %
-          (b["xl"] // 32, -((-b["xr"]) // 32), q, first))
-    print("     T(%d..%d) = %s" % (first - 1, first + 4, [T(b, i) for i in range(first - 1, first + 5)]))
-    print("     T(%d..%d) = %s" % (q - 3, q + 2, [T(b, i) for i in range(q - 3, q + 3)]))
+    first = next(i for i in range(p, r) if T(b, i) != 0)
+    print("== 23 very wide", seg, "w=%d p=%d r=%d q=%d (p+%d) first nonzero T at i=%d (p+%d)" %
+          (b["w"], p, r, q, q - p, first, first - p))
+    print("     T(p+%d..p+%d) = %s" % (first - p - 1, first - p + 4, [T(b, i) for i in range(first - 1, first + 5)]))
+    print("     T(q-3..q+2) = %s" % ([T(b, i) for i in range(q - 3, q + 3)],))
     cs = contribs_text(b)
     print("     pairs at q-1, q, q+1:", [c for c in cs if q - 1 <= c[0] <= q + 1])
     print("     contributions before q:", sum(1 for c in cs if c[0] < q),
-          "of", q, "pixels; all contributions:", len(cs))
-    assert all(T(b, i) in (0, 1) for i in range(0, q)) and all(T(b, i) >= 1 for i in range(q, 65418))
+          "of", q - p, "pixels; all contributions:", len(cs))
+    assert all(T(b, i) in (0, 1) for i in range(p, q)) and all(T(b, i) >= 1 for i in range(q, r))
     assert by_text(seg) == by_study(seg)
 
     print("== 26 example 9.2, the whole fill")
