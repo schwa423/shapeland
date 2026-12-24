@@ -27,6 +27,10 @@
 //!   keys' buffer and bound at the number of keys the model emits, no
 //!   guard word changes, `RC_KEYS` is that number and `RC_OVERFLOW` is 0,
 //!   as they are with the buffer at the CPU's bound.
+//! - `overflow`: a prepared chain that reserves exactly its keys gives the
+//!   raster `cpu` has; one that reserves one key fewer is a panic that
+//!   names it, at `flush()` and at `raster_value()`, and counts one
+//!   overflow; and the renderer then goes on, its reserve restored.
 //!
 //! The per-fill chain (`raster_count`, `raster_emit`), under
 //! `rule_walk/fill/`: `worked`, `limits` and `seeded` again, and:
@@ -136,6 +140,11 @@ fn batch_emit_writes_its_count_and_no_more() {
 }
 
 #[test]
+fn batch_overflow_panics() {
+    both_ways("rule_walk/batch/overflow");
+}
+
+#[test]
 fn fill_worked_cases_equal_the_literals_and_the_model() {
     after_the_batch("rule_walk/fill/worked");
 }
@@ -198,6 +207,7 @@ mod cases {
             "rule_walk/batch/seeded" => batch_seeded(),
             "rule_walk/batch/scenes" => scenes(),
             "rule_walk/batch/guards" => guards(),
+            "rule_walk/batch/overflow" => batch_overflow(),
             "rule_walk/fill/worked" => fill_worked(),
             "rule_walk/fill/limits" => {
                 check_fill(&mut renderer(), "the limits", &limits_fill());
@@ -464,8 +474,8 @@ mod cases {
         assert!(slack > 0, "every fill has as many pieces as its bound");
     }
 
-    /// The message of the panic when an emit of the per-fill chain found
-    /// more pieces than its reserve.
+    /// The message of the panic when an emit of a fill or of a prepared
+    /// chain found more pieces than its reserve.
     const OVERFLOW: &str = "a fill's pieces exceeded their bound";
 
     /// Runs `f`, requiring it to panic with [`OVERFLOW`].
@@ -483,6 +493,60 @@ mod cases {
             message.contains(OVERFLOW),
             "{what}: panicked with {message:?}, not on the overflow"
         );
+    }
+
+    /// A prepared fill of `segments` under NonZero.
+    fn prepared(segments: &[Segment]) -> PreparedFill {
+        PreparedFill {
+            segments: segments
+                .iter()
+                .map(|s| spinext_core::Segment::new(s.x0, s.y0, s.x1, s.y1))
+                .collect(),
+            rule: FillRule::NonZero,
+        }
+    }
+
+    fn batch_overflow() {
+        let (segments, _) = example_fills().swap_remove(0);
+        let count = rasterize::emit_pieces(&segments).len() as u32;
+        let fill = prepared(&segments);
+        let mut cpu = CpuRenderer::new();
+        let id = cpu.rasterize(&fill).expect("cpu rasterize");
+        let want = cpu.raster_value(id).expect("held");
+        for at_flush in [true, false] {
+            let what = if at_flush { "flush" } else { "raster_value" };
+            let mut r = renderer();
+            r.force_chain_reserve(count);
+            let id = r.rasterize(&fill).expect("a valid fill");
+            r.flush();
+            let log = r.flush_log();
+            assert_eq!((log.chains, log.chunked_fills), (1, 0), "{what}: {log:?}");
+            assert!(
+                r.raster_value(id).expect("held") == want,
+                "{what}: a reserve of its pieces: the value differs from cpu's"
+            );
+            assert_eq!(r.bound_overflows(), 0, "{what}: a reserve of its pieces");
+
+            r.force_chain_reserve(count - 1);
+            let id = r.rasterize(&fill).expect("a valid fill");
+            assert_overflow_panic(&format!("{what}, one key short"), || {
+                if at_flush {
+                    r.flush();
+                } else {
+                    r.raster_value(id).expect("held");
+                }
+            });
+            assert_eq!(r.bound_overflows(), 1, "{what}: one key short");
+
+            r.force_chain_reserve(u32::MAX);
+            let id = r.rasterize(&fill).expect("a valid fill");
+            r.flush();
+            assert!(
+                r.raster_value(id).expect("held") == want,
+                "{what}: the reserve restored: the value differs from cpu's"
+            );
+            assert_eq!(r.bound_overflows(), 1, "{what}: the reserve restored");
+        }
     }
 
     fn fill_overflow() {
@@ -513,14 +577,7 @@ mod cases {
         });
 
         // Placed in the pool, where no call of the rasterize waits for it.
-        let prepared = PreparedFill {
-            segments: fill
-                .0
-                .iter()
-                .map(|s| spinext_core::Segment::new(s.x0, s.y0, s.x1, s.y1))
-                .collect(),
-            rule: FillRule::NonZero,
-        };
+        let prepared = prepared(&fill.0);
         let mut cpu = CpuRenderer::new();
         let id = cpu.rasterize(&prepared).expect("cpu rasterize");
         let want = cpu.raster_value(id).expect("held");
