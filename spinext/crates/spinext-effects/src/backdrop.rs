@@ -92,8 +92,10 @@ pub struct Beneath<'a> {
     /// image nothing does: it is made for the surface.)
     ///
     /// An instance is left out of the second render if its clip or its
-    /// paint does not reach there. Nothing else tells what it touches, so
-    /// one whose clip is no tighter than the surface is always rendered.
+    /// paint does not reach there, and if its raster, or the clip of a group
+    /// it is in, lies further off than the renderer takes offsets: about a
+    /// million pixels. Nothing else tells what it touches, so any other one
+    /// whose clip is no tighter than the surface is always rendered.
     pub frame: &'a Frame,
     /// Where what is beneath differs from the last frame taken, also beyond
     /// the surface's edge. It includes the damage of effects beneath; items

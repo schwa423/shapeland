@@ -28,7 +28,10 @@ use shapeland_effects::{
     Reads, Region, Regions, Retention, Slot, Surface, Verdict, Work, blur_charge, draws_input,
     working_level,
 };
-use spinext_core::limits::MAX_PAINT_ENLARGEMENT;
+use spinext_core::limits::{
+    MAX_INSTANCE_OFFSET, MAX_PAINT_ENLARGEMENT, MAX_PAINT_ORIGIN, MAX_PREPARED_COORDINATE,
+    MAX_SURFACE_DIMENSION, SUBPIXELS_PER_PIXEL,
+};
 use spinext_core::{
     Color, Error, Fill, FillRule, Frame, Group, GroupClip, ImageDesc, ImageId, ImageKind, Instance,
     Paint, Path, RasterId, Rect, SurfaceSize, TexelRect, Transform, prepare,
@@ -179,7 +182,7 @@ pub(crate) struct Place {
 
 impl Item {
     /// Adds the item in front of what `frame` holds, but for what `place`
-    /// cuts off entirely.
+    /// cuts off entirely and for a raster [`is_far_off`].
     pub(crate) fn push(&self, place: Place, frame: &mut Frame) {
         let cut = |clip: PixelRect| {
             let clip = moved(clip, place.at).intersection(place.clip);
@@ -190,9 +193,17 @@ impl Item {
                 let Some(clip) = cut(pixels(instance.clip)) else {
                     return;
                 };
+                let offset = [
+                    instance.dx.saturating_add(place.at[0]),
+                    instance.dy.saturating_add(place.at[1]),
+                ];
+                if is_far_off(offset) {
+                    return;
+                }
+                let [dx, dy] = offset;
                 frame.instances.push(Instance {
-                    dx: instance.dx.saturating_add(place.at[0]),
-                    dy: instance.dy.saturating_add(place.at[1]),
+                    dx,
+                    dy,
                     clip: rect(clip),
                     group: place.group,
                     ..*instance
@@ -987,18 +998,93 @@ impl Blurs {
     }
 }
 
+/// Whether a raster at `offset`, an instance's or a group clip's, is past
+/// the renderer's limit on offsets. It then covers no pixel of the frame,
+/// whatever its clip says, and is to be left out: the renderer refuses the
+/// whole frame for one such offset (R7), and an effect would lose its input.
+///
+/// Offsets within the limit where they were given can pass it here, since
+/// an effect's input has its corner elsewhere: a list scrolled by a million
+/// pixels has such rows, with a clip that does not tell where they are.
+///
+/// Leaving them out changes no pixel, so nothing has to fall back, and
+/// `decide` need not know. The offset is looked at and not the raster's
+/// bounds, which nothing here knows; the assertion below says why it is
+/// enough.
+fn is_far_off(offset: [i32; 2]) -> bool {
+    let limit = MAX_INSTANCE_OFFSET.unsigned_abs();
+    offset.iter().any(|v| v.unsigned_abs() > limit)
+}
+
+// A raster has nothing further than 32,768 pixels from its own origin, and no
+// frame, of a surface or of an image, is larger than 8,192: a raster that
+// reaches into one from either side has an offset far below 2^20. Limits
+// for which this did not hold would make `is_far_off` drop what is seen.
+const _: () = assert!(
+    MAX_PREPARED_COORDINATE / SUBPIXELS_PER_PIXEL + (MAX_SURFACE_DIMENSION as i32)
+        < MAX_INSTANCE_OFFSET
+);
+
+/// `paint`, of which only what is in `clip` is seen, with an origin that the
+/// renderer takes.
+///
+/// Unlike a raster, an image may reach the frame from an origin past the
+/// limit: enlarged by 256 it is up to 2^21 pixels wide. Left out it would be
+/// missed, so the texels before `clip` are taken off its source instead and
+/// the origin moves up by as many. One texel before the first pixel's own
+/// stays, because a pixel also reads the texel beside its own (R50), and at
+/// the source's edge it would read the same one twice.
+///
+/// An origin past the limit on the other side has no pixel in the frame, so
+/// `clip` is empty and there is no call. An origin within the limit is left
+/// as it is.
+fn with_near_origin(paint: Paint, clip: PixelRect) -> Paint {
+    let before = |origin: i32, first: i32| {
+        if origin >= -MAX_PAINT_ORIGIN {
+            return 0;
+        }
+        // Not negative: the first pixel seen is in the image.
+        ((first.saturating_sub(origin) >> paint.m) - 1).max(0)
+    };
+    let [u, v] = [before(paint.ax, clip.x0), before(paint.ay, clip.y0)];
+    Paint {
+        source: TexelRect {
+            u0: paint.source.u0 + u as u32,
+            v0: paint.source.v0 + v as u32,
+            ..paint.source
+        },
+        ax: paint.ax + (u << paint.m),
+        ay: paint.ay + (v << paint.m),
+        ..paint
+    }
+}
+
 /// `of` moved by `at` into a frame of `size`, without the instances that
-/// cannot reach it.
+/// cannot reach it, so that the renderer takes it if it took `of`.
 fn moved_frame(of: &Frame, at: [i32; 2], size: SurfaceSize) -> Frame {
     let by = |x: i32, y: i32| [x.saturating_add(at[0]), y.saturating_add(at[1])];
     let mut frame = Frame::new(size, of.background);
-    frame.groups.extend(of.groups.iter().map(|group| {
+    // Whether a group shows nothing because its clip, or that of a group it
+    // is in, is far off: by the group's number, 0 for the root. A parent's
+    // number is the lower one.
+    let mut is_gone = vec![false];
+    for group in &of.groups {
         let clip = group.clip.map(|clip| {
             let [dx, dy] = by(clip.dx, clip.dy);
             GroupClip { dx, dy, ..clip }
         });
-        Group { clip, ..*group }
-    }));
+        let near = clip.filter(|clip| !is_far_off([clip.dx, clip.dy]));
+        let in_gone = is_gone.get(group.parent as usize) == Some(&true);
+        is_gone.push(in_gone || near != clip);
+        // One that is gone stays, or the numbers of those after it would
+        // change. It has no clip then, which would show all that is in it,
+        // but its instances are left out below, and a group without any has
+        // no effect (R15).
+        frame.groups.push(Group {
+            clip: near,
+            ..*group
+        });
+    }
     let whole = pixels(Rect::of_surface(size));
     let mut paints = of.paints.iter().peekable();
     for (i, instance) in of.instances.iter().enumerate() {
@@ -1017,11 +1103,14 @@ fn moved_frame(of: &Frame, at: [i32; 2], size: SurfaceSize) -> Frame {
                 ..*paint
             }
         });
-        if clip.is_empty() {
+        let [dx, dy] = by(instance.dx, instance.dy);
+        let in_gone = is_gone.get(instance.group as usize) == Some(&true);
+        if clip.is_empty() || is_far_off([dx, dy]) || in_gone {
             continue;
         }
-        frame.paints.extend(paint);
-        let [dx, dy] = by(instance.dx, instance.dy);
+        frame
+            .paints
+            .extend(paint.map(|paint| with_near_origin(paint, clip)));
         frame.instances.push(Instance {
             dx,
             dy,
@@ -1225,6 +1314,108 @@ mod tests {
         let (whole, part) = (render(&frame), render(&part));
         for (x, y) in (0..size.height).flat_map(|y| (0..size.width).map(move |x| (x, y))) {
             let there = whole.pixel(x + 32, y + 24);
+            assert_eq!(part.pixel(x, y), there, "pixel ({x}, {y})");
+        }
+    }
+
+    /// Offsets past the limit once the frame is moved, by one pixel and by
+    /// many: a raster and a group's clip are left out, with all that is in
+    /// the group and in a group inside it, and an image that reaches the
+    /// part from there is drawn. The renderer takes the part, and its pixels
+    /// are those of the whole.
+    ///
+    /// Catches: an offset or a paint's origin not looked at; a group shown
+    /// without its clip; an inner group shown; the numbers of the groups
+    /// after it changed; an image left out for its origin; its source cut by
+    /// a texel too many or its origin moved by another number.
+    #[test]
+    fn a_moved_frame_is_within_the_limits() {
+        let mut r = CpuRenderer::new();
+        let mut path = Path::new();
+        path.move_to(0.0, 0.0).line_to(120.0, 0.0);
+        path.line_to(120.0, 90.0).line_to(0.0, 90.0).close();
+        let fill = Fill {
+            path,
+            rule: FillRule::NonZero,
+            transform: Transform::IDENTITY,
+        };
+        let raster = r.rasterize(&prepare(&fill).unwrap()).unwrap();
+        // At m = 8 it is 1,049,600 pixels wide, 1,024 more than the limit.
+        let [width, height] = [4100, 4];
+        let desc = ImageDesc {
+            width,
+            height,
+            kind: ImageKind::Color,
+        };
+        let image = r.create_image(desc).unwrap();
+        // No texel is like the one beside it.
+        let shade = |i: u32| [(i * 37 % 251) as u8, (i * 101 % 241) as u8, 90, 255];
+        let shades: Vec<u8> = (0..width * height).flat_map(shade).collect();
+        let source = TexelRect::new(0, 0, width, height);
+        r.write_image(image, source, &shades).unwrap();
+
+        let limit = MAX_INSTANCE_OFFSET;
+        let all = Rect::new(-limit, -limit, limit, limit);
+        let at = |dx, group| Instance {
+            raster,
+            dx,
+            dy: 0,
+            color: Color::new(40, 90, 10, 200),
+            opacity: 220,
+            clip: all,
+            group,
+        };
+        let group = |parent, dx: Option<i32>| Group {
+            parent,
+            opacity: 200,
+            clip: dx.map(|dx| GroupClip { raster, dx, dy: 0 }),
+        };
+        let size = SurfaceSize::new(120, 90);
+        let mut frame = Frame::new(size, Color::new(9, 60, 120, 255));
+        frame.groups = vec![
+            group(0, Some(-limit)),
+            group(1, None),
+            group(0, Some(70)),
+            group(0, Some(-limit + 40)),
+        ];
+        frame.instances = vec![
+            at(-limit, 0),
+            // The image, on the root.
+            at(0, 0),
+            // In the group whose clip is gone, and one group further in.
+            at(0, 1),
+            at(0, 2),
+            // In the group after them.
+            at(0, 3),
+            // At the limit once it is moved, and in a clip that is.
+            at(-limit + 40, 0),
+            at(0, 4),
+            at(limit, 0),
+        ];
+        frame.paints = vec![Paint {
+            instance: 1,
+            image,
+            source,
+            ax: -limit,
+            ay: 0,
+            m: 8,
+            opaque: false,
+        }];
+
+        let (by, size) = ([-40, -24], SurfaceSize::new(64, 48));
+        let part = moved_frame(&frame, by, size);
+        let offsets: Vec<i32> = part.instances.iter().map(|i| i.dx).collect();
+        assert_eq!(offsets, [-40, -40, -limit, -40, limit - 40]);
+        assert_eq!(part.groups.len(), 4);
+        assert!(part.paints[0].source.u0 > 4000, "{:?}", part.paints);
+        let mut render = |frame: &Frame| {
+            let mut target = Target::new(frame.size);
+            r.render(frame, TileSize::T16, &mut target).unwrap();
+            target
+        };
+        let (whole, part) = (render(&frame), render(&part));
+        for (x, y) in (0..size.height).flat_map(|y| (0..size.width).map(move |x| (x, y))) {
+            let there = whole.pixel(x + 40, y + 24);
             assert_eq!(part.pixel(x, y), there, "pixel ({x}, {y})");
         }
     }
