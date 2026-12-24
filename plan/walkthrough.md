@@ -336,3 +336,7 @@ item when he has gone over it. He may undo any of them.
   sent to the GPU again when sharing is switched back on in mid-level. The
   design keeps them where they are, so the test now expects none. The check is
   as exact as before.
+- [ ] **Two test edits for frosted glass** (2026-12-24, branch `spinext-e8`):
+  the older tests of the effects allowance counted on four frosted areas a
+  display, and the default is now one (your card 11 decides the final rule), so
+  they set four themselves. A new test read a counter one step too late.
