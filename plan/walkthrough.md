@@ -368,6 +368,10 @@ item when he has gone over it. He may undo any of them.
       own arguments. The one restated test was also renamed
       (`keep_flush_drops_a_flush_that_ended_in_error`). The error itself
       arrived one step earlier than the design says.
+      Three rulings more: "is this frame complete" speaks of that frame only,
+      not of whether its target was spoilt by a later one that failed; while a
+      failure is known it is reported before a caller's own mistakes; a call
+      may report the failure of the very work it just sent.
 - [ ] **Images from outside: two rulings after the step tests (design/028).**
       (a) If one picture is refused, the image could no longer be moved until
       its producer sent another. Ruled: only the picture itself, the part of it
