@@ -358,6 +358,10 @@ item when he has gone over it. He may undo any of them.
   The clean-up of too many shared shapes also reads a list that is empty in
   such a frame, and could drop shapes in use. Git reports no conflict. Show:
   both frames side by side, the change, its tests, what it cost.
+- [ ] **One timing test is skipped on virtual machines** (2026-12-24):
+  GitHub's Mac does not report which core type a CPU has, so
+  `core_map_against_sysctl` could only fail there. On a real Mac nothing
+  changed.
 - [ ] **To revisit with Josh (D-148):** design/028's give-back from the CPU;
   design/033, less waiting for the GPU, with its test helper; design/027 and
   032 merged on timing alone, one main row never officially judged.
