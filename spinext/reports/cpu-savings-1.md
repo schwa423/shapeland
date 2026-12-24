@@ -2,8 +2,10 @@
 
 One M1 Max, mains power, power mode high, 16 runs a side each, group
 `bench-second` (`data/cpu1-A`, `cpu1-B`, `cpu1-C`, 2026-12-23 and 24). Each
-is timed alone against the commit before it on `spinext-cpu1`: A `c99905a`
-over `fe03a13`, B `2ac6bf1` over A, C `9bf5f8e` over B. Pixels do not change.
+is timed alone against the same base, `fe03a13`: A `c99905a`, B `ea935af`,
+C `6df14ed`, each a child of the base. On `spinext-cpu1` the three lie on top
+of each other (tip `9bf5f8e`), and that tip is not timed yet. Pixels do not
+change.
 
 The rules were fixed before the runs. A: at least 1 ms on Paris's steady
 zoom. B: a row established faster. C: at least 1 ms on Paris's cold level
@@ -57,4 +59,5 @@ None of the three changes touches GPU work. These rows are timed a second
 time before the verdict on C is final.
 
 **Verdict: all three kept.** The gains were measured one at a time and are
-not added up here; no run compares all three with `fe03a13`.
+not added up here. The tip with all three is timed against `fe03a13` in the
+next quiet run.
