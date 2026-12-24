@@ -13,7 +13,7 @@ Basis: `research/spinext-corpus-failures.md`; `spinext/SPEC.md` R20, R31, R32, R
 |---|---|
 | Q1. Which remedy | our own inner corners (section 2) |
 | Q2. Corners beside curves | yes, as a second step that may fail on its own |
-| Q3. Where the function lives | a small crate here; offered to kurbo later if you wish |
+| Q3. Where the function lives | a module of the test kit that needs kurbo alone, moved out when Shapeland draws strokes |
 | Q4. When | after rule I merges (step r5), goldens made anew once |
 | Q5. Fonts whose contours overlap | not now; decide with Shapeland's text |
 
@@ -36,16 +36,16 @@ Marks: [R] read in source; [M] measured by an earlier study; [C] computed for th
 ```
 
 - **Where the loop comes from [R].** At a miter join within its limit, kurbo takes the inner side from the end of one edge to the path's own corner point and on to the start of the next edge (`do_join`). At a round or bevel join, and at a miter over its limit, it goes straight from one to the other, which leaves half as large a loop at a right angle: with round joins the same pixel would read 223 [C].
-- **It is not only small strokes.** The worst surplus over 40 random placings of one corner [C]:
+- **It is not only small strokes.** The worst surplus seen in about 200 random placings of one corner [C]:
 
 | Stroke width, px | Turn 20° | 45° | 90° | 135° |
 |---|---|---|---|---|
-| 1, miter (round) | 12 (1) | 27 (5) | 55 (32) | 67 (62) |
-| 4, miter (round) | 89 (7) | 93 (56) | 62 (62) | 26 (26) |
-| 10, miter (round) | 104 (31) | 88 (88) | 54 (54) | 25 (25) |
+| 1, miter (round) | 13 (2) | 28 (5) | 59 (33) | 80 (68) |
+| 4, miter (round) | 89 (10) | 93 (57) | 62 (62) | 35 (35) |
+| 10, miter (round) | 112 (31) | 96 (96) | 63 (63) | 34 (34) |
 
   It touches one to a few pixels a corner; the rest of the edge is right.
-- **A second fault at round and bevel joins.** If a piece beside the corner is shorter than about half the stroke width, that straight cut removes area nothing else covers, and leaves a hole. Example: width 16, first piece 0.8 long, a right-angled bevel; 26 px² are missing, whole pixels among them [C, by a copy of kurbo's join rule; kurbo itself was not run].
+- **A second fault at round and bevel joins.** If a piece beside the corner is shorter than half the stroke width times the sine of the turn, that straight cut can remove area nothing else covers, and leave a hole. Example: width 16, first piece 0.8 long, a right-angled bevel; 26 px² are missing, whole pixels among them [C, by a copy of kurbo's join rule; kurbo itself was not run].
 
 ### Who makes stroke outlines today
 
@@ -58,7 +58,7 @@ One call: `stroke_item` in `spinext-testkit/src/corpus.rs`, which already adds t
 
 ## Goals / Non-goals
 
-Goals: every inner corner between straight pieces exact within R36; curved ones where it can be shown safe; one function for every caller. Non-goals: matching resvg or SVG's stroking rules (D-16 stands); a change to `SPEC.md`; strokes inside the renderer; dashing, which stays kurbo's.
+Goals: every inner corner between straight pieces of enough length exact within R36; curved ones where it can be shown safe; one function for every caller. Non-goals: matching resvg or SVG's stroking rules (D-16 stands); a change to `SPEC.md`; strokes inside the renderer; dashing, which stays kurbo's.
 
 ## Design
 
@@ -74,64 +74,78 @@ Goals: every inner corner between straight pieces exact within R36; curved ones 
 **On 2.** It must find every crossing of n edges, about O((n + k) log n) for k crossings, and stay right when crossings nearly coincide. On R20's 1/32-pixel grid that can be done exactly, at the price of moving edges by up to 1/64 px. But that grid exists only after a shape is placed, and shapes placed on the GPU never have it on the CPU. Done earlier, it turns curves into polygons for one range of zoom. It is the right tool for a glyph, cleaned once and kept, and too much for a frame's corner.
 
 **On 3, plainly: not impossible, but it would replace rule I, not amend it.** Rule I is fast and exact because a pixel is one integer to which each edge adds its share in any order (P1). Which part of a pixel is covered twice cannot be read from that sum.
-- *With samples*: a winding number at each of 16 points. Vello offers this beside its area mode, whose documentation names our fault ("conflation artifacts") [R]. Per-tile's scratch would grow from 4 to 16 bytes a pixel, and its stored blocks and drawing could stay. The sort-based path, whose sorted keys carry areas, would need a new form. Coverage would come in 17 steps of 15 levels, where rule I is on average 0.54 levels from exact on the corpus [M]. `SPEC.md` sections 4 and 5, every fixture and every renderer would be redone.
+- *With samples*: a winding number at each of 16 points. Vello offers this beside its area mode, whose documentation names our fault ("conflation artifacts") [R]. Per-tile's scratch would grow from 4 to 16 bytes a pixel, and its stored blocks and drawing could stay. The sort-based path, whose sorted keys carry areas, would need a new form. Coverage would take 17 values, 16 levels apart, where rule I is on average 0.54 levels from exact on the corpus [M]. `SPEC.md` sections 4 and 5, every fixture and every renderer would be redone.
 - *Exactly*: each pixel would sort and intersect its own edges, with no bound on their number.
 - *Per shape*: samples only for a shape its caller marks as overlapping. Two rules side by side; the only form worth a study, should authors' self-overlapping fills ever matter.
 
 ### 2. The corner rule
 
-At a corner with turn θ, let h be half the stroke width. The two inner edges cross at a distance h·tan(θ/2) back from the corner.
+Let θ be the turn at a corner and h half the stroke width. The two inner edges cross h·tan(θ/2) back from the corner.
 
-**Between two straight pieces, if both are at least 2h·max(1, tan(θ/2)) long, the inner side has one point: that crossing.** A right angle asks for pieces as long as the stroke is wide. Otherwise the inner side goes through the path's corner point, at every kind of join; that is never a hole.
+**Between two straight pieces the inner side takes the first of these that applies, at every kind of join:**
+1. **both pieces at least h·max(sin θ, tan(θ/2)) long: one point, the crossing;**
+2. **both at least h·sin θ long: straight from the end of one edge to the start of the next, as kurbo's round and bevel joins do;**
+3. **otherwise: through the path's corner point.**
+
+**On a closed path one corner may have to give way:** if every corner takes 1 or 2, and every piece is shorter than the reaches (the lengths above) of its two corners together, the closing corner takes 3.
+
+A right angle thus asks for pieces half as long as the stroke is wide. Case 3 applies only where kurbo's straight cut can leave a hole; it overlaps more than that cut, but is never a hole.
 
 **Why the covered shape cannot change.**
-1. With every inner side through its corner point, the outline is a sum of simple parts of one direction: a rectangle for each piece, a wedge for each outer corner, the caps. So the winding number at a point is the number of parts that cover it.
-2. Turning at the crossing takes away one kite: crossing, edge end, corner, edge start. The kite reaches back at most h·max(1, tan(θ/2)) along either piece, so it lies in both rectangles, in the half of each nearest the corner.
-3. So a point (off the pieces' midlines) is in at most one kite for each rectangle, and each kite uses up two rectangles. Of r rectangles over a point, at most r/2 are taken away: the number stays at least 1 where it was.
+- With every inner side through its corner point, the outline is a sum of simple parts of one direction: a rectangle for each piece, a wedge for each outer corner, the caps. So the winding number at a point is the number of parts that cover it.
+- Case 1 takes away one kite (crossing, edge end, corner, edge start). Seen along either piece, its far points are the crossing, at h·tan(θ/2), and the other edge's end, at h·sin θ; so it lies inside both rectangles. Case 2 takes away the half of the kite next to the corner, which reaches back h·sin θ: inside both again.
+- Take a point covered by r rectangles. Each cut over it belongs to a corner between two of those r. On an open path r pieces have at most r − 1 corners between them, so at least one layer is left. On a closed path there can be r cuts only if the point is in the cut of every corner; one piece as long as its two reaches together excludes that, and so does one corner in case 3.
 
-"Half" matters: a closed triangle with sides only just as long as each corner alone needs would lose its centre. A model run over 3,686 random polylines, open and closed, all three joins, changed no covered area [C].
+Without the closing rule a closed triangle with sides 0.9 of the stroke's width loses its centre [C]. A model run over 1,500 random polylines, open and closed, with all three joins and many short pieces, changed no covered area; without the closing rule 19 of them had holes [C]. The argument is for the non-zero rule, which every stroke uses; under even-odd it does not hold. It is for paths of straight pieces; where a path also has curves, a curved strip counts as a part only if the curve is no tighter than h, so test 1 includes such paths [I].
 
-**Outer side.** Where a miter is drawn between two such straight pieces, its tip replaces three points in a line. That saves two edges more and rounds slanted edges once instead of twice.
+**Details.**
+- *Outer side.* Where case 1 meets a miter, the tip replaces three points in a line. That saves two edges more and rounds a slanted edge once instead of twice.
+- *Closing a path.* The last corner is known only at the end, and then moves the first point already written on both contours: to the crossing on the inner one, to the miter's tip on the outer.
+- *Very small turns.* Below kurbo's threshold (sine of the turn under twice the tolerance over the width) no join is made, as now: the edge misses its true place by at most the tolerance, and nothing overlaps.
 
 **What still overlaps:**
 
 | Case | Result |
 |---|---|
-| A piece shorter than the condition: sharp corners (a turn of 170° asks for 11 widths), small zigzags, a dash that ends near a corner | the loop stays, as today |
+| Pieces too short for case 1: sharp corners (a turn of 170° asks for 5.7 widths), small zigzags, a dash that ends near a corner | a loop stays; in case 3 it can be larger than kurbo's |
 | A stroke that crosses or touches itself | stays: up to 62 levels over at a right-angled crossing, 114 at 15° [C]. The star of `in-use.svg` falls from 40 pixels more than 1 level over, the worst by 82, to 22 with a worst of 59, all at crossings [C] |
 | Round or square caps of neighbouring dashes that meet | stays |
 | A curve tighter than half the width | kurbo's inner edge folds over itself; stays |
-| Round and bevel joins | mended as miters are: the inner side does not depend on the join |
 
 ### 3. Corners beside curves (step s2)
 
-The Tiger has 309 real corners; 3 lie between straight pieces [C]. So section 2 alone does nothing for it.
+**Until s2 a corner with a curve on either side is made exactly as kurbo makes it**, its fault beside a short piece included. The Tiger has 309 real corners, 3 of them between straight pieces [C], so s1 alone does nothing for it.
 
-Here the crossing of the two inner edges is found numerically: a line against a curve by kurbo's `intersect_line`, two curves by following both edges in short steps. The one nearest the corner is used, if it lies in the nearer half of each edge; otherwise the corner stays as kurbo makes it, or goes through the corner point if a piece is short. There is no proof here that the covered shape is kept. In the model it was, on all 52 Tiger strokes (largest change 0.3 levels, the model's own error), and the pixels over by more than 1 level fell from 525 to 156 [C].
+In s2 the crossing of the two inner edges is found numerically: a line against a curve by kurbo's `intersect_line`, two curves by following both edges in short steps. The one nearest the corner is used, if it lies in the nearer half of each edge; otherwise the corner stays kurbo's. There is no proof here that the covered shape is kept. In the model it was, on all 52 Tiger strokes (largest change 0.3 levels, the model's own error), and the pixels over by more than 1 level fell from 525 to 156 [C].
 
 **Stop:** if any corpus, Tiger or random outline loses or gains covered area beyond the stroker's tolerance, s2 is dropped and s1 stands alone.
 
 ### 4. Where it lives
 
-A new crate, `crates/stroke` (`shapeland-stroke`), depending on kurbo alone: a path, a style, dashes and a tolerance in; an outline for the non-zero rule out. It has its own joins and caps, kurbo's public `offset_cubic` for curves and `kurbo::dash`, and takes over the dots from `corpus.rs`. kurbo's join code is private, and repairing its output after the fact would mean guessing which points were a corner. `stroke_item` calls it; so will Shapeland's scene graph when it has strokes.
+**One module of the test kit, `spinext-testkit/src/stroke.rs`, that uses kurbo and nothing else of ours, so that it can move out unchanged when Shapeland draws strokes.** design/003 rules that no Spinext crate depends on a Shapeland crate, so a crate under `crates/` could not serve the test kit, today its only user. A crate of its own, `spinext/crates/spinext-stroke`, is the alternative: tidier, for one caller.
+
+A path, a style, dashes and a tolerance go in; an outline for the non-zero rule comes out. It has its own joins and caps, kurbo's public `offset_cubic` for curves and `kurbo::dash`, and takes over the dots from `corpus.rs`. kurbo's join code is private, and repairing its output afterwards would mean guessing which points were a corner. Where kurbo's code is adapted its copyright notice stays; the licences are the same as ours.
 
 ### 5. What changes, and when
 
 **Not before rule I's merge (design/034, step r5)**: its goldens were checked on the condition that only pixels a slanted edge enters may change. Nor between two halves of a judged comparison, since the Tiger's edges change with s2.
 
+**Pixels change along slanted edges too, not only at corners.** Moving an edge's end changes how R20 rounds it, and so the whole edge by a hair: 5 to 7 levels at worst in two models [C], and at most 16 by geometry. Such an edge is as close to its true place as before.
+
 | Protected file | Expected change |
 |---|---|
-| `goldens.txt`, `goldens-flat.txt` | about 660 of 729 scenes each, nearly all at the frame's four corners only [I] |
+| `goldens.txt`, `goldens-flat.txt` | about 660 of 729 scenes each, most at the frame's four corners only [I] |
 | `goldens/images/` | the 12 corpus pictures of 19 [I] |
+| `corpus-exceptions.txt` | `M-A-trimmed.svg` (D-162) should pass, 83 less 4 being 79 of 80, and leave. `M-A-s.svg` had 82 on today's rule and may leave too; its count on rule I is not known here. Group K stays: 84 of 80 allowed, on today's rule. The others are known after the run |
+| `spinext-testkit/tests/compare.rs` | its literal list of the exceptions |
+| `spinext-timing/tests/demo_second_checked.rs` | already with s1, since two of its strokes have straight corners: the 14 frame hashes, the segment counts (298, 547) and the byte counts (2424, 4416, 6840) |
 | `goldens-images.txt`, fixtures, `SPEC.md`, `COUNTERS.md` | none |
-| `corpus-exceptions.txt` | `M-A-trimmed.svg` (D-162) should pass, 83 less 4 being 79 of 80, and leave. `M-A-s.svg` had 82 on today's rule and may leave too; its count on rule I is not known here. `M-C.svg` and `invalid-transform.svg` go from exactly 80 to 76. Group K stays: 84 of 80 allowed, on today's rule. The others are known after the run |
-| `spinext-timing/tests/demo_second_checked.rs` | its 14 frame hashes, if s2 lands |
 
-An exception that is no longer needed fails the check, so the list must be edited; the final list goes to the owner before the merge.
+`M-C.svg` and `invalid-transform.svg` leave the exceptions with rule I, at exactly 80 of 80; this change takes them to 76. An exception that is no longer needed fails the check, so the list must be edited. As in design/034, the tests of every crate run on the changed tree, any further failing file joins the list, and the final list goes to the owner before the merge.
 
 | Step | Does | Must pass |
 |---|---|---|
-| s1 | The crate; straight corners; `stroke_item` moved over | "Testing plan", 1 to 4 |
+| s1 | The module; straight corners; `stroke_item` moved over; the largest change along slanted edges measured | "Testing plan", 1 to 4 |
 | s2 | Corners beside curves | the same, and section 3's stop |
 | s3 | Goldens and exceptions once, for whatever of s1 and s2 stands; the full check | 5 and 6; the owner's word on the list |
 
@@ -139,18 +153,18 @@ An exception that is no longer needed fails the check, so the list must be edite
 
 ## Portability notes
 
-The crate is core-portable: geometry only, no graphics dependency, no prototype-only feature. It works above the renderer boundary, so Forma stays unmodified and gets the same outlines; whether Forma's coverage has the same fault is unchecked.
+The module is core-portable: geometry only, no graphics dependency, no prototype-only feature. It works above the renderer boundary, so Forma stays unmodified and gets the same outlines; whether Forma's coverage has the same fault is unchecked.
 
 ## Testing plan
 
-1. **The covered shape is kept.** Over random polylines (open, closed, every join and cap, pieces from far shorter than the width to far longer), the exact area per pixel equals that of the outline whose corners all go through the corner point, by the existing exact-area oracle. Hand cases: the triangle of section 2; the short piece of "The fault".
-2. **R36's condition holds**: a stroke whose corners all qualify, and which does not cross itself, has winding 0 or 1 everywhere.
-3. **Pixels**: the frame's corner gives 191 on `cpu`; a frame has 8 edges.
-4. **Nothing else moves**: an outline with no qualifying corner and no short piece equals kurbo's, bit for bit.
-5. **Goldens**: every changed pixel lies near an inner corner, a miter or a short piece, and is nearer the exact area than before or within R36's bound.
+1. **The covered shape is kept.** Over random polylines (open, closed, every join and cap, pieces from far shorter than the width to far longer), the exact area per pixel equals that of the outline whose straight corners all go through the corner point, by the existing exact-area oracle; the same over paths that mix lines and curves. Hand cases: the triangle of section 2; the short piece of "The fault"; round join, width 1, a right angle at (1, 1), an end piece 0.9 long: 178, where kurbo's outline gives 210.
+2. **R36's condition holds**: a stroke whose corners all take case 1, and whose strands do not overlap, has winding 0 or 1 everywhere.
+3. **Pixels**: the frame's corner gives 191 on `cpu`; a frame has 8 edges; both contours of a closed path start at the moved point.
+4. **Nothing else moves**: an outline whose corners are all beside curves, or below kurbo's threshold, equals kurbo's bit for bit (in s1).
+5. **Goldens**: every changed pixel is near a corner between straight pieces, or is entered by a slanted edge that ends at one. The latter change by at most a stated number of levels, set from s1's measurement and never above 16 plus the rule's own rounding. The former are nearer the exact area than before or within R36's bound; any that are neither are listed for the owner.
 6. **Corpus**: no file that passes today fails; exceptions only leave.
 
-Faults the tests must catch: the length condition dropped, or without its "half"; the crossing on the outer side; the straight cut kept beside a short piece.
+Faults the tests must catch: either length condition dropped or halved; sin θ left out of the first; the closing rule dropped; the crossing on the outer side; the first point of a closed contour not moved.
 
 ## Alternatives considered
 
@@ -171,9 +185,9 @@ So our text scenes are right, and text in such a font would be slightly too heav
 
 **Q1. Which remedy?** (a) Our own inner corners (pick): mends the frame and every ordinary corner cheaply, for all renderers; crossings stay wrong. (b) General removal now: also mends crossings and fonts; three times the code, and curves become polygons. (c) A new coverage rule: replaces what was just approved. (d) Leave it.
 
-**Q2. Corners beside curves?** (a) Yes, as step s2 with its stop (pick): without it the Tiger does not improve. (b) Straight corners only: proven throughout, 100 to 150 lines less [I].
+**Q2. Corners beside curves?** (a) Yes, as step s2 with its stop (pick): without it the Tiger does not improve. (b) Straight corners only: proven for paths of straight pieces, 100 to 150 lines less [I].
 
-**Q3. Where does it live?** (a) `crates/stroke` (pick). (b) Inside the test kit: less to set up, moved when Shapeland gets strokes. (c) A change to kurbo, waiting for its release.
+**Q3. Where does it live?** (a) A module of the test kit that needs kurbo alone, moved out when Shapeland draws strokes (pick). (b) A crate of its own, `spinext/crates/spinext-stroke`. (c) A change to kurbo, waiting for its release.
 
 **Q4. When?** (a) After r5, s1 and s2 landing together, goldens made once (pick). (b) s1 alone first: the frame is right sooner, about 660 goldens change twice.
 
@@ -185,5 +199,5 @@ So our text scenes are right, and text in such a font would be slightly too heav
 
 ## Not known
 
-- kurbo and our renderers were not run for this document; every [C] pixel figure is from the model, which left out R20's rounding and the 1/16 px flattening. It gives the star's worst pixel as 82 and the frame's as 255, as the corpus study measured.
+- kurbo and our renderers were not run for this document; every [C] pixel figure is from the model, which left out the 1/16 px flattening and, except for the slanted edges of section 5, R20's rounding. It gives the star's worst pixel as 82 and the frame's as 255, as the corpus study measured.
 - How often curved corners fail section 3's test in other drawings.
