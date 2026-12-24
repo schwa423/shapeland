@@ -419,3 +419,11 @@ item when he has gone over it. He may undo any of them.
       (about 1.5 MB on Paris) removes practically all of its extra
       preparation, from smoke times about 5.3 ms at 1280x800 and 2.2 at
       2048. **Pick: that one; to be decided.**
+- [ ] **Gradients, step p2: a very far gradient keeps its edge colour.**
+      Section 5 of design/029 says that a map with a number past its limit
+      becomes one colour, that of the source's middle. The builder found a
+      better answer for the two offsets (C, F): held at the limit, every
+      pixel on screen still reads the correct edge colour, for example a
+      short gradient scrolled 200,000 pixels away. The other limits work as
+      designed. Taken on the side branch; it is part of what the rule text
+      shows before any merge.
