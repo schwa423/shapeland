@@ -842,10 +842,10 @@ pub(crate) fn encode_flat_items(
 // ------------------------------------------------------------- hooks
 
 /// Guard words past each hook buffer's used length.
-const GUARD_WORDS: usize = 64;
+pub(crate) const GUARD_WORDS: usize = 64;
 
 /// The guard words' value.
-const GUARD: u32 = 0x5AFE_6A4D;
+pub(crate) const GUARD: u32 = 0x5AFE_6A4D;
 
 /// The stride of the hooks' counts rows, in words: `TABLE_ALIGN` bytes.
 const RC_STRIDE: usize = TABLE_ALIGN / 4;

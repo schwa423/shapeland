@@ -79,14 +79,16 @@
 // merge key's index below RasterParams::values_cap), an entry's rows
 // (RasterParams::rows_cap), and a batch's entries (BatchParams::pieces_cap).
 // The clamps also keep in range the indices each clamped loop takes from
-// its own counter. A batch's key writes and key count are clamped to its
-// piece bound too (BatchParams::pieces_cap: `walk()`'s `cap`, `batch_emit()`
-// and `batch_heads()`), since a flat chain's bounds are derived rather than
-// walked (design/017); `batch_emit()` sets bit 0 of RC_OVERFLOW when it
-// clamps. Indices taken from other words a kernel wrote (the
-// pool's `entry_end`, a fill index from `entry_fill` or a key, a scan
-// position) are not clamped: a wrong count upstream can make them access
-// past a buffer. On valid data each clamp returns the count unchanged.
+// its own counter. The key writes and the key count are clamped to the
+// piece bound too: a batch's (BatchParams::pieces_cap: `walk()`'s `cap`,
+// `batch_emit()` and `batch_heads()`), since a flat chain's bounds are
+// derived rather than walked (design/017), and a fill's or a chunk's
+// (RasterParams::keys_cap: `raster_emit()`); `batch_emit()` and
+// `raster_emit()` set bit 0 of RC_OVERFLOW when they clamp. Indices taken
+// from other words a kernel wrote (the pool's `entry_end`, a fill index
+// from `entry_fill` or a key, a scan position) are not clamped: a wrong
+// count upstream can make them access past a buffer. On valid data each
+// clamp returns the count unchanged.
 // The three scan kernels use RASTER_THREADS words (1 KB) of threadgroup
 // memory; the others use none.
 
@@ -365,10 +367,10 @@ static inline uint walk(Segment s, BatchItem item, bool emit, device ulong* keys
     }
     RowCuts cuts;
     if (major_y) {
-        cuts = {q, r, s_u * dv, u, d};
+        cuts = RowCuts{q, r, s_u * dv, u, d};
     } else {
         // The sign of dv moved to the numerator.
-        cuts = {u, -s_v * s_u * r, s_v * du, q, abs(dv)};
+        cuts = RowCuts{u, -s_v * s_u * r, s_v * du, q, abs(dv)};
     }
     // Columns times `sx` grow in travel order: the run's first and last,
     // and the column line that ends it. No limit where the axis is y.
@@ -462,11 +464,8 @@ static inline uint walk_any(Segment s, BatchItem item, bool emit, device ulong* 
 // The packing of design/006's per-fill pieces.
 constant KeyPack PLAIN = {false, 0ul, 0, 0, 0u, 0u, 0u, 0u};
 
-// `walk()`'s cap for the per-fill kernels, whose keys their own bound
-// sizes: no key write skipped below 2^32 - 1.
-constant uint NO_CAP = 0xffffffffu;
-
-// Count: one thread per cell run writes its number of pieces.
+// Count: one thread per cell run writes its number of pieces, and no key
+// (the cap is 0).
 kernel void raster_count(device const Segment* segments [[buffer(0)]],
                          device const BatchItem* items [[buffer(1)]],
                          device const uint* rc [[buffer(2)]],
@@ -477,22 +476,32 @@ kernel void raster_count(device const Segment* segments [[buffer(0)]],
     }
     KeyPack k = PLAIN;
     BatchItem item = items[gid];
-    counts[gid] = walk_any(segments[item.segment], item, false, nullptr, 0u, k, NO_CAP);
+    counts[gid] = walk_any(segments[item.segment], item, false, nullptr, 0u, k, 0u);
 }
 
-// Emit: one thread per cell run writes its pieces from its position.
+// Emit: one thread per cell run writes its pieces from its position, each
+// key at or past the reduce's key bound `keys_cap` (the keys reserved)
+// skipped. Thread 0 clamps the key count RC_KEYS to `keys_cap`, which no
+// thread of this dispatch reads, and sets bit 0 of RC_OVERFLOW when it
+// clamps, as `batch_emit()` does; on a count within the bound it writes
+// nothing.
 kernel void raster_emit(device const Segment* segments [[buffer(0)]],
                         device const BatchItem* items [[buffer(1)]],
-                        device const uint* rc [[buffer(2)]],
+                        device uint* rc [[buffer(2)]],
                         device const uint* positions [[buffer(3)]],
                         device ulong* keys [[buffer(4)]],
+                        constant RasterParams& p [[buffer(5)]],
                         uint gid [[thread_position_in_grid]]) {
+    if (gid == 0u && rc[RC_KEYS] > p.keys_cap) {
+        rc[RC_KEYS] = p.keys_cap;
+        rc[RC_OVERFLOW] |= 1u;
+    }
     if (gid >= rc[RC_ITEMS]) {
         return;
     }
     KeyPack k = PLAIN;
     BatchItem item = items[gid];
-    walk_any(segments[item.segment], item, true, keys, positions[gid], k, NO_CAP);
+    walk_any(segments[item.segment], item, true, keys, positions[gid], k, p.keys_cap);
 }
 
 // ---------------------------------------------------------------- scan
