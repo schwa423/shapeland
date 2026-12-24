@@ -23,6 +23,7 @@ pub mod batch;
 pub mod composite;
 pub mod flat;
 pub mod image;
+pub mod outside;
 pub mod packed;
 pub mod place;
 pub mod pool;

@@ -29,6 +29,7 @@ pub mod flat_renderer;
 mod float;
 pub mod frame;
 pub mod image;
+pub mod latch;
 pub mod layout;
 pub mod limits;
 pub mod path;
