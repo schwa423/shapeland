@@ -26,6 +26,12 @@
 //! display link and waits for the next event. The window title carries
 //! the readout, at most four times a second.
 //!
+//! A frame in which a command buffer of `metal` ended in error is not
+//! presented, so the last picture stays; the renderer recovers and the next
+//! display update draws everything again (design/030, section 2). After a
+//! second failure within [`TOO_SOON`] nothing more is drawn until a
+//! renderer key makes a new renderer.
+//!
 //! The scene `meadow` ([`crate::meadow`]) plays by itself: every display
 //! update draws the frame of the time it is shown at, on whichever
 //! renderer, from rasters of its own rather than the stage's. Space
@@ -100,6 +106,10 @@ const TITLE_EVERY: Duration = Duration::from_millis(250);
 /// How long the render thread waits for a display update before it
 /// checks its channel again.
 const UPDATE_LIMIT: Duration = Duration::from_secs(1);
+
+/// Two failures of the GPU no further apart than this: the demo stops
+/// drawing (design/030's advice, "within a second or so").
+const TOO_SOON: Duration = Duration::from_secs(1);
 
 /// The render thread's events for the main thread.
 #[derive(Debug)]
@@ -295,7 +305,8 @@ impl ApplicationHandler<AppEvent> for App {
 /// The title's throttle: a new title goes out at once if the last went
 /// out at least [`TITLE_EVERY`] ago, else when that time has passed.
 struct Titles {
-    proxy: EventLoopProxy<AppEvent>,
+    /// Shows a title.
+    show: Box<dyn Fn(String)>,
     pace: Pace,
 }
 
@@ -329,7 +340,7 @@ impl Titles {
     /// Sends the pending title if it is due (or `now`).
     fn flush(&mut self, now: bool) {
         if let Some(t) = self.pace.take(Instant::now(), now) {
-            let _ = self.proxy.send_event(AppEvent::Title(t));
+            (self.show)(t);
         }
     }
 
@@ -611,14 +622,34 @@ struct Shown {
     content: Content,
 }
 
+/// What draws a frame: given the presenter and the buffer that holds the
+/// frame's pixels, brings them to the screen.
+type Present<'a> = &'a mut dyn FnMut(&Presenter, &Buffer) -> Result<(), String>;
+
+/// The failures of the GPU, for when to stop trying.
+#[derive(Debug, Default)]
+struct Failures {
+    last: Option<Instant>,
+    /// Whether the last came too soon after the one before: nothing is
+    /// drawn any more on this renderer.
+    gave_up: bool,
+}
+
+impl Failures {
+    /// Notes a failure at `at`; whether to go on.
+    fn note(&mut self, at: Instant) -> bool {
+        let is_soon = |last| at.duration_since(last) <= TOO_SOON;
+        self.gave_up |= self.last.replace(at).is_some_and(is_soon);
+        !self.gave_up
+    }
+}
+
 /// The render thread's state.
 struct Render {
     stage: Stage,
     presenter: Presenter,
     shared: Shared,
     target: Target,
-    link: DisplayLink,
-    paused: bool,
     size: (u32, u32),
     tile: TileSize,
     shown_scene: Shown,
@@ -636,6 +667,7 @@ struct Render {
     /// The missing or different file of the scene asked for at start: in
     /// the title until another scene is shown.
     notice: Option<String>,
+    failures: Failures,
 }
 
 /// The scene of `keyed` on a surface of `size`, with its home view: a
@@ -682,17 +714,64 @@ fn freedom_of(keyed: &KeyedScene) -> Freedom {
 }
 
 impl Render {
+    /// The state before the first frame of `job`, on `device`, the layer's;
+    /// titles go to `show`.
+    fn new(job: Job, device: &Device, show: Box<dyn Fn(String)>) -> Result<Render, String> {
+        let size = job.size;
+        let mut stage = Stage::with_preparation(RendererKind::Metal, job.preparation)?;
+        // design/018 section 2 (a): the window keeps the level it leaves.
+        stage.set_levels_kept(2);
+        let presenter = Presenter::new(device, size.0, size.1)?;
+        if let DemoRenderer::Metal(r) = stage.renderer()
+            && !presenter.is_on(r.device())
+        {
+            return Err("the layer's device is not the renderer's device (seam H2)".into());
+        }
+        let shared = Shared::new(device, size)?;
+        let (content, home) = load_keyed(job.scene, job.text.as_deref(), size)?;
+        Ok(Render {
+            stage,
+            presenter,
+            shared,
+            target: Target::new(SurfaceSize::new(size.0, size.1)),
+            size,
+            tile: TILE,
+            shown_scene: Shown {
+                keyed: job.scene,
+                content,
+            },
+            texts: match (job.scene.source, job.text) {
+                (Source::Bench(b), Some(t)) => HashMap::from([(b.name, t)]),
+                _ => HashMap::new(),
+            },
+            controller: Controller::with_freedom(home, size, freedom_of(job.scene)),
+            shown: None,
+            retile: false,
+            readout: Readout {
+                scene: job.scene.name.to_string(),
+                renderer: RendererKind::Metal.name().to_string(),
+                tile: TILE.pixels(),
+                error: job.error.clone(),
+                ..Readout::default()
+            },
+            notice: job.error,
+            failures: Failures::default(),
+            titles: Titles {
+                show,
+                pace: Pace::default(),
+            },
+        })
+    }
+
+    /// Whether there is a frame to draw.
+    fn is_dirty(&self) -> bool {
+        self.shown != Some(self.controller.view) || self.retile || self.moving()
+    }
+
     fn title(&mut self) {
         let home = *self.controller.home();
         self.readout.set_view(&self.controller.view, &home);
         self.titles.set(self.readout.title());
-    }
-
-    fn pause(&mut self, paused: bool) {
-        if self.paused != paused {
-            self.link.set_paused(paused);
-            self.paused = paused;
-        }
     }
 
     fn error(&mut self, e: String) {
@@ -748,6 +827,7 @@ impl Render {
             self.error(format!("renderer {}: {e}", kind.name()));
             return;
         }
+        self.failures = Failures::default();
         // Its rasters went with the renderer.
         if let Content::Playing(p) = &mut self.shown_scene.content {
             p.player = None;
@@ -860,14 +940,15 @@ impl Render {
     /// Whether every display update draws another frame.
     fn moving(&self) -> bool {
         match &self.shown_scene.content {
+            _ if self.failures.gave_up => false,
             Content::Scene(_) => self.controller.spinning(),
             Content::Playing(p) => !p.is_lost && (p.is_owed || p.is_moving()),
         }
     }
 
-    /// Draws the frame of `update`'s time, of a scene that plays by itself,
-    /// to its drawable.
-    fn playing_frame(&mut self, update: &crate::window::link::Update) {
+    /// Draws the frame of the time `shown_at`, host seconds, of a scene that
+    /// plays by itself, and presents it.
+    fn playing_frame(&mut self, shown_at: f64, present: Present<'_>) {
         let Content::Playing(playing) = &mut self.shown_scene.content else {
             return;
         };
@@ -887,7 +968,7 @@ impl Render {
             (false, true) => FrameKind::TransformChange,
         });
         let source = self.shown_scene.keyed.source;
-        let f = playing.at(update.presentation_s);
+        let f = playing.at(shown_at);
         let stop = playing.stop.unwrap_or_default();
         let size = SurfaceSize::new(self.size.0, self.size.1);
         let tile = self.tile;
@@ -907,9 +988,7 @@ impl Render {
                     player.draw(stage, f, stop, tile, &mut self.target)?;
                     self.readout.cpu_ms = t0.elapsed().as_secs_f64() * 1e3;
                     self.shared.write(self.target.as_bytes())?;
-                    let buffer = &self.shared.buffer;
-                    self.presenter.present(&update.drawable, buffer, false)?;
-                    return Ok(());
+                    return present(&self.presenter, &self.shared.buffer);
                 }
                 let frame = player.build(stage, f, stop)?;
                 let DemoRenderer::Metal(r) = &mut *stage else {
@@ -918,15 +997,13 @@ impl Render {
                 let token = r
                     .render_in_place(frame, tile, &frame.damage)
                     .map_err(|e| format!("render: {e:?}"))?;
-                token.wait();
+                token.try_wait().map_err(|e| format!("render: {e}"))?;
                 self.readout.cpu_ms = t0.elapsed().as_secs_f64() * 1e3;
                 let times = r.take_render_times();
                 let renders: f64 = times.iter().map(|t| t.gpu_seconds).sum();
                 let passes = player.pass_seconds()?;
                 gpu_ms = (!times.is_empty()).then_some((renders + passes) * 1e3);
-                let buffer = r.in_place_buffer(&token);
-                self.presenter.present(&update.drawable, buffer, false)?;
-                Ok(())
+                present(&self.presenter, r.in_place_buffer(&token))
             })();
             if shown.is_err() {
                 player.start_over(stage);
@@ -942,12 +1019,59 @@ impl Render {
         self.readout.error = presented.err().or_else(|| self.notice.clone());
     }
 
-    /// Draws the controller's view to `update`'s drawable, if it or the
-    /// tile size differs from the last frame's.
-    fn frame(&mut self, update: &crate::window::link::Update) {
-        if matches!(self.shown_scene.content, Content::Playing(_)) {
-            return self.playing_frame(update);
+    /// Draws and presents the frame of a display update shown at `shown_at`,
+    /// host seconds, if there is one to draw; `now` is the time at which it
+    /// is drawn. After a failure of the GPU the next one is a full redraw.
+    fn frame(&mut self, shown_at: f64, now: Instant, present: Present<'_>) {
+        if self.failures.gave_up {
+            // Its error is shown.
+            self.shown = Some(self.controller.view);
+            self.retile = false;
+            return;
         }
+        match self.shown_scene.content {
+            Content::Playing(_) => self.playing_frame(shown_at, present),
+            Content::Scene(_) => self.scene_frame(present),
+        }
+        self.recover(now);
+    }
+
+    /// After a frame drawn at `now`: if a command buffer of the renderer
+    /// ended in error, the renderer is made as new, all that the scene held
+    /// on it is forgotten, and the next frame is owed whole; or the demo
+    /// gives up.
+    fn recover(&mut self, now: Instant) {
+        let DemoRenderer::Metal(r) = self.stage.renderer() else {
+            return;
+        };
+        let Some(failure) = r.failure() else {
+            return;
+        };
+        let mut e = format!("the GPU failed: {}", failure.error);
+        if self.failures.note(now) {
+            // Its rasters and images go with the recovery.
+            if let Content::Playing(p) = &mut self.shown_scene.content {
+                p.player = None;
+                p.is_lost = false;
+            }
+            match self.stage.recover() {
+                Ok(()) => self.shown = None,
+                Err(e2) => {
+                    e = format!("{e}; {e2}");
+                    self.failures.gave_up = true;
+                }
+            }
+        }
+        if self.failures.gave_up {
+            e += " (stopped; m, s or c starts again)";
+        }
+        eprintln!("spinext-timing demo: {e}");
+        self.error(e);
+    }
+
+    /// Draws and presents the controller's view, if it or the tile size
+    /// differs from the last frame's.
+    fn scene_frame(&mut self, present: Present<'_>) {
         self.stroke_level();
         let view = self.controller.view;
         let kind = match (frame_kind(self.shown.as_ref(), &view), self.retile) {
@@ -987,12 +1111,10 @@ impl Render {
                     return;
                 }
             };
-            token.wait();
+            let waited = token.try_wait().map_err(|e| format!("render: {e}"));
             let cpu_ms = t0.elapsed().as_secs_f64() * 1e3;
             let times = r.take_render_times();
-            let present =
-                self.presenter
-                    .present(&update.drawable, r.in_place_buffer(&token), false);
+            let present = waited.and_then(|()| present(&self.presenter, r.in_place_buffer(&token)));
             drop(token);
             let released = self.stage.release(&built.stale);
             self.readout.cpu_ms = cpu_ms;
@@ -1009,11 +1131,11 @@ impl Render {
                     Err(e) => return self.error(e),
                 };
             self.readout.cpu_ms = t0.elapsed().as_secs_f64() * 1e3;
-            let present = self.shared.write(self.target.as_bytes()).and_then(|()| {
-                self.presenter
-                    .present(&update.drawable, &self.shared.buffer, false)
-            });
-            (present.map(|_| ()), None, built)
+            let present = self
+                .shared
+                .write(self.target.as_bytes())
+                .and_then(|()| present(&self.presenter, &self.shared.buffer));
+            (present, None, built)
         };
         self.readout.kind = Some(kind);
         self.readout.prepared = built.prepared;
@@ -1035,59 +1157,24 @@ fn render_main(
 ) -> Result<(), String> {
     let _done = DoneOnDrop(proxy.clone());
     let layer = layer.0;
-    let size = job.size;
-    let mut stage = Stage::with_preparation(RendererKind::Metal, job.preparation)?;
-    // design/018 section 2 (a): the window keeps the level it leaves.
-    stage.set_levels_kept(2);
     let layer_device = layer.device().ok_or("the layer has no device")?;
-    let presenter = Presenter::new(&layer_device, size.0, size.1)?;
-    if let DemoRenderer::Metal(r) = stage.renderer()
-        && !presenter.is_on(r.device())
-    {
-        return Err("the layer's device is not the renderer's device (seam H2)".into());
-    }
-    let shared = Shared::new(&layer_device, size)?;
+    let show = Box::new(move |title| {
+        let _ = proxy.send_event(AppEvent::Title(title));
+    });
+    let mut s = Render::new(job, &layer_device, show)?;
     let link = DisplayLink::new(&layer, PREFERRED_HZ);
-    let (content, home) = load_keyed(job.scene, job.text.as_deref(), size)?;
-    let mut s = Render {
-        stage,
-        presenter,
-        shared,
-        target: Target::new(SurfaceSize::new(size.0, size.1)),
-        link,
-        paused: true,
-        size,
-        tile: TILE,
-        shown_scene: Shown {
-            keyed: job.scene,
-            content,
-        },
-        texts: match (job.scene.source, job.text) {
-            (Source::Bench(b), Some(t)) => HashMap::from([(b.name, t)]),
-            _ => HashMap::new(),
-        },
-        controller: Controller::with_freedom(home, size, freedom_of(job.scene)),
-        shown: None,
-        retile: false,
-        readout: Readout {
-            scene: job.scene.name.to_string(),
-            renderer: RendererKind::Metal.name().to_string(),
-            tile: TILE.pixels(),
-            error: job.error.clone(),
-            ..Readout::default()
-        },
-        notice: job.error,
-        titles: Titles {
-            proxy,
-            pace: Pace::default(),
-        },
+    let mut is_paused = true;
+    let mut pause = |paused| {
+        if is_paused != paused {
+            link.set_paused(paused);
+            is_paused = paused;
+        }
     };
     s.title();
     loop {
-        let dirty = s.shown != Some(s.controller.view) || s.retile || s.moving();
-        if !dirty {
+        if !s.is_dirty() {
             // Idle: no display updates; wait for an event (or the title).
-            s.pause(true);
+            pause(true);
             let event = match s.titles.wait() {
                 Some(d) => rx.recv_timeout(d),
                 None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
@@ -1103,8 +1190,8 @@ fn render_main(
             s.title();
             continue;
         }
-        s.pause(false);
-        let update = match s.link.next(UPDATE_LIMIT) {
+        pause(false);
+        let update = match link.next(UPDATE_LIMIT) {
             Ok(u) => u,
             Err(e) => {
                 s.readout.error = Some(e);
@@ -1119,7 +1206,9 @@ fn render_main(
             return Ok(());
         }
         s.controller.tick();
-        s.frame(&update);
+        s.frame(update.presentation_s, Instant::now(), &mut |on, pixels| {
+            on.present(&update.drawable, pixels, false).map(|_| ())
+        });
         s.title();
     }
 }
@@ -1247,5 +1336,184 @@ mod tests {
         let end = start + Duration::from_millis(2100);
         assert_eq!(pace.take(end, false).as_deref(), Some("239"));
         assert_eq!(pace.take(end, true), None, "nothing new");
+    }
+
+    /// Failures more than a second apart are each recovered from; one that
+    /// comes sooner ends it, for good.
+    ///
+    /// Catches: a time kept from the first failure and not the last; a
+    /// third failure that starts it again.
+    #[test]
+    fn a_second_failure_too_soon() {
+        let start = Instant::now();
+        let mut failures = Failures::default();
+        let mut note = |ms| failures.note(start + Duration::from_millis(ms));
+        assert_eq!([0, 1001, 2002].map(&mut note), [true; 3]);
+        assert_eq!([3002, 9000].map(&mut note), [false; 2]);
+        assert!(failures.gave_up);
+    }
+
+    /// The scene `name` in the demo, without a window; `None` unless the
+    /// GPU may be used.
+    fn demo(name: &str) -> Option<Render> {
+        if std::env::var_os("SPINEXT_REQUIRE_METAL").is_none() {
+            println!("SKIPPED: demo::window: SPINEXT_REQUIRE_METAL is not set");
+            return None;
+        }
+        let job = Job {
+            scene: scenes::find_keyed(name).expect("a scene"),
+            text: None,
+            error: None,
+            size: (640, 400),
+            preparation: Preparation::Second,
+        };
+        let device = MTLCreateSystemDefaultDevice().expect("a Metal device");
+        Some(Render::new(job, &device, Box::new(|_| ())).expect("the demo"))
+    }
+
+    /// The picture presented for a display update, if one was.
+    fn update(s: &mut Render, shown_at: f64, now: Instant) -> Option<Vec<u8>> {
+        let mut picture = None;
+        s.frame(shown_at, now, &mut |_, pixels| {
+            // SAFETY: a shared buffer that no GPU work writes: the frame's
+            // render has completed.
+            let bytes = unsafe {
+                std::slice::from_raw_parts(pixels.contents().cast::<u8>().as_ptr(), 4 * 640 * 400)
+            };
+            picture = Some(bytes.to_vec());
+            Ok(())
+        });
+        picture
+    }
+
+    /// Asks for the `n`-th command buffer from now to fail, and for a
+    /// recovery to lose what the renderer held.
+    fn fail(s: &mut Render, n: u64) {
+        let DemoRenderer::Metal(r) = s.stage.renderer() else {
+            panic!("the demo is not on metal");
+        };
+        r.fail_commit(n);
+        r.lose_at_recovery(true);
+    }
+
+    /// Another view of a scene that has one, whose fills are made again.
+    fn zoom(s: &mut Render) {
+        s.apply(Event::Input(Input::Pinch { delta: 0.3 }));
+    }
+
+    /// What a demo with nothing before it draws of `s`'s last frame.
+    fn anew(name: &str, s: &Render, now: Instant) -> Vec<u8> {
+        let mut new = demo(name).expect("the GPU is in use");
+        new.controller.view = s.controller.view;
+        if let (Content::Playing(to), Content::Playing(from)) =
+            (&mut new.shown_scene.content, &s.shown_scene.content)
+        {
+            to.frame = from.frame;
+        }
+        update(&mut new, 7.0, now).expect("nothing fails")
+    }
+
+    /// Each command buffer in turn of a scene's first or second frame ended
+    /// in error: the frame is not presented, one is owed though nothing
+    /// moves, and it and the one after it are those of a demo in which
+    /// nothing failed. GPU, only with `SPINEXT_REQUIRE_METAL=1`.
+    ///
+    /// Catches: a lost frame presented; a panic of a wait; nothing drawn
+    /// until the next input; rasters or images of before used again; the
+    /// scene given up as one that cannot be made.
+    #[test]
+    fn gpu_a_failure_is_drawn_over() {
+        let now = Instant::now();
+        for (name, is_first) in [
+            ("glyph", false),
+            ("glyph", true),
+            ("meadow", false),
+            ("meadow", true),
+            ("cards", false),
+            ("cards", true),
+        ] {
+            let mut failed = 0;
+            for n in 1.. {
+                let what = format!("{name}, first {is_first}, command buffer {n}");
+                let Some(mut s) = demo(name) else {
+                    return;
+                };
+                let mut before = None;
+                if !is_first {
+                    before = update(&mut s, 10.0, now);
+                    assert!(before.is_some(), "{what}: the first frame");
+                    zoom(&mut s);
+                }
+                fail(&mut s, n);
+                if update(&mut s, 10.5, now).is_some() {
+                    // The frame has fewer.
+                    assert_eq!(s.readout.error, None, "{what}");
+                    break;
+                }
+                failed += 1;
+                let error = s.readout.error.clone().unwrap_or_default();
+                assert!(error.starts_with("the GPU failed: "), "{what}: {error}");
+                if let Content::Playing(p) = &mut s.shown_scene.content {
+                    p.toggle();
+                }
+                assert!(s.is_dirty(), "{what}: no frame owed");
+
+                let next = update(&mut s, 11.0, now).expect("a frame after a failure");
+                assert_eq!(s.readout.error, None, "{what}: the next frame");
+                assert!(next == anew(name, &s, now), "{what}: the next frame");
+                assert!(before.as_ref() != Some(&next), "{what}: nothing moved");
+
+                if let Content::Playing(p) = &mut s.shown_scene.content {
+                    p.toggle();
+                }
+                zoom(&mut s);
+                for shown_at in [11.0, 11.25] {
+                    // None at the second time of a scene that stands still.
+                    if let Some(after) = update(&mut s, shown_at, now) {
+                        assert!(after == anew(name, &s, now), "{what}: at {shown_at}");
+                    }
+                }
+            }
+            println!("{name}, first {is_first}: {failed} command buffers failed");
+            assert!(failed > 0, "{name}, first {is_first}: nothing failed");
+        }
+    }
+
+    /// After a second failure within a second nothing is drawn, however the
+    /// scene moves, until a renderer key; that starts from the beginning.
+    /// GPU, only with `SPINEXT_REQUIRE_METAL=1`.
+    ///
+    /// Catches: a demo that fails for ever; one that waits for no event; a
+    /// new renderer that is not tried.
+    #[test]
+    fn gpu_the_demo_gives_up() {
+        for name in ["glyph", "meadow"] {
+            let Some(mut s) = demo(name) else {
+                return;
+            };
+            let start = Instant::now();
+            let at = |ms| start + Duration::from_millis(ms);
+            for ms in [0, 1500] {
+                fail(&mut s, 1);
+                assert_eq!(update(&mut s, 1.0, at(ms)), None);
+                assert!(s.is_dirty(), "{name}: gave up at once");
+                assert!(update(&mut s, 1.0, at(ms)).is_some(), "{name}");
+                zoom(&mut s);
+            }
+            fail(&mut s, 1);
+            assert_eq!(update(&mut s, 1.5, at(2000)), None);
+            let error = s.readout.error.clone().unwrap_or_default();
+            assert!(error.contains("stopped"), "{name}: {error}");
+
+            zoom(&mut s);
+            assert_eq!(update(&mut s, 2.0, at(9000)), None, "{name}: drawn");
+            assert!(!s.is_dirty(), "{name}: not at rest");
+            assert_eq!(s.readout.error, Some(error), "{name}: the error");
+
+            s.command(Command::Renderer(RendererKind::Metal));
+            let again = update(&mut s, 2.0, at(9001)).expect("a new renderer");
+            assert!(again == anew(name, &s, start), "{name}: a new renderer");
+            assert_eq!(s.readout.error, None);
+        }
     }
 }
