@@ -1333,3 +1333,4 @@ them are in the log below (search for "S2").
 - 2026-12-24 14:56 PST: p4 and p5 (gradients in `simd` and Metal) read by a second agent: no must-fix, 150,000 random maps modelled agree with the rules' text; four should-fix points with the builder.
 - 2026-12-24 15:00 PST: c2 (effects report their cost) written on `spinext-cost2`, not compiled; a second agent reads it and writes tests. One test line beyond the approved list is in the walkthrough.
 - 2026-12-24 15:00 PST: gradients on Metal: the review's points are done (`c4939975`), ready for the first compile and run.
+- 2026-12-24 15:06 PST: the stroking study is done; its probes P1 and P4 are written next on `probe-stroke`.

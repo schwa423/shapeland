@@ -1204,3 +1204,7 @@ section.
   dashes, a width that varies along the stroke, a brush that follows a curve,
   hairlines (perhaps in the renderer). Charter:
   `research/stroking-charter.md`.
+  Studied 2026-12-24 (`research/stroking-findings.md`): lines emitted directly
+  at a level's tolerance, no curve fit; a width-free part kept per path; six
+  questions for Josh, none answered. Probe P1 (edges, time, error against
+  kurbo) comes before a design.
