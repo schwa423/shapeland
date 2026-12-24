@@ -15,7 +15,9 @@
 //! - [`Blurs`]: the effect `Blur` with two kept levels. Which blurs are
 //!   drawn, what is kept of them and what they damage is
 //!   `shapeland-effects`'; here are the images.
+//! - [`Backdrops`]: the effect `BackdropBlur` (step e8), by the same passes.
 
+mod backdrop;
 mod blurs;
 pub mod coverage;
 mod cpu;
@@ -24,7 +26,8 @@ mod geometry;
 mod gpu;
 mod passes;
 
-pub use blurs::{BlurFrame, BlurNode, Blurs, Content, Held, HeldImage};
+pub use backdrop::{BackdropFrame, BackdropNode, BackdropRegion, Backdrops, Beneath};
+pub use blurs::{BlurFrame, BlurNode, Blurs, Content, Held, HeldImage, Made};
 pub use cpu::{CpuPasses, OnCpu};
 pub use geometry::MOST_REACH;
 #[cfg(target_os = "macos")]

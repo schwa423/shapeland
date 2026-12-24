@@ -101,6 +101,8 @@ pub struct Watch {
     pub renders: u64,
     /// Tiles of [`FRAGMENT_TILE`] written, each once a render.
     pub tiles: u64,
+    /// Instances in the fragments rendered.
+    pub fragment_items: u64,
     pub halvings: u64,
     pub blurs: u64,
     pub shadow_passes: u64,
@@ -148,6 +150,7 @@ impl<P: Passes> Passes for Watched<'_, P> {
         }
         self.watch.renders += u64::from(!tiles.is_empty());
         self.watch.tiles += tiles.len() as u64;
+        self.watch.fragment_items += frame.instances.len() as u64;
         self.inner.render_fragment(frame, input)
     }
 

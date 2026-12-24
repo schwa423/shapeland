@@ -25,11 +25,14 @@ pub struct Limits {
 }
 
 impl Limits {
-    /// The values of design/022.
+    /// The values of design/022, with one backdrop region: a quarter of a 4K
+    /// display costs 1.79 ms for its second render alone, and the design
+    /// allows one where that is over 1 ms
+    /// (`research/spinext-backdrop-limit.md`).
     pub const DEFAULT: Self = Self {
         depth: 4,
         effects: 16,
-        backdrops: 4,
+        backdrops: 1,
         display_areas: 6,
         least_sigma: 0.3,
     };

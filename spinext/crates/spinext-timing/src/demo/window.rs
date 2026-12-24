@@ -32,7 +32,8 @@
 //! stops and starts its time; it has no view to move. The scene `cards`
 //! ([`crate::cards`]) plays in the same way; on a target that holds its last
 //! frame it draws only what differs. Its shadows' images and its blurred
-//! panel are made by the passes of `spinext-effects`: on `metal` the GPU's.
+//! and glass panels are made by the passes of `spinext-effects`: on `metal`
+//! the GPU's. Key `a` steps through its animations ([`crate::cards::show`]).
 //!
 //! The demo reads no other process's state and writes no file (D-41).
 
@@ -48,7 +49,7 @@ use objc2_metal::{MTLBuffer, MTLCreateSystemDefaultDevice, MTLDevice, MTLResourc
 use objc2_quartz_core::CAMetalLayer;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use spinext_core::{Frame, SurfaceSize, Target, TileSize};
-use spinext_effects::{CpuPasses, MetalPasses, Passes};
+use spinext_effects::{CpuPasses, Made, MetalPasses, Passes};
 use spinext_metal::metal::{Buffer, Device};
 use spinext_metal::renderer::testing::Hooks;
 use winit::application::ApplicationHandler;
@@ -65,6 +66,7 @@ use super::view::{
     next_tile,
 };
 use crate::cards;
+use crate::cards::show::Stop;
 use crate::meadow::{self, RATE};
 use crate::window::PREFERRED_HZ;
 use crate::window::link::DisplayLink;
@@ -90,7 +92,7 @@ pub fn tile_of(px: u32) -> TileSize {
 enum Event {
     /// The view's input.
     Input(Input),
-    /// A scene, renderer or tile-size key.
+    /// A scene, renderer, tile-size or animation key.
     Command(Command),
 }
 /// The shortest time between two titles.
@@ -294,32 +296,49 @@ impl ApplicationHandler<AppEvent> for App {
 /// out at least [`TITLE_EVERY`] ago, else when that time has passed.
 struct Titles {
     proxy: EventLoopProxy<AppEvent>,
+    pace: Pace,
+}
+
+/// The throttle alone. Of the titles set in between, the last goes out.
+#[derive(Default)]
+struct Pace {
     last: Option<Instant>,
     pending: Option<String>,
 }
 
+impl Pace {
+    /// The pending title if it is due at `at`, or in any case with `now`.
+    fn take(&mut self, at: Instant, now: bool) -> Option<String> {
+        let is_due = |last| at.duration_since(last) >= TITLE_EVERY;
+        let goes_out = now || self.last.is_none_or(is_due);
+        if !goes_out {
+            return None;
+        }
+        let title = self.pending.take()?;
+        self.last = Some(at);
+        Some(title)
+    }
+}
+
 impl Titles {
     fn set(&mut self, title: String) {
-        self.pending = Some(title);
+        self.pace.pending = Some(title);
         self.flush(false);
     }
 
     /// Sends the pending title if it is due (or `now`).
     fn flush(&mut self, now: bool) {
-        let due = self.last.is_none_or(|l| l.elapsed() >= TITLE_EVERY);
-        if (due || now)
-            && let Some(t) = self.pending.take()
-        {
+        if let Some(t) = self.pace.take(Instant::now(), now) {
             let _ = self.proxy.send_event(AppEvent::Title(t));
-            self.last = Some(Instant::now());
         }
     }
 
     /// How long until the pending title is due; `None` without one.
     fn wait(&self) -> Option<Duration> {
-        self.pending.as_ref()?;
+        self.pace.pending.as_ref()?;
         Some(
-            self.last
+            self.pace
+                .last
                 .map_or(Duration::ZERO, |l| TITLE_EVERY.saturating_sub(l.elapsed())),
         )
     }
@@ -412,20 +431,20 @@ impl Player {
         Ok(match source {
             Source::Cards => {
                 let mut passes = CardPasses::new(r)?;
-                let cards = passes.on(r, |on| cards::play::Player::with_panel(on, size))?;
+                let cards = passes.on(r, |on| cards::play::Player::with_glass(on, size))?;
                 Player::Cards(Box::new(cards), passes)
             }
             _ => Player::Meadow(Box::new(meadow::play::Player::new(r.flat(), size)?)),
         })
     }
 
-    /// Frame `f`, whose damage is relative to the last frame built unless
-    /// [`Self::redraw`] came between.
-    fn build(&mut self, r: &mut DemoRenderer, f: u64) -> Result<&Frame, String> {
+    /// Frame `f`, of the cards at `stop`, whose damage is relative to the
+    /// last frame built unless [`Self::redraw`] came between.
+    fn build(&mut self, r: &mut DemoRenderer, f: u64, stop: Stop) -> Result<&Frame, String> {
         match self {
             Player::Meadow(p) => p.build(r.flat(), f),
             Player::Cards(p, passes) => {
-                passes.on(r, |on| p.build_on(on, f).map(|_| ()))?;
+                passes.on(r, |on| p.build_shown(on, f, stop).map(|_| ()))?;
                 Ok(p.frame())
             }
         }
@@ -447,17 +466,19 @@ impl Player {
         }
     }
 
-    /// Frame `f` drawn into `target`, which holds the last one.
+    /// The frame of [`Self::build`] drawn into `target`, which holds the
+    /// last one.
     fn draw(
         &mut self,
         r: &mut DemoRenderer,
         f: u64,
+        stop: Stop,
         tile: TileSize,
         target: &mut Target,
     ) -> Result<(), String> {
         match self {
             Player::Meadow(p) => p.draw(r.flat(), f, tile, target),
-            Player::Cards(p, passes) => passes.on(r, |on| p.draw_on(on, f, tile, target)),
+            Player::Cards(p, passes) => passes.on(r, |on| p.draw_shown(on, f, stop, tile, target)),
         }
     }
 
@@ -466,6 +487,15 @@ impl Player {
         match self {
             Player::Meadow(p) => p.made(),
             Player::Cards(p, _) => p.counts().rasters_made as usize,
+        }
+    }
+
+    /// How much of the cards' blurred panel the last frame built made;
+    /// `None` if it drew no blur.
+    fn blur_made(&self) -> Option<Made> {
+        match self {
+            Player::Meadow(_) => None,
+            Player::Cards(p, _) => p.blur_made(),
         }
     }
 
@@ -515,6 +545,11 @@ struct Playing {
     origin: Option<f64>,
     /// Whether time stands still.
     paused: bool,
+    /// What is shown of a scene with animations to choose from.
+    stop: Option<Stop>,
+    /// Whether another animation was chosen since the last frame, which is
+    /// then drawn even while time stands still.
+    is_owed: bool,
 }
 
 impl Playing {
@@ -525,7 +560,24 @@ impl Playing {
             frame: 0,
             origin: None,
             paused: false,
+            stop: None,
+            is_owed: false,
         }
+    }
+
+    /// The next animation from its start, of a scene that has some. Time
+    /// goes on or stands still as before.
+    fn next_animation(&mut self) {
+        if let Some(stop) = &mut self.stop {
+            *stop = stop.following();
+            (self.frame, self.origin) = (0, None);
+            self.is_owed = true;
+        }
+    }
+
+    /// Whether what is shown changes with time, and time goes on.
+    fn is_moving(&self) -> bool {
+        !self.paused && self.stop != Some(Stop::Still)
     }
 
     /// Stops time, or lets it go on from the last frame.
@@ -604,7 +656,9 @@ fn load_keyed(
         Source::Meadow | Source::Cards => {
             let whole = [0.0, 0.0, f64::from(size.0), f64::from(size.1)];
             let home = View::home(whole, size).ok_or("the window is empty")?;
-            Ok((Content::Playing(Box::new(Playing::new())), home))
+            let mut playing = Playing::new();
+            playing.stop = (keyed.source == Source::Cards).then(Stop::default);
+            Ok((Content::Playing(Box::new(playing)), home))
         }
         Source::Bench(b) => {
             let text = text.ok_or_else(|| format!("scene {}: no text", b.name))?;
@@ -678,6 +732,11 @@ impl Render {
                 self.tile = tile_of(next_tile(self.tile.pixels()));
                 self.readout.tile = self.tile.pixels();
                 self.retile = true;
+            }
+            Command::Animation => {
+                if let Content::Playing(p) = &mut self.shown_scene.content {
+                    p.next_animation();
+                }
             }
         }
     }
@@ -763,6 +822,7 @@ impl Render {
         self.controller = Controller::with_freedom(home, self.size, freedom_of(keyed));
         self.controller.set_fractional(fractional);
         self.readout.scene = keyed.name.to_string();
+        self.readout.animation = None;
         self.shown = None;
     }
 
@@ -801,7 +861,7 @@ impl Render {
     fn moving(&self) -> bool {
         match &self.shown_scene.content {
             Content::Scene(_) => self.controller.spinning(),
-            Content::Playing(p) => !p.paused && !p.is_lost,
+            Content::Playing(p) => !p.is_lost && (p.is_owed || p.is_moving()),
         }
     }
 
@@ -819,17 +879,20 @@ impl Render {
         }
         let t0 = Instant::now();
         let first = self.shown.replace(self.controller.view).is_none();
-        self.readout.kind = Some(match (first, playing.paused) {
-            (true, _) => FrameKind::FullRedraw,
-            (false, true) => FrameKind::TileChange,
-            (false, false) => FrameKind::TransformChange,
-        });
         let retiled = std::mem::replace(&mut self.retile, false);
+        let is_owed = std::mem::replace(&mut playing.is_owed, false);
+        self.readout.kind = Some(match (first, is_owed || playing.is_moving()) {
+            (true, _) => FrameKind::FullRedraw,
+            (false, false) => FrameKind::TileChange,
+            (false, true) => FrameKind::TransformChange,
+        });
         let source = self.shown_scene.keyed.source;
         let f = playing.at(update.presentation_s);
+        let stop = playing.stop.unwrap_or_default();
         let size = SurfaceSize::new(self.size.0, self.size.1);
         let tile = self.tile;
         let mut gpu_ms = None;
+        let mut blur_made = None;
         let presented = (|| {
             let stage = self.stage.renderer();
             let player = match &mut playing.player {
@@ -841,14 +904,14 @@ impl Render {
             }
             let shown = (|| {
                 if !matches!(stage, DemoRenderer::Metal(_)) {
-                    player.draw(stage, f, tile, &mut self.target)?;
+                    player.draw(stage, f, stop, tile, &mut self.target)?;
                     self.readout.cpu_ms = t0.elapsed().as_secs_f64() * 1e3;
                     self.shared.write(self.target.as_bytes())?;
                     let buffer = &self.shared.buffer;
                     self.presenter.present(&update.drawable, buffer, false)?;
                     return Ok(());
                 }
-                let frame = player.build(stage, f)?;
+                let frame = player.build(stage, f, stop)?;
                 let DemoRenderer::Metal(r) = &mut *stage else {
                     unreachable!("the stage is not metal's");
                 };
@@ -869,9 +932,11 @@ impl Render {
                 player.start_over(stage);
             }
             self.readout.prepared = player.made();
+            blur_made = player.blur_made();
             shown.and(player.release(stage))
         })();
         playing.is_lost = playing.player.is_none();
+        self.readout.animation = playing.stop.map(|stop| stop.label(blur_made));
         (self.readout.clipped, self.readout.shortened) = (0, 0);
         self.readout.gpu_ms = gpu_ms;
         self.readout.error = presented.err().or_else(|| self.notice.clone());
@@ -1014,8 +1079,7 @@ fn render_main(
         notice: job.error,
         titles: Titles {
             proxy,
-            last: None,
-            pending: None,
+            pace: Pace::default(),
         },
     };
     s.title();
@@ -1129,5 +1193,59 @@ mod tests {
         assert_eq!(at(&mut p, 4..6), [6, 6]);
         p.toggle();
         assert_eq!(at(&mut p, 600..603), [6, 8, 10]);
+    }
+
+    /// Another animation starts from its first frame and is owed a frame,
+    /// also while time stands still. The meadow has none.
+    ///
+    /// Catches: an animation begun in its middle; a key that shows nothing
+    /// while time is stopped, or that starts it; a still panel drawn at
+    /// every update.
+    #[test]
+    fn the_next_animation_starts_anew() {
+        let mut meadow = Playing::new();
+        assert_eq!([meadow.at(1.0), meadow.at(2.0)], [0, 120]);
+        meadow.next_animation();
+        assert_eq!((meadow.frame, meadow.is_owed), (120, false));
+        assert!(meadow.is_moving());
+
+        let mut p = Playing::new();
+        p.stop = Some(Stop::OwnPlay);
+        assert_eq!([p.at(1.0), p.at(2.0)], [0, 120]);
+        assert!(p.is_moving());
+
+        p.next_animation();
+        assert_eq!(p.stop, Some(Stop::Still));
+        assert_eq!((p.frame, p.is_owed, p.is_moving()), (0, true, false));
+
+        p.toggle();
+        p.next_animation();
+        assert_eq!(p.stop, Some(Stop::Fade));
+        assert_eq!((p.at(9.0), p.is_owed, p.is_moving()), (0, true, false));
+        p.toggle();
+        assert_eq!([p.at(9.0), p.at(9.5)], [0, 60]);
+        assert!(p.is_moving());
+    }
+
+    /// A title set at every update of 120 Hz for two seconds goes out four
+    /// times a second, each the last one set.
+    ///
+    /// Catches: a title at every update; an old one sent late; the last one
+    /// never sent.
+    #[test]
+    fn titles_can_be_read() {
+        let start = Instant::now();
+        let mut pace = Pace::default();
+        let mut sent = Vec::new();
+        for u in 0..240u64 {
+            // Just over 1/120 s, so that 30 updates are 250 ms and more.
+            let at = start + Duration::from_micros(u * 8334);
+            pace.pending = Some(u.to_string());
+            sent.extend(pace.take(at, false));
+        }
+        assert_eq!(sent, ["0", "30", "60", "90", "120", "150", "180", "210"]);
+        let end = start + Duration::from_millis(2100);
+        assert_eq!(pace.take(end, false).as_deref(), Some("239"));
+        assert_eq!(pace.take(end, true), None, "nothing new");
     }
 }

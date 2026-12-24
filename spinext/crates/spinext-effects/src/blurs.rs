@@ -29,8 +29,8 @@ use shapeland_effects::{
 };
 use spinext_core::limits::MAX_PAINT_ENLARGEMENT;
 use spinext_core::{
-    Color, Error, Fill, FillRule, Frame, Group, ImageDesc, ImageId, ImageKind, Instance, Paint,
-    Path, RasterId, Rect, SurfaceSize, TexelRect, Transform, prepare,
+    Color, Error, Fill, FillRule, Frame, Group, GroupClip, ImageDesc, ImageId, ImageKind, Instance,
+    Paint, Path, RasterId, Rect, SurfaceSize, TexelRect, Transform, prepare,
 };
 
 use crate::{BlurJob, CopyJob, MOST_REACH, Passes};
@@ -80,12 +80,26 @@ pub enum Content {
     Blur(BlurNode),
 }
 
+/// How much of a blur's two levels a frame made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Made {
+    /// Nothing: all that the frame needed was kept.
+    Nothing,
+    /// Some of it. A new sigma is this, for as long as any of the input it
+    /// needs is kept: the output is then made whole and the input is not.
+    Part,
+    /// All that the frame needed of both levels.
+    Whole,
+}
+
 /// What [`Blurs::frame`] gives.
 #[derive(Clone, Debug)]
 pub struct BlurFrame {
     /// How every blur given was drawn, those inside others too, in no
     /// order. `Draw::Input` for a fallback and for a sigma too small.
     pub drawn: Vec<(NodeId, Draw)>,
+    /// How much was made for every blur drawn with its effect, in no order.
+    pub made: Vec<(NodeId, Made)>,
     /// Where the blurs differ from the last frame taken, in pixels of the
     /// surface. Empty when nothing differs.
     pub damage: Vec<Rect>,
@@ -112,7 +126,7 @@ impl BlurFrame {
 /// What a node, or a part of its content, is drawn as. Places are in pixels
 /// of what the item is in.
 #[derive(Clone, Debug)]
-enum Item {
+pub(crate) enum Item {
     /// A raster.
     Instance(Instance),
     /// A blur's output, enlarged.
@@ -137,17 +151,17 @@ enum Item {
 
 /// Where an item is drawn in a frame.
 #[derive(Clone, Copy, Debug)]
-struct Place {
+pub(crate) struct Place {
     /// The pixel its places are counted from.
-    at: [i32; 2],
-    clip: PixelRect,
-    group: u32,
+    pub at: [i32; 2],
+    pub clip: PixelRect,
+    pub group: u32,
 }
 
 impl Item {
     /// Adds the item in front of what `frame` holds, but for what `place`
     /// cuts off entirely.
-    fn push(&self, place: Place, frame: &mut Frame) {
+    pub(crate) fn push(&self, place: Place, frame: &mut Frame) {
         let cut = |clip: PixelRect| {
             let clip = moved(clip, place.at).intersection(place.clip);
             (!clip.is_empty()).then_some(clip)
@@ -262,7 +276,7 @@ struct Images {
 }
 
 /// A node in one frame.
-struct Plan<'a> {
+pub(crate) struct Plan<'a> {
     node: &'a BlurNode,
     /// The blur it is inside and those inside it, back to front, by their
     /// places among the frame's plans.
@@ -273,15 +287,15 @@ struct Plan<'a> {
     /// Whether the passes can blur by its sigma and images can hold it.
     is_honoured: bool,
     /// Whether anything of it is seen.
-    is_seen: bool,
-    frame: EffectFrame,
-    regions: Regions,
+    pub is_seen: bool,
+    pub frame: EffectFrame,
+    pub regions: Regions,
 }
 
 impl Plan<'_> {
     /// How it is drawn: not at all if nothing of it is seen, whatever its
     /// record is told.
-    fn shown(&self) -> Draw {
+    pub(crate) fn shown(&self) -> Draw {
         if self.is_seen {
             self.frame.draw
         } else {
@@ -289,7 +303,7 @@ impl Plan<'_> {
         }
     }
 
-    fn is_drawn(&self) -> bool {
+    pub(crate) fn is_drawn(&self) -> bool {
         self.shown() == Draw::Effect
     }
 
@@ -301,11 +315,40 @@ impl Plan<'_> {
         }
     }
 
+    /// How much of what it needs `work` makes. The rects of a level do not
+    /// overlap.
+    fn made(&self, work: &Work) -> Made {
+        let input: u64 = work.input.iter().map(|r| r.area()).sum();
+        let output: u64 = work.output.iter().map(|t| t.0.area()).sum();
+        if input == 0 && output == 0 {
+            return Made::Nothing;
+        }
+        let Regions {
+            input: pixels,
+            output: texels,
+            ..
+        } = self.regions;
+        if input >= pixels.area() && output >= texels.0.area() {
+            Made::Whole
+        } else {
+            Made::Part
+        }
+    }
+
     /// The scratch it is charged.
-    fn scratch(&self) -> u64 {
+    pub(crate) fn scratch(&self) -> u64 {
         let Regions { input, output, .. } = self.regions;
         let levels = 4 * (input.area() + output.0.area());
         blur_charge(&self.regions, self.frame.kernel.level).saturating_sub(levels)
+    }
+
+    /// The bytes of the images of both levels.
+    pub(crate) fn image_bytes(&self) -> u64 {
+        let levels = [Level::Input, Level::Output].map(|level| self.needed(level));
+        levels
+            .map(|needed| 4 * held_over(needed).area())
+            .iter()
+            .sum()
     }
 
     /// Adds what the blurs inside damaged, in pixels from the origin.
@@ -324,14 +367,16 @@ impl Plan<'_> {
 pub struct Blurs {
     surface: SurfaceSize,
     limits: Limits,
-    kept: Retention,
+    pub(crate) kept: Retention,
     images: BTreeMap<NodeId, Images>,
     /// Images no level uses any more, to be released.
     stale: Vec<ImageId>,
     /// The blurs of the last frame given, and which one each was inside.
-    parents: BTreeMap<NodeId, Option<NodeId>>,
+    pub(crate) parents: BTreeMap<NodeId, Option<NodeId>>,
+    /// [`Self::reserve_scratch`].
+    reserved: u64,
     /// The damage not given yet: of frames that ended in an error.
-    owed: Vec<PixelRect>,
+    pub(crate) owed: Vec<PixelRect>,
     /// A box from (0, 0) that images are drawn through, and its size.
     cover: Option<(RasterId, [u32; 2])>,
 }
@@ -347,6 +392,7 @@ impl Blurs {
             images: BTreeMap::new(),
             stale: Vec::new(),
             parents: BTreeMap::new(),
+            reserved: 0,
             owed: Vec::new(),
             cover: None,
         }
@@ -360,7 +406,8 @@ impl Blurs {
     /// than [`MOST_REACH`] texels.
     pub fn entries(&self, node: &BlurNode) -> Vec<Entry> {
         let mut plans = Vec::new();
-        let i = self.plan(node, None, self.whole(), &|_| true, &mut plans);
+        let reads = Reads::Subtree;
+        let i = self.plan(node, None, reads, self.whole(), &|_| true, &mut plans);
         entries_of(&plans, i)
     }
 
@@ -393,12 +440,17 @@ impl Blurs {
         let mut plans = Vec::new();
         let top: Vec<usize> = nodes
             .iter()
-            .map(|n| self.plan(n, None, self.whole(), &is_drawn, &mut plans))
+            .map(|n| self.plan(n, None, Reads::Subtree, self.whole(), &is_drawn, &mut plans))
             .collect();
 
         let works = self.advance(&mut plans);
         let made = self.make_all(on, &plans, &works);
-        if let Err(e) = made.and_then(|()| self.make_room(on, &plans, room)) {
+        // One blur after the other uses the scratch.
+        let effects = plans.iter().filter(|p| p.is_drawn());
+        let scratch = effects.map(|p| p.scratch()).max().unwrap_or(0);
+        let hidden = plans.iter().filter(|p| !p.is_drawn());
+        let hidden: Vec<NodeId> = hidden.map(|p| p.node.node).collect();
+        if let Err(e) = made.and_then(|()| self.make_room(on, scratch, &hidden, room)) {
             // The records say that the levels are made. The error to tell of
             // is the first.
             let _ = self.drop_kept(on);
@@ -408,13 +460,24 @@ impl Blurs {
             return Err(format!("a blur: {e:?}"));
         }
 
+        let made = plans.iter().zip(&works).filter(|(p, _)| p.is_drawn());
+        let made = made.map(|(p, work)| (p.node.node, p.made(work)));
+        let made = made.collect();
         let damage = std::mem::take(&mut self.owed).into_iter();
         let damage = damage.map(|r| r.intersection(self.whole()));
         Ok(BlurFrame {
             drawn: plans.iter().map(|p| (p.node.node, p.shown())).collect(),
+            made,
             damage: damage.filter(|r| !r.is_empty()).map(rect).collect(),
             items: top.iter().map(|i| self.item(&plans, *i)).collect(),
         })
+    }
+
+    /// From now on `bytes` of scratch are needed by others that are given
+    /// the same passes. [`Self::frame`] counts at least so many as held, once
+    /// with its own, and lets go of no scratch that they need.
+    pub fn reserve_scratch(&mut self, bytes: u64) {
+        self.reserved = bytes;
     }
 
     /// What is held for `node`.
@@ -463,7 +526,7 @@ impl Blurs {
     }
 
     /// The surface's pixels.
-    fn whole(&self) -> PixelRect {
+    pub(crate) fn whole(&self) -> PixelRect {
         pixels(Rect::of_surface(self.surface))
     }
 
@@ -492,13 +555,15 @@ impl Blurs {
     }
 
     /// Adds the plan of `node` and, after it, of all that is inside, and
-    /// gives its place in `plans`. `target` is what is needed of what the
-    /// node is drawn into; `is_drawn` says for a node with an entry whether
-    /// it is drawn with its effect.
-    fn plan<'a>(
+    /// gives its place in `plans`. What `node` itself `reads` is its subtree
+    /// but for a [`crate::Backdrops`]' node. `target` is what is needed of
+    /// what the node is drawn into; `is_drawn` says for a node with an entry
+    /// whether it is drawn with its effect.
+    pub(crate) fn plan<'a>(
         &self,
         node: &'a BlurNode,
         parent: Option<usize>,
+        reads: Reads,
         target: PixelRect,
         is_drawn: &dyn Fn(NodeId) -> bool,
         plans: &mut Vec<Plan<'a>>,
@@ -506,7 +571,7 @@ impl Blurs {
         let kernel = kernel_of(node);
         let frame = EffectFrame {
             draw: Draw::Effect,
-            reads: Reads::Subtree,
+            reads,
             linear: [node.scale, 0.0, 0.0, node.scale],
             fraction: node.fraction,
             target_scale: 1.0,
@@ -565,7 +630,7 @@ impl Blurs {
         plans.push(plan);
         let target = moved(needed_inside, back(node.origin));
         for blur in blurs_in(node) {
-            let inner = self.plan(blur, Some(i), target, is_drawn, plans);
+            let inner = self.plan(blur, Some(i), Reads::Subtree, target, is_drawn, plans);
             plans[i].inside.push(inner);
         }
         i
@@ -617,41 +682,45 @@ impl Blurs {
         plans: &[Plan],
         works: &[Work],
     ) -> Result<(), Error> {
-        self.hold_cover(on, plans)?;
+        let drawn = plans.iter().filter(|p| p.is_drawn());
+        let sizes = drawn.map(|p| size_of(held_over(p.needed(Level::Input))));
+        if let Some(size) = sizes.reduce(larger) {
+            self.hold_cover(on, size)?;
+        }
         for (i, work) in works.iter().enumerate().rev() {
             if plans[i].is_drawn() {
-                self.make(on, plans, i, work)?;
+                self.make(on, plans, i, work, None)?;
             }
         }
         self.release_unused(on)
     }
 
-    /// Lets go of what no blur drawn needs, for all to have `room` bytes.
-    fn make_room(&mut self, on: &mut dyn Passes, plans: &[Plan], room: u64) -> Result<(), Error> {
-        let (drawn, hidden): (Vec<&Plan>, Vec<&Plan>) = plans.iter().partition(|p| p.is_drawn());
-        // One blur after the other uses the scratch.
-        let needed = drawn.iter().map(|p| p.scratch()).max().unwrap_or(0);
+    /// Lets go of what no blur drawn needs, for all to have `room` bytes:
+    /// of scratch over what is `needed`, and of what the `hidden` keep.
+    pub(crate) fn make_room(
+        &mut self,
+        on: &mut dyn Passes,
+        needed: u64,
+        hidden: &[NodeId],
+        room: u64,
+    ) -> Result<(), Error> {
+        let needed = needed.max(self.reserved);
         let scratch = on.log().scratch_bytes;
         if scratch > needed && self.bytes() + scratch > room {
             on.release_scratch();
         }
         // `trim` counts the regions of what is hidden, so all the rest is
         // taken off, and with it what their images are rounded out by.
-        let regions = hidden.iter().map(|p| self.kept.kept(slot(p.node.node)));
+        let regions = hidden.iter().map(|node| self.kept.kept(slot(*node)));
         let regions: u64 = regions.map(|kept| kept.bytes()).sum();
-        let all = self.bytes() + on.log().scratch_bytes;
+        let all = self.bytes() + on.log().scratch_bytes.max(self.reserved);
         self.kept
             .trim(room.saturating_sub(all.saturating_sub(regions)));
         self.release_unused(on)
     }
 
-    /// Holds a cover for the surface and for every fragment of a drawn blur.
-    fn hold_cover(&mut self, on: &mut dyn Passes, plans: &[Plan]) -> Result<(), Error> {
-        let drawn = plans.iter().filter(|p| p.is_drawn());
-        let sizes = drawn.map(|p| size_of(held_over(p.needed(Level::Input))));
-        let Some(size) = sizes.reduce(larger) else {
-            return Ok(());
-        };
+    /// Holds a cover for the surface and for fragments of up to `size`.
+    pub(crate) fn hold_cover(&mut self, on: &mut dyn Passes, size: [u32; 2]) -> Result<(), Error> {
         let size = larger(size, [self.surface.width, self.surface.height]);
         let held = self.cover.map_or([0, 0], |(_, held)| held);
         let size = larger(size, held);
@@ -677,13 +746,15 @@ impl Blurs {
         }
     }
 
-    /// Makes what the `i`-th plan, a drawn one, lacks.
-    fn make(
+    /// Makes what the `i`-th plan, a drawn one, lacks: from its content, or
+    /// from what is `beneath` it.
+    pub(crate) fn make(
         &mut self,
         on: &mut dyn Passes,
         plans: &[Plan],
         i: usize,
         work: &Work,
+        beneath: Option<&Frame>,
     ) -> Result<(), Error> {
         let plan = &plans[i];
         let (id, origin, kernel) = (plan.node.node, plan.node.origin, plan.frame.kernel);
@@ -711,13 +782,18 @@ impl Blurs {
         if !rendered.is_empty() {
             let [width, height] = input.image.size;
             let size = SurfaceSize::new(width, height);
-            let mut frame = Frame::new(size, Color::TRANSPARENT);
             let at = back(corner(&input));
+            let mut frame = match beneath {
+                // It is placed on the surface, and the input from the origin.
+                Some(beneath) => moved_frame(beneath, [0, 1].map(|i| at[i] - origin[i]), size),
+                None => Frame::new(size, Color::TRANSPARENT),
+            };
             let place = Place {
                 at,
                 clip: pixels(Rect::of_surface(size)),
                 group: 0,
             };
+            // Nothing for a backdrop.
             for item in self.content(plans, i) {
                 item.push(place, &mut frame);
             }
@@ -783,7 +859,7 @@ impl Blurs {
     }
 
     /// Releases the images of levels that are no longer kept.
-    fn release_unused(&mut self, on: &mut dyn Passes) -> Result<(), Error> {
+    pub(crate) fn release_unused(&mut self, on: &mut dyn Passes) -> Result<(), Error> {
         for (node, images) in &mut self.images {
             let kept = self.kept.kept(slot(*node));
             let input = images.input.take_if(|_| kept.input.is_none());
@@ -817,7 +893,13 @@ impl Blurs {
                 content: self.content(plans, i),
             });
         }
+        self.output(plan, opacity)
+    }
+
+    /// The output of a drawn plan, once it is made.
+    pub(crate) fn output(&self, plan: &Plan, opacity: u8) -> Option<Item> {
         let output = self.images.get(&plan.node.node)?.output?;
+        let origin = plan.node.origin;
         let level = plan.frame.kernel.level;
         Some(Item::Output {
             image: output.image,
@@ -844,8 +926,53 @@ impl Blurs {
     }
 }
 
+/// `of` moved by `at` into a frame of `size`, without the instances that
+/// cannot reach it.
+fn moved_frame(of: &Frame, at: [i32; 2], size: SurfaceSize) -> Frame {
+    let by = |x: i32, y: i32| [x.saturating_add(at[0]), y.saturating_add(at[1])];
+    let mut frame = Frame::new(size, of.background);
+    frame.groups.extend(of.groups.iter().map(|group| {
+        let clip = group.clip.map(|clip| {
+            let [dx, dy] = by(clip.dx, clip.dy);
+            GroupClip { dx, dy, ..clip }
+        });
+        Group { clip, ..*group }
+    }));
+    let whole = pixels(Rect::of_surface(size));
+    let mut paints = of.paints.iter().peekable();
+    for (i, instance) in of.instances.iter().enumerate() {
+        let mut clip = moved(pixels(instance.clip), at).intersection(whole);
+        let paint = paints.next_if(|paint| paint.instance as usize == i);
+        let paint = paint.map(|paint| {
+            let [ax, ay] = by(paint.ax, paint.ay);
+            let TexelRect { u0, v0, u1, v1 } = paint.source;
+            let [w, h] = [u1 - u0, v1 - v0].map(|v| (v << paint.m) as i32);
+            let lands = PixelRect::new(ax, ay, ax.saturating_add(w), ay.saturating_add(h));
+            clip = clip.intersection(lands);
+            Paint {
+                instance: frame.instances.len() as u32,
+                ax,
+                ay,
+                ..*paint
+            }
+        });
+        if clip.is_empty() {
+            continue;
+        }
+        frame.paints.extend(paint);
+        let [dx, dy] = by(instance.dx, instance.dy);
+        frame.instances.push(Instance {
+            dx,
+            dy,
+            clip: rect(clip),
+            ..*instance
+        });
+    }
+    frame
+}
+
 /// The entries of the `i`-th plan.
-fn entries_of(plans: &[Plan], i: usize) -> Vec<Entry> {
+pub(crate) fn entries_of(plans: &[Plan], i: usize) -> Vec<Entry> {
     let plan = &plans[i];
     if !plan.is_seen {
         return Vec::new();
@@ -857,7 +984,7 @@ fn entries_of(plans: &[Plan], i: usize) -> Vec<Entry> {
     }
     vec![Entry::Effect(EffectEntry {
         node: plan.node.node,
-        backdrop: false,
+        backdrop: matches!(plan.frame.reads, Reads::Backdrop(_)),
         honoured: plan.is_honoured,
         bytes: blur_charge(&plan.regions, plan.frame.kernel.level),
         inside,
@@ -917,14 +1044,14 @@ fn larger(a: [u32; 2], b: [u32; 2]) -> [u32; 2] {
     [a[0].max(b[0]), a[1].max(b[1])]
 }
 
-fn slot(node: NodeId) -> Slot {
+pub(crate) fn slot(node: NodeId) -> Slot {
     Slot {
         effect: node,
         surface: Surface::Display(0),
     }
 }
 
-fn release_failed(e: Error) -> String {
+pub(crate) fn release_failed(e: Error) -> String {
     format!("release what a blur holds: {e:?}")
 }
 
@@ -941,10 +1068,101 @@ fn moved(r: PixelRect, [x, y]: [i32; 2]) -> PixelRect {
     )
 }
 
-fn pixels(r: Rect) -> PixelRect {
+pub(crate) fn pixels(r: Rect) -> PixelRect {
     PixelRect::new(r.x0, r.y0, r.x1, r.y1)
 }
 
-fn rect(r: PixelRect) -> Rect {
+pub(crate) fn rect(r: PixelRect) -> Rect {
     Rect::new(r.x0, r.y0, r.x1, r.y1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use spinext_core::{Renderer, Target, TileSize};
+    use spinext_cpu::CpuRenderer;
+
+    /// A frame moved has the same pixels elsewhere: instances, a group's
+    /// clip and an enlarged image, each at a place of its own. What lands
+    /// outside is left out, and the paints stay with their instances.
+    ///
+    /// Catches: a group's clip or a paint that stays where it was; a paint
+    /// on the instance that took the place of one left out.
+    #[test]
+    fn a_moved_frame_has_the_same_pixels() {
+        let mut r = CpuRenderer::new();
+        // A triangle, so that a clip has pixels covered in part.
+        let mut path = Path::new();
+        path.move_to(0.0, 0.0).line_to(40.0, 0.0).line_to(0.0, 30.0);
+        path.close();
+        let fill = Fill {
+            path,
+            rule: FillRule::NonZero,
+            transform: Transform::IDENTITY,
+        };
+        let raster = r.rasterize(&prepare(&fill).unwrap()).unwrap();
+        let desc = ImageDesc {
+            width: 8,
+            height: 8,
+            kind: ImageKind::Color,
+        };
+        let image = r.create_image(desc).unwrap();
+        let texels = TexelRect::new(0, 0, 8, 8);
+        let shades = (0..64u8).flat_map(|i| [3 * i, 255 - 3 * i, i, 255]);
+        let shades: Vec<u8> = shades.collect();
+        r.write_image(image, texels, &shades).unwrap();
+
+        let all = Rect::new(-500, -500, 500, 500);
+        let instance = |[dx, dy]: [i32; 2], clip, group| Instance {
+            raster,
+            dx,
+            dy,
+            color: Color::new(40, 90, 10, 200),
+            opacity: 220,
+            clip,
+            group,
+        };
+        let paint = |instance, ax, ay| Paint {
+            instance,
+            image,
+            source: texels,
+            ax,
+            ay,
+            m: 2,
+            opaque: false,
+        };
+        let mut frame = Frame::new(SurfaceSize::new(120, 90), Color::new(9, 60, 120, 255));
+        frame.groups.push(Group {
+            parent: 0,
+            opacity: 180,
+            clip: Some(GroupClip {
+                raster,
+                dx: 44,
+                dy: 32,
+            }),
+        });
+        frame.instances = vec![
+            // Two outside of the part, one by its clip and one by its paint.
+            instance([0, 0], Rect::new(0, 0, 20, 20), 0),
+            instance([0, 0], all, 0),
+            instance([30, 22], all, 0),
+            instance([48, 30], all, 0),
+            instance([40, 28], all, 1),
+        ];
+        frame.paints = vec![paint(1, -20, -20), paint(3, 50, 34), paint(4, 46, 36)];
+
+        let (at, size) = ([-32, -24], SurfaceSize::new(48, 40));
+        let part = moved_frame(&frame, at, size);
+        assert_eq!((part.instances.len(), part.paints.len()), (3, 2));
+        let mut render = |frame: &Frame| {
+            let mut target = Target::new(frame.size);
+            r.render(frame, TileSize::T16, &mut target).unwrap();
+            target
+        };
+        let (whole, part) = (render(&frame), render(&part));
+        for (x, y) in (0..size.height).flat_map(|y| (0..size.width).map(move |x| (x, y))) {
+            let there = whole.pixel(x + 32, y + 24);
+            assert_eq!(part.pixel(x, y), there, "pixel ({x}, {y})");
+        }
+    }
 }

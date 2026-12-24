@@ -22,6 +22,13 @@ use shapeland_effects::{
 const ROOT: SessionId = SessionId(0);
 /// A display whose area is 1000 bytes, so that it has 6000.
 const DISPLAY: [u32; 2] = [25, 10];
+
+/// Those of design/022 with four backdrop regions, so that the limit cuts
+/// some of several.
+const LIMITS: Limits = Limits {
+    backdrops: 4,
+    ..Limits::DEFAULT
+};
 const BYTES: u64 = 6000;
 const NORMAL: Conditions = Conditions {
     image_item: true,
@@ -71,7 +78,7 @@ fn effects(first: u64, count: u64, bytes: u64) -> Vec<Entry> {
 }
 
 fn run(scene: &[Entry]) -> Decisions {
-    decide(ROOT, scene, DISPLAY, NORMAL, &Limits::DEFAULT)
+    decide(ROOT, scene, DISPLAY, NORMAL, &LIMITS)
 }
 
 fn drawn(d: &Decisions) -> Vec<u64> {
@@ -120,10 +127,7 @@ fn depth_is_counted_across_sessions() {
         assert_eq!(verdict(&d, node), Verdict::FallsBack(Reason::Depth));
     }
 
-    let shallow = Limits {
-        depth: 2,
-        ..Limits::DEFAULT
-    };
+    let shallow = Limits { depth: 2, ..LIMITS };
     let d = decide(ROOT, &deep(Vec::new()), DISPLAY, NORMAL, &shallow);
     assert_eq!(drawn(&d), [1, 2]);
 }
@@ -151,7 +155,7 @@ fn transform_capture_and_renderer_fall_back() {
         omits_effects: true,
         ..NORMAL
     };
-    let d = decide(ROOT, &scene, DISPLAY, capture, &Limits::DEFAULT);
+    let d = decide(ROOT, &scene, DISPLAY, capture, &LIMITS);
     assert_eq!(verdict(&d, 1), Verdict::FallsBack(Reason::Capture));
 
     let scene = [effect(1, 1, Vec::new()), shadow(2, 1)];
@@ -159,7 +163,7 @@ fn transform_capture_and_renderer_fall_back() {
         image_item: false,
         ..NORMAL
     };
-    let d = decide(ROOT, &scene, DISPLAY, bare, &Limits::DEFAULT);
+    let d = decide(ROOT, &scene, DISPLAY, bare, &LIMITS);
     for node in [1, 2] {
         assert_eq!(verdict(&d, node), Verdict::FallsBack(Reason::Renderer));
     }
@@ -314,12 +318,27 @@ fn named_shares() {
     let d = run(&scene);
     assert!(drawn(&d).starts_with(&[1, 2, 3]));
     assert!(drawn(&d).len() <= 16);
-    check_shares(&scene, &d, &Limits::DEFAULT);
+    check_shares(&scene, &d, &LIMITS);
 
     // An embedder that holds 2 can hand on no more.
     let inner = vec![app(2, named(10), effects(200, 20, 1))];
     let scene = [app(1, named(2), inner)];
     assert_eq!(drawn(&run(&scene)), [218, 219]);
+}
+
+/// The limit measured for step e8 of Spinext: one backdrop region on a
+/// display unless the caller says otherwise. The front-most has it, and the
+/// second falls back however much else is left.
+///
+/// Mutations: the default back at 4, or at 0; the hind-most kept.
+#[test]
+fn one_backdrop_region_by_default() {
+    assert_eq!(Limits::DEFAULT.backdrops, 1);
+    let scene = [backdrop(1), effect(2, 1, Vec::new()), backdrop(3)];
+    let d = decide(ROOT, &scene, DISPLAY, NORMAL, &Limits::DEFAULT);
+    assert_eq!(drawn(&d), [2, 3]);
+    assert_eq!(verdict(&d, 1), Verdict::FallsBack(Reason::Allowance));
+    assert_eq!(drawn(&run(&scene)), [1, 2, 3]);
 }
 
 /// Backdrop regions pass by name only, at every viewport on the way.
@@ -477,7 +496,7 @@ fn a_capture_without_effects_has_its_shadows() {
         omits_effects: true,
         ..NORMAL
     };
-    let d = decide(ROOT, &scene, DISPLAY, capture, &Limits::DEFAULT);
+    let d = decide(ROOT, &scene, DISPLAY, capture, &LIMITS);
     assert_eq!(drawn(&d), [1, 3, 4]);
     for node in [2, 5] {
         assert_eq!(verdict(&d, node), Verdict::FallsBack(Reason::Capture));
@@ -499,7 +518,7 @@ fn a_charge_past_all_bytes_falls_back() {
     scene.push(app(2, Share::default(), effects(20, 1, 1000)));
     let d = run(&scene);
     assert_eq!(drawn(&d), [4, 10, 11, 20]);
-    check_shares(&scene, &d, &Limits::DEFAULT);
+    check_shares(&scene, &d, &LIMITS);
 }
 
 /// The scene as the tests read it: every effect's and shadow's session,
@@ -699,14 +718,14 @@ fn shares_never_sum_past_an_allowance() {
         let size = rng.int(1, 60);
         let scene = random_scene(&mut rng, size, &making);
         let limits = if rng.one_in(2) {
-            Limits::DEFAULT
+            LIMITS
         } else {
             Limits {
                 depth: rng.int(0, 7) as u32,
                 effects: rng.int(0, 30) as u32,
                 backdrops: rng.int(0, 6) as u32,
                 display_areas: rng.int(0, 9) as u32,
-                ..Limits::DEFAULT
+                ..LIMITS
             }
         };
         let d = decide(ROOT, &scene, DISPLAY, NORMAL, &limits);

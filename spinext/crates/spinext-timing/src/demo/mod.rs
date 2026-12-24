@@ -65,6 +65,7 @@ spinext/scripts/make-app.sh makes starts it as a foreground app:
   1 2 3 4 5                      scene: glyph, line, paragraph, tiger, paris
   c s m                          renderer: cpu, simd, metal
   t                              tile size 16, 8, 4
+  a                              in the scene cards: the next animation
   escape                         quit
 
 The scene meadow is a side scroller that plays by itself; it has no key, and
@@ -72,8 +73,14 @@ only --scene shows it. In it space stops and starts time, and the keys and
 gestures that move the view do nothing. --size 1920x1080 shows it best.
 
 The scene cards is cards with soft shadows (design/022), each moving or
-changing in one way, and a blurred panel in front of them. It plays by itself
-as the meadow does, with no key.
+changing in one way, and a blurred panel and one of frosted glass in front of
+them. It plays by itself as the meadow does, with no key. In it the key a goes
+on from this play to the blurred panel still, then to its fade, slide, slide
+under a clip, fractional slide and radius, each there and back in four seconds,
+and to the play again; the cards and the glass rest meanwhile. Space stops and
+starts time. The title names what is shown and says whether the last frame's
+blur of that panel, not of the glass, was kept, made in part, made whole or not
+drawn.
 
 The multi-app scenes (1 to 3) take pans and zoom only: rotation, shear and
 spin are refused there.
