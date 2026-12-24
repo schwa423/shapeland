@@ -195,8 +195,13 @@ pub enum Settled {
     /// its source rectangle and opaque word, which wait too: those shown
     /// belong to the content shown. If that would cover pixels outside the
     /// footprint asked for, since the source rectangle shown is wider or
-    /// higher than the new one, the whole paint waits. A paint that showed
-    /// another image shows nothing meanwhile.
+    /// higher than the new one, the whole paint waits. A paint that is new or
+    /// showed another image shows nothing meanwhile.
+    ///
+    /// Of an image that lacked no content before the run, a value from before
+    /// its first content in the run takes effect whole. The states between
+    /// two updates of one run are never drawn: a paint that leaves the image
+    /// and comes back within the run goes on showing what it showed.
     ///
     /// The refused content's rectangles stay in the next [`Take::copy`],
     /// since the image still lacks them. If one of them was the reason, the
@@ -375,7 +380,9 @@ impl Latch {
         let mut run = Vec::with_capacity(applied);
         for update in self.pending.drain(..applied) {
             let handed: Vec<ImageId> = update.contents.iter().map(|c| c.image).collect();
-            run.push((handed, update.paints));
+            // The last value of a key counts, and no earlier one.
+            let paints: BTreeMap<PaintKey, Option<Paint>> = update.paints.into_iter().collect();
+            run.push((handed, paints));
             for c in update.contents {
                 let image = self.images.entry(c.image).or_insert_with(Image::new);
                 image.unshown.add(&c.changed);
@@ -399,8 +406,10 @@ impl Latch {
             settle(&takes)
         };
         assert_eq!(settled.len(), takes.len(), "one answer a take");
-        // The images that lack a content handed over: those refused earlier,
-        // and below those handed over in the run so far.
+        // The images that lack a content handed over: those refused in an
+        // earlier latch, and below, from its first content in the run on, any
+        // that the run hands over. A paint's value from before that content
+        // waits for nothing.
         let refused = self.images.iter().filter(|(_, i)| i.refused);
         let mut lacking: BTreeSet<ImageId> = refused.map(|(&id, _)| id).collect();
         for (take, settled) in takes.iter().zip(settled) {
@@ -860,8 +869,9 @@ mod tests {
         latch(&mut l, &[5], Settled::Refused);
         l.push(Update {
             contents: vec![],
-            paints: vec![(KEY, None), (KEY, Some(paint(4)))],
+            paints: vec![(KEY, None)],
         });
+        l.push(update(vec![], Some(4)));
         latch(&mut l, &[], Settled::Refused);
         assert_eq!(content(&l), Some(4));
     }

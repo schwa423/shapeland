@@ -239,7 +239,7 @@ struct Seen {
 /// Whether a random update may give one paint two values. Off while
 /// `the_last_value_in_an_update_counts` fails and is ignored: the first then
 /// has an effect after a refusal. On, it finds that fault and no other.
-const REPEATED_KEYS: bool = false;
+const REPEATED_KEYS: bool = true;
 
 /// A latch, the producers behind it, the renderer in front of it and what
 /// each should be.
@@ -1540,7 +1540,6 @@ fn values_around_a_refused_content_in_one_run() {
 /// Of two values of one paint in an update the last counts, and the other has
 /// no effect, on what is drawn after a refusal either.
 #[test]
-#[ignore = "fails: a value moved away and back within one update undoes an earlier one of the run"]
 fn the_last_value_in_an_update_counts() {
     let moved = at(WHOLE, 1, 0, false);
     let asked = at(WHOLE, 2, 0, false);
