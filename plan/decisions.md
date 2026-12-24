@@ -2247,3 +2247,5 @@ Picks among design/034's six questions (the design itself is not approved yet):
   changes of design/034 section 8 (Tiger's memory row up to 1.73; a row slower
   without more work goes to Josh; rows for images, effects, text, typing and
   first frames; pans that leave the guard judged with their fix in).
+- **Q4 (a):** a frame with more than 2,048 shapes gets three merge dispatches,
+  others none; one more dispatch a chain finishes slots crowded with edges.
