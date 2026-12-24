@@ -27,9 +27,9 @@ frames before. No pixel changes. No frame waits for the thread.**
 
 **On top of design/027** (shared levels; timed three times, its main row
 never formally judged, acceptance the owner's open decision). If it is
-accepted, today's frame is its measured one and the floor is the same
-[M each, `spinext/reports/shared-levels.md`; the difference I, the two
-were never timed together]:
+accepted, today's frame is its measured one [M,
+`spinext/reports/shared-levels.md`]; the floor is taken to be the same
+[I, so the gain too: the two were never timed together]:
 
 | With design/027, ms | Its frame | With this design | Gain on top |
 |---|---|---|---|
@@ -38,7 +38,7 @@ were never timed together]:
 | in, new shapes | 31.4 to 33.7 | 19.9 | about 13 |
 
 So it is still worth building with design/027 in place: the frames it
-leaves are 13 to 35 ms above their neighbours (25.6 out, about 19 in),
+leaves are 12 to 35 ms above their neighbours (25.6 out, about 19 in),
 and this design brings each down to them. Flattening ahead
 alone would give about half of each gain [I] and leave a hitch.
 
@@ -51,8 +51,8 @@ above; outward, the full lead, lender on a performance core]:
 | 1% (a doubling in 1.8 s) | 52 | 0.5 | all / all / all | 24 / 24 / 24 |
 | 3% (0.6 s) | 18 | 1.7 | all / all / all | 24 / 24 / 24 |
 | 5% (0.36 s) | 11 | 2.5 | 84% / all / all | 28 / 24 / 24 |
-| 10% (0.18 s) | 5 | 2.5 | 34% / 47% / 76% | 41 / 34 / 26 |
-| 20% | 3 | 2.5 | 9% / 12% / 20% | 48 / 41 / 32 |
+| 10% (0.18 s) | 5 | 2.5 | 34% / 46% / 76% | 41 / 34 / 26 |
+| 20% | 3 | 2.5 | 8% / 11% / 19% | 48 / 41 / 32 |
 | a jump in one frame | 0 | | none | today's |
 
 - The measured frames are the bench's jump between norms 4.26 and
@@ -70,8 +70,8 @@ above; outward, the full lead, lender on a performance core]:
   18 for 14 with design/027), up to 23 MB of results on the heap while
   they wait, and an arena that may end one doubling larger (section 5).
 - **Order.** Both halves are built and judged as one step: flattening
-  ahead alone leaves 50.0 ms outward, twice its neighbours, with or
-  without design/027. The owner's word on design/027 comes first, since
+  ahead alone leaves 50.0 ms outward, twice its neighbours, and about 34
+  to 43 with design/027 [I]. The owner's word on design/027 comes first, since
   it sets what the lender makes and which rows are judged.
 - **What ends it:** a zoom through an edge at 3% a frame whose longest
   frame is over 8 ms above its neighbours, or under 10 ms shorter than
@@ -222,7 +222,7 @@ current at the crossing as a kept level is today. Detail: Appendix.**
   every row of the Summary but the last two. No class above utility.
 - **No thread** (Q4), or a lender that has panicked: submit fails and
   frames are today's. Flattening in slices on the frame's thread is not
-  offered (design/018 (c): 24 ms added to the frames before [M]).
+  offered (design/018 (c): 29 ms added to the frames before [M, the probe]).
 - One job at a time per layer; two layers queue. One scale per layer
   is assumed, as today.
 
@@ -382,7 +382,8 @@ crosses at norms 2 and 0.5, not yet measured.
   stops. Not: the setting's default outside the demo's window,
   `SPEC.md`, design/027's acceptance.
 - **Not known:** the two designs timed together; the lender's time for
-  a level; Paris's counts at norms 2 and 0.5; what a working second
+  a level (on the frame's own thread 28.6 ms out, 14.9 in [M, rows
+  `ahead_flatten`, `spinext/reports/data/ahead0-2`]); Paris's counts at norms 2 and 0.5; what a working second
   core and a shared allocator do to the frame; how often real zooming
   turns or jumps.
 
@@ -398,7 +399,7 @@ crosses at norms 2 and 0.5, not yet measured.
   and the first chunks. The Summary's shares are (frames − 2) × 1.03 MB
   over the level's bytes; its crossing figures are section 6's "left"
   plus the share not uploaded of "moved by uploading ahead".
-- **Other.** At 4 ms a frame the cap is 0.4 ms, 200 KB. A slice that
+- **Other.** At 4 ms a frame the cap is 0.4 ms, 160 KB. A slice that
   grows the arena copies the buffer, 1 to 2 ms [I], as the crossing
   does today. Paths uploaded ahead get earlier flat ids; pixels and
   raster values do not depend on them.
