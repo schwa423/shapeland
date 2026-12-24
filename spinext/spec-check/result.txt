@@ -3,13 +3,23 @@ R48 factor div255(c*o): 255 iff c = o = 255, 0 if c = 0 or o = 0, all 65536 pair
 simple polygons 4000 random polygons 4000
 interior/exterior pixel checks: 37994 interior, 1326278 exterior (x2 rules counted separately)
 bound checks (pixels): 64625
-max coverage error (levels): 9.02605449361797
-worst (seed,i,j,nc,nv,err,bound): (3328, 0, 2, 3, 3, 9.02605449361797, 38.1336669921875)
+max coverage error (levels): 9.841411198430018
+worst (seed,i,j,nc,nv,err,bound): (1537, -1, 5, 3, 3, 9.841411198430018, 38.1336669921875)
 max error on grid-vertex polygons: 7.306573275862069
 max err/bound ratio: 0.9654240220594199
-shared-edge cases: 3626 pixels 708942 max |covA+covB-covU|: 3
+shared-edge cases: 3626 pixels 708942 max |covA+covB-covU|: 2
 translation cases: 4000 shuffle cases: 4000
 failures: 0
+rule integers against rationals, segments at the limits: 2804 segments, 35732 band pieces, 128 ties, 220622 column lines, largest |area| 2047
+rule integers against rationals, random: 14929 segments, 128318 band pieces, 256636 ends of which 52902 ties, 1071615 column lines, largest |area| 2047
+  largest error of a segment in a pixel, of 2048 (R36 step 4: at most 32): 32.0
+segments at the threshold of q: 2000 segments, 8911372 contributions
+long segments: 4000 segments, 11966430 contributions, largest |area| 2047
+R36 step 4 at h = 32, w <= 64: cases 20800 largest 32.0
+as under the rule replaced: 20000 vertical segments, 3000 rectangles, 200000 segments in one column
+closed polygons (P1 to P4, R31, R35): 6000 polygons, 669309 pixels; V is the exact integral in 501649 that no sloped or vertical segment enters
+  R35 in 501545 that no segment enters, 39676 of them with a winding number other than 0; largest error of V: 72.839780517006
+rule checks: all held
 R50 against rationals and against 12 fraction bits, P7 at m = 0: pixels 692212 second seed 724178
 R50 weight pairs times texels: 29530 second seed 28295 largest intermediate: 66977792
 R50 against tent weights, inner source rectangles, origins to 2^20: pixels 48000

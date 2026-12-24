@@ -549,11 +549,18 @@ def check_unchanged(seed):
 
 def exact_pixels(segs, bx0, by0, bx1, by1):
     """For each pixel of a box: 2048 times the integral of the winding
-    number of the segments themselves (rational), and how many segments
-    that are not horizontal meet its open square."""
-    out = {(i, j): [F(0), 0] for j in range(by0, by1) for i in range(bx0, bx1)}
+    number of the segments themselves (rational), how many segments that
+    are not horizontal meet its open square, and how many horizontal ones
+    do."""
+    out = {(i, j): [F(0), 0, 0] for j in range(by0, by1) for i in range(bx0, bx1)}
     for seg in segs:
         ya, yb = sorted((seg[0][1], seg[1][1]))
+        if ya == yb:
+            lo, hi = sorted((seg[0][0], seg[1][0]))
+            if ya % 32 != 0:
+                for i in range(bx0, bx1):
+                    out[(i, ya // 32)][2] += lo < 32 * i + 32 and hi > 32 * i
+            continue
         s = 1 if seg[1][1] > seg[0][1] else -1
         for j in range(by0, by1):
             lo_y, hi_y = max(ya, 32 * j), min(yb, 32 * j + 32)
@@ -582,7 +589,10 @@ def add_values(*values):
 def check_fill(seed):
     """One closed polygon of 3 to 7 vertices on the grid: P1 to P4, R31 and
     R35, and step 4 of R36's derivation summed over its segments. Returns
-    the pixels, those that no segment enters, and the largest error of V."""
+    the pixels, those that no sloped or vertical segment enters (V is then
+    the exact integral), those that no segment at all enters (R35: the
+    winding number is then constant in the pixel), those of them with a
+    winding number other than 0, and the largest error of V."""
     rng = random.Random(seed)
     side = rng.randint(40, 640)
     ox, oy = rng.randint(-700, 700), rng.randint(-700, 700)
@@ -590,7 +600,7 @@ def check_fill(seed):
     segs = [(a, b) for a, b in zip(v, v[1:] + v[:1]) if a != b]
     rv = raster_value(segs)
     if not segs:
-        return 0, 0, 0
+        return 0, 0, 0, 0, 0
 
     shuffled = rng.sample(segs, len(segs))
     assert raster_value(shuffled) == rv, ('P1', seed)
@@ -619,8 +629,8 @@ def check_fill(seed):
         for b in band_pieces(seg):
             bands.setdefault(b.row, []).append(b)
     fv = [(F(x, 32), F(y, 32)) for x, y in v]
-    clean, worst = 0, F(0)
-    for (i, j), (e, entered) in exact.items():
+    integral_exact, clean, inside, worst = 0, 0, 0, F(0)
+    for (i, j), (e, entered, flat) in exact.items():
         V = vs[1][(i, j)]
         L, R = 32 * i, 32 * i + 32
         mine = [b for b in bands.get(j, []) if b.xl < R]
@@ -629,14 +639,18 @@ def check_fill(seed):
         assert abs(V - integral) < crossing if crossing else V == integral, ('R31', seed, i, j)
         assert abs(V - e) <= 32 * entered, ('step 4', seed, i, j, V, e, entered)
         worst = max(worst, abs(V - e))
-        if entered == 0:
+        integral_exact += entered == 0
+        if entered == 0 and flat == 0:
             clean += 1
             w = winding_at(fv, F(2 * i + 1, 2), F(2 * j + 1, 2))
+            inside += w != 0
             assert V == 2048 * w, ('R35', seed, i, j, V, w)
             assert vs[0][(i, j)] == (255 if w else 0) and odd[(i, j)] == (255 if w % 2 else 0)
-        if (i + j) % 16 == 0:  # the integral once more, from a clipped polygon
+        if (i + j) % 16 == 0:  # the counts and the integral once more, from the vertices
+            met = [a[1] == b[1] for a, b in edges(fv) if a != b and meets_open(a, b, i, j, i + 1, j + 1)]
+            assert (met.count(False), met.count(True)) == (entered, flat), ('open square', seed, i, j)
             assert e == -2048 * clip_area(fv, i, j, i + 1, j + 1), ('integral', seed, i, j)
-    return len(exact), clean, worst
+    return len(exact), integral_exact, clean, inside, worst
 
 
 def check_rule(pool):
@@ -657,8 +671,11 @@ def check_rule(pool):
     print('as under the rule replaced: %d vertical segments, %d rectangles, %d segments in one column'
           % tuple(sum(c) for c in zip(*r)))
     r = pool.map(check_fill, range(440000, 446000), chunksize=20)
-    print('closed polygons (P1 to P4, R31, R35):', len(r), 'pixels', sum(a for a, _, _ in r), 'entered by no segment',
-          sum(b for _, b, _ in r), 'largest error of V', float(max(w for _, _, w in r)))
+    pixels, integral_exact, clean, inside = (sum(c) for c in list(zip(*r))[:4])
+    print('closed polygons (P1 to P4, R31, R35): %d polygons, %d pixels; V is the exact integral in %d that no '
+          'sloped or vertical segment enters' % (len(r), pixels, integral_exact))
+    print('  R35 in %d that no segment enters, %d of them with a winding number other than 0; largest error of V: %s'
+          % (clean, inside, float(max(c[4] for c in r))))
 
 
 # ---------------------------------------------------------------- images
