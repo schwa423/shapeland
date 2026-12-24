@@ -351,3 +351,13 @@ item when he has gone over it. He may undo any of them.
 - [ ] **To revisit with Josh (D-148):** design/028's give-back from the CPU;
   design/033, less waiting for the GPU, with its test helper; design/027 and
   032 merged on timing alone, one main row never officially judged.
+- [ ] **Images from outside: eight small choices while building (design/028,
+      steps o1 and o2, branch `spinext-im`).** The three to look at:
+      (a) if a producer names a changed rectangle that lies outside its image,
+      later copies of that image are refused too, until the caller says
+      "all changed"; the design's own rule, but a trap for callers.
+      (b) More than 256 changed rectangles count as "all changed" (the number
+      is ours). (c) Taking an image away acts at once, ahead of updates still
+      waiting. The rest: which error is returned when; copies go by colour
+      channel for images stored in another order; a refused content leaves the
+      other images of its update alone.
