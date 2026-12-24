@@ -14,6 +14,8 @@ Tables: `data/sl3-bench`.
   on Paris's steady zoom or in any `bench-second` block (sharing is off there).
 - **`in-cold` saves less than predicted** but passes its limit of 5 ms.
   Its CPU time falls by 15.4 ms while its GPU time rises by 1.8 ms.
+  The rise of the GPU's time is the first run's: in the repeat it is 0.7 ms
+  (13.84 to 14.54, 1.050) and not established.
 - **Two rows are not judged.** The GPU probe beside them moved between the
   builds (design/009's guard, D-45). Their intervals are narrow (0.588 to
   0.600 and 0.809 to 0.824), far from the limits. The group `shared-levels` is

@@ -135,3 +135,26 @@ one build, 16 runs.
 - **For the app** [G]: frames paced at 120 Hz with light work sit at the lowest clock
   (`gpu-levels.md`), so a crossing's GPU part there starts lower than in either back-to-back
   figure; neither 10.5 nor 11.9 ms predicts it. The CPU saving is the part that carries over.
+
+## The repeat (`sl3-bench-2`, 2026-12-23)
+
+The pattern this note explains did not come back at its first size [M, same
+analysis on both runs; 496 samples a build]:
+
+| `in-cold`, before to with sharing | First run | Repeat |
+|---|---|---|
+| `gpu_frame`, ms | 12.09 to 13.88, 1.148, established | 13.84 to 14.54, 1.050, not established |
+| Render pass at 1296 or 972 MHz, share of frames | 62.5% to 12.7% | 33.9% to 32.6% |
+| at 778 or 648 MHz | 21.4% to 80.8% | 38.5% to 47.2% |
+| `frame_wall`, ms | 42.16 to 32.59 | 44.40 to 33.71 |
+
+- **What holds:** the pass costs the same at an equal level (within 3% at the
+  four common levels), so the levels account for its time. With sharing the
+  frame's first commit falls 11.5 ms earlier in both runs.
+- **What does not:** that earlier commit went with the lower levels in the
+  first run and hardly in the repeat, where the build without sharing ran low
+  as well. So the time of the commit is not enough by itself to set the level,
+  and the first run's 1.8 ms is not a fixed cost of sharing.
+- **The probe** (`spinext/steps/clk.md`, about seven minutes) reads its
+  predictions only if its own control runs show the first run's pattern. It is
+  worth running only if the third timing (`sl3-bench-3`) shows it.
