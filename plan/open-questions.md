@@ -1097,5 +1097,9 @@ section.
   out of view is replaced by the straight line between its ends (6,000 random
   cases, no difference); survives zoom and rotation; matters for one outline
   far larger than the view (a coast, a long road), hardly for the scenes held
-  today. It would feed the grid of pieces (D-142) in place of an index. Next:
-  the count `chunks0`, with a coast made in code.
+  today. It would feed the grid of pieces (D-142) in place of an index. Counted
+  (`spinext/reports/outline-chunks-count.md`): Paris zoomed far in walks 95 to
+  96% fewer segments (about 1.2 ms, computed), other views little; the coast
+  at 16 and 256 times walks at most 1.2 times what is in view. At 4,096 times
+  the rule's wording leaves the verdict open (about 50 segments are in view).
+  Open: whether to write the design, first step the demo's clipper.
