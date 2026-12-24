@@ -19,14 +19,14 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-pt0` | Per-tile rendering, panning and zooming (design/023) | experiment | Trimmed and timed: faster on all 12 zoom rows or level (`spinext/reports/per-tile-zoom-trimmed.md`). A memory count, a repeat of one row and a pan timing come before Josh decides |
 | `spinext-vk` | Whether independent GPU steps run faster side by side, on Metal (design/026, m1) | experiment | Measured and reported; the rest of the port waits for the per-tile decision (D-128) |
 | `probe-pad` | What one more dispatch costs in a real frame | throwaway measurement, never merged | `spinext/steps/pad.md` |
-| `spinext-i7` | Timing tools for images (design/024, i7) | merging | Built and reviewed; its timings run from its own build; goes in with the full check after `spinext-next`'s |
+| `spinext-i7` | Timing tools for images (design/024, i7) | merged | In `spinext` since 2026-12-23; can be cleaned up |
 | `spinext-direct` | The sort's steps get their size from the CPU (dispatch-cost report; D-83 item 1) | waiting | Built and reviewed; the judged timing, then a full check |
 | `probe-paced` | Two ways to keep steady-rate frames off the slow cores (`steps/paced2.md`) | active experiment, never merged | One short timing run |
 | `probe-backdrop` | What the second render of a blur-behind (backdrop) costs (`steps/e8m.md`) | active experiment, never merged | Compiling, then a short timing run |
 | `probe-ahead` | How short a level change gets when the next level is ready beforehand (`steps/ahead0.md`) | active experiment, never merged | Compiling, then a short timing run |
 | `spinext-cpu1` | Three small CPU savings that change no behaviour (`steps/cpu1.md`) | intend to merge what its timing keeps | Compiling, tests, a judged timing each |
-| `spinext-tr5` | Tracer slices for the fast CPU renderer (`steps/tr5.md`) | intend to merge when tested and timed | Compiling, tests, a judged timing |
-| `spinext-e6` | Blur in the demo, and shadows made on the GPU (design/022, step e6) | being built | Tests, then the builder, then a full check |
+| `spinext-tr5` | Tracer slices for the fast CPU renderer (`steps/tr5.md`) | intend to merge when tested and timed | Full check passed (3,220 tests); waits for its judged timing in quiet run 7 |
+| `spinext-e6` | Blur in the demo, and shadows made on the GPU (design/022, step e6) | merged | In `spinext` since 2026-12-23; can be cleaned up |
 | `spinext-dmg` | Counts damaged tiles whose pixels do not change (OQ-69) | experiment | Counted; its findings are on `spinext`, the program stays here |
 | `spinext-pt1` | The new coverage rule on the CPU renderers | waiting | Josh's decision on the coverage rule |
 | `spinext-n4` | Skipping empty rows when drawing | parked | Two GPU failures stopped it; taken up again only if the GPU hang investigation clears it. Both patches are kept, not applied |
