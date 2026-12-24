@@ -107,8 +107,10 @@ const TITLE_EVERY: Duration = Duration::from_millis(250);
 /// checks its channel again.
 const UPDATE_LIMIT: Duration = Duration::from_secs(1);
 
-/// Two failures of the GPU no further apart than this: the demo stops
-/// drawing (design/030's advice, "within a second or so").
+/// A frame begun no later than this after the recovery from a failure of
+/// the GPU, and met by another: the demo stops drawing (design/030's
+/// advice, "within a second or so"). Not from failure to failure: a kernel
+/// that hangs may run for longer before it is stopped.
 const TOO_SOON: Duration = Duration::from_secs(1);
 
 /// The render thread's events for the main thread.
@@ -629,17 +631,18 @@ type Present<'a> = &'a mut dyn FnMut(&Presenter, &Buffer) -> Result<(), String>;
 /// The failures of the GPU, for when to stop trying.
 #[derive(Debug, Default)]
 struct Failures {
-    last: Option<Instant>,
+    /// When the last recovery ended.
+    recovered: Option<Instant>,
     /// Whether the last came too soon after the one before: nothing is
     /// drawn any more on this renderer.
     gave_up: bool,
 }
 
 impl Failures {
-    /// Notes a failure at `at`; whether to go on.
-    fn note(&mut self, at: Instant) -> bool {
-        let is_soon = |last| at.duration_since(last) <= TOO_SOON;
-        self.gave_up |= self.last.replace(at).is_some_and(is_soon);
+    /// Notes the failure of a frame begun at `begun`; whether to go on.
+    fn note(&mut self, begun: Instant) -> bool {
+        let is_soon = |last| begun.duration_since(last) <= TOO_SOON;
+        self.gave_up |= self.recovered.is_some_and(is_soon);
         !self.gave_up
     }
 }
@@ -1020,27 +1023,28 @@ impl Render {
     }
 
     /// Draws and presents the frame of a display update shown at `shown_at`,
-    /// host seconds, if there is one to draw; `now` is the time at which it
-    /// is drawn. After a failure of the GPU the next one is a full redraw.
-    fn frame(&mut self, shown_at: f64, now: Instant, present: Present<'_>) {
+    /// host seconds, if there is one to draw. After a failure of the GPU
+    /// the next one is a full redraw.
+    fn frame(&mut self, shown_at: f64, present: Present<'_>) {
         if self.failures.gave_up {
             // Its error is shown.
             self.shown = Some(self.controller.view);
             self.retile = false;
             return;
         }
+        let begun = Instant::now();
         match self.shown_scene.content {
             Content::Playing(_) => self.playing_frame(shown_at, present),
             Content::Scene(_) => self.scene_frame(present),
         }
-        self.recover(now);
+        self.recover(begun);
     }
 
-    /// After a frame drawn at `now`: if a command buffer of the renderer
+    /// After a frame begun at `begun`: if a command buffer of the renderer
     /// ended in error, the renderer is made as new, all that the scene held
     /// on it is forgotten, and the next frame is owed whole; or the demo
     /// gives up.
-    fn recover(&mut self, now: Instant) {
+    fn recover(&mut self, begun: Instant) {
         let DemoRenderer::Metal(r) = self.stage.renderer() else {
             return;
         };
@@ -1048,14 +1052,17 @@ impl Render {
             return;
         };
         let mut e = format!("the GPU failed: {}", failure.error);
-        if self.failures.note(now) {
+        if self.failures.note(begun) {
             // Its rasters and images go with the recovery.
             if let Content::Playing(p) = &mut self.shown_scene.content {
                 p.player = None;
                 p.is_lost = false;
             }
             match self.stage.recover() {
-                Ok(()) => self.shown = None,
+                Ok(()) => {
+                    self.shown = None;
+                    self.failures.recovered = Some(Instant::now());
+                }
                 Err(e2) => {
                     e = format!("{e}; {e2}");
                     self.failures.gave_up = true;
@@ -1206,7 +1213,7 @@ fn render_main(
             return Ok(());
         }
         s.controller.tick();
-        s.frame(update.presentation_s, Instant::now(), &mut |on, pixels| {
+        s.frame(update.presentation_s, &mut |on, pixels| {
             on.present(&update.drawable, pixels, false).map(|_| ())
         });
         s.title();
@@ -1338,18 +1345,21 @@ mod tests {
         assert_eq!(pace.take(end, true), None, "nothing new");
     }
 
-    /// Failures more than a second apart are each recovered from; one that
-    /// comes sooner ends it, for good.
+    /// A failure more than a second after the last recovery is recovered
+    /// from; one that comes sooner ends it, for good.
     ///
-    /// Catches: a time kept from the first failure and not the last; a
-    /// third failure that starts it again.
+    /// Catches: a time kept from the first recovery and not the last; a
+    /// later failure that starts it again.
     #[test]
     fn a_second_failure_too_soon() {
         let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
         let mut failures = Failures::default();
-        let mut note = |ms| failures.note(start + Duration::from_millis(ms));
-        assert_eq!([0, 1001, 2002].map(&mut note), [true; 3]);
-        assert_eq!([3002, 9000].map(&mut note), [false; 2]);
+        for ms in [0, 3001, 6002] {
+            assert!(failures.note(at(ms)), "{ms}");
+            failures.recovered = Some(at(ms + 2000));
+        }
+        assert_eq!([9002, 20000].map(|ms| failures.note(at(ms))), [false; 2]);
         assert!(failures.gave_up);
     }
 
@@ -1372,9 +1382,9 @@ mod tests {
     }
 
     /// The picture presented for a display update, if one was.
-    fn update(s: &mut Render, shown_at: f64, now: Instant) -> Option<Vec<u8>> {
+    fn update(s: &mut Render, shown_at: f64) -> Option<Vec<u8>> {
         let mut picture = None;
-        s.frame(shown_at, now, &mut |_, pixels| {
+        s.frame(shown_at, &mut |_, pixels| {
             // SAFETY: a shared buffer that no GPU work writes: the frame's
             // render has completed.
             let bytes = unsafe {
@@ -1402,7 +1412,7 @@ mod tests {
     }
 
     /// What a demo with nothing before it draws of `s`'s last frame.
-    fn anew(name: &str, s: &Render, now: Instant) -> Vec<u8> {
+    fn anew(name: &str, s: &Render) -> Vec<u8> {
         let mut new = demo(name).expect("the GPU is in use");
         new.controller.view = s.controller.view;
         if let (Content::Playing(to), Content::Playing(from)) =
@@ -1410,7 +1420,7 @@ mod tests {
         {
             to.frame = from.frame;
         }
-        update(&mut new, 7.0, now).expect("nothing fails")
+        update(&mut new, 7.0).expect("nothing fails")
     }
 
     /// Each command buffer in turn of a scene's first or second frame ended
@@ -1423,7 +1433,6 @@ mod tests {
     /// scene given up as one that cannot be made.
     #[test]
     fn gpu_a_failure_is_drawn_over() {
-        let now = Instant::now();
         for (name, is_first) in [
             ("glyph", false),
             ("glyph", true),
@@ -1440,12 +1449,12 @@ mod tests {
                 };
                 let mut before = None;
                 if !is_first {
-                    before = update(&mut s, 10.0, now);
+                    before = update(&mut s, 10.0);
                     assert!(before.is_some(), "{what}: the first frame");
                     zoom(&mut s);
                 }
                 fail(&mut s, n);
-                if update(&mut s, 10.5, now).is_some() {
+                if update(&mut s, 10.5).is_some() {
                     // The frame has fewer.
                     assert_eq!(s.readout.error, None, "{what}");
                     break;
@@ -1458,9 +1467,9 @@ mod tests {
                 }
                 assert!(s.is_dirty(), "{what}: no frame owed");
 
-                let next = update(&mut s, 11.0, now).expect("a frame after a failure");
+                let next = update(&mut s, 11.0).expect("a frame after a failure");
                 assert_eq!(s.readout.error, None, "{what}: the next frame");
-                assert!(next == anew(name, &s, now), "{what}: the next frame");
+                assert!(next == anew(name, &s), "{what}: the next frame");
                 assert!(before.as_ref() != Some(&next), "{what}: nothing moved");
 
                 if let Content::Playing(p) = &mut s.shown_scene.content {
@@ -1469,8 +1478,8 @@ mod tests {
                 zoom(&mut s);
                 for shown_at in [11.0, 11.25] {
                     // None at the second time of a scene that stands still.
-                    if let Some(after) = update(&mut s, shown_at, now) {
-                        assert!(after == anew(name, &s, now), "{what}: at {shown_at}");
+                    if let Some(after) = update(&mut s, shown_at) {
+                        assert!(after == anew(name, &s), "{what}: at {shown_at}");
                     }
                 }
             }
@@ -1498,10 +1507,9 @@ mod tests {
             let token = r.render_in_place(&frame, TILE, &damage).expect("a render");
             assert!(token.try_wait().is_err());
 
-            let now = Instant::now();
-            assert_eq!(update(&mut s, 10.0, now), None, "{name}");
-            let next = update(&mut s, 10.5, now).expect("a frame after a failure");
-            assert!(next == anew(name, &s, now), "{name}");
+            assert_eq!(update(&mut s, 10.0), None, "{name}");
+            let next = update(&mut s, 10.5).expect("a frame after a failure");
+            assert!(next == anew(name, &s), "{name}");
         }
     }
 
@@ -1517,28 +1525,30 @@ mod tests {
             let Some(mut s) = demo(name) else {
                 return;
             };
-            let start = Instant::now();
-            let at = |ms| start + Duration::from_millis(ms);
-            for ms in [0, 1500] {
+            for _ in 0..2 {
+                // Long ago.
+                s.failures.recovered = None;
                 fail(&mut s, 1);
-                assert_eq!(update(&mut s, 1.0, at(ms)), None);
+                assert_eq!(update(&mut s, 1.0), None);
                 assert!(s.is_dirty(), "{name}: gave up at once");
-                assert!(update(&mut s, 1.0, at(ms)).is_some(), "{name}");
+                assert!(update(&mut s, 1.0).is_some(), "{name}");
                 zoom(&mut s);
             }
+            assert!(s.failures.recovered.is_some(), "{name}: no time kept");
+            s.failures.recovered = Some(Instant::now());
             fail(&mut s, 1);
-            assert_eq!(update(&mut s, 1.5, at(2000)), None);
+            assert_eq!(update(&mut s, 1.5), None);
             let error = s.readout.error.clone().unwrap_or_default();
             assert!(error.contains("stopped"), "{name}: {error}");
 
             zoom(&mut s);
-            assert_eq!(update(&mut s, 2.0, at(9000)), None, "{name}: drawn");
+            assert_eq!(update(&mut s, 2.0), None, "{name}: drawn");
             assert!(!s.is_dirty(), "{name}: not at rest");
             assert_eq!(s.readout.error, Some(error), "{name}: the error");
 
             s.command(Command::Renderer(RendererKind::Metal));
-            let again = update(&mut s, 2.0, at(9001)).expect("a new renderer");
-            assert!(again == anew(name, &s, start), "{name}: a new renderer");
+            let again = update(&mut s, 2.0).expect("a new renderer");
+            assert!(again == anew(name, &s), "{name}: a new renderer");
             assert_eq!(s.readout.error, None);
         }
     }
