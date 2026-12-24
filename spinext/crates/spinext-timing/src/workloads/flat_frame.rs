@@ -405,6 +405,26 @@ mod tests {
         }
     }
 
+    /// Both units' blocks on `simd` at its default thread count make their
+    /// workers' trace buffers when the harness asks, before a frame.
+    ///
+    /// Fails for `make_trace_buffers` missing from [`WholeFrames`] or from
+    /// `simd`'s [`Timed`].
+    #[test]
+    fn workers_have_their_trace_buffers_before_a_frame() {
+        use crate::workloads::trace_buffers::assert_buffers_when_asked;
+        const TEST: &str =
+            "workloads::flat_frame::tests::workers_have_their_trace_buffers_before_a_frame";
+        if !crate::trace::tests::alone(TEST) {
+            return;
+        }
+        for flattened in [true, false] {
+            let engine = Engine::SimdDefault;
+            let (mut w, ..) = frame_setup("glyph", SIZE, TILE, engine, flattened).unwrap();
+            assert_buffers_when_asked(&mut w, &format!("flattened: {flattened}"));
+        }
+    }
+
     /// Two setups of each block give the same items, pixel hashes
     /// included, and a timed frame's pixels hash as the setup frame's of
     /// its scale: every scene on `cpu` and `simd` at 1 thread, Glyph on
