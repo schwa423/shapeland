@@ -31,7 +31,7 @@ fn resize(player: &mut Player, side: f64) {
 /// Builds a frame with `panel` in it, and gives the bytes that the shadows'
 /// images, the levels of the panel's blur and the scratch then have.
 fn show(player: &mut Player, on: &mut dyn Passes, panel: &Panel) -> [u64; 3] {
-    player.build_with(on, 0, panel).unwrap();
+    player.build_with(on, 0, panel, [0, 0]).unwrap();
     player.release(on.renderer()).unwrap();
     let levels = player.blurs().unwrap().bytes();
     [player.shadows.bytes(), levels, on.log().scratch_bytes]

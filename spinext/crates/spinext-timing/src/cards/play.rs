@@ -187,18 +187,20 @@ struct Blurred {
 }
 
 impl Blurred {
-    /// `panel`, its rasters made, as the effect takes it.
+    /// `panel`, whose first corner is `fraction` 256ths beyond its origin,
+    /// as the effect takes it, its rasters made.
     fn node(
         &mut self,
         r: &mut dyn Renderer,
         panel: &Panel,
+        fraction: [u8; 2],
         stale: &mut Vec<RasterId>,
     ) -> Result<BlurNode, String> {
         let spot = |s: &super::panel::Shape| Spot {
             shape: Shape {
                 size: s.outline.size,
                 radius: s.outline.radius,
-                fraction: [0, 0],
+                fraction,
             },
             at: s.at,
             color: s.color,
@@ -212,7 +214,7 @@ impl Blurred {
             sigma: [panel.sigma; 2],
             scale: 1.0,
             origin: panel.origin,
-            fraction: [0.0; 2],
+            fraction: fraction.map(|f| f64::from(f) / 256.0),
             opacity: panel.opacity,
             clip: panel.clip,
             visible: true,
@@ -293,18 +295,24 @@ impl Player {
     /// `decide`.
     pub fn build_on(&mut self, on: &mut dyn Passes, f: u64) -> Result<&Frame, String> {
         let panel = self.cards.panel(f);
-        self.build_with(on, f, &panel)
+        self.build_with(on, f, &panel, [0, 0])
     }
 
     /// As [`Self::build_on`], the panel being `shown` and not that of frame
-    /// `f`.
-    fn build_with(&mut self, on: &mut dyn Passes, f: u64, shown: &Panel) -> Result<&Frame, String> {
+    /// `f`, its first corner `fraction` 256ths of a pixel beyond its origin.
+    pub(super) fn build_with(
+        &mut self,
+        on: &mut dyn Passes,
+        f: u64,
+        shown: &Panel,
+        fraction: [u8; 2],
+    ) -> Result<&Frame, String> {
         let whole = self.start(f);
         let shadows = self.shadow_nodes();
         let Some(panel) = &mut self.panel else {
             return Err("a player without its panel".into());
         };
-        let blur = panel.node(on.renderer(), shown, &mut self.stale)?;
+        let blur = panel.node(on.renderer(), shown, fraction, &mut self.stale)?;
 
         // Back to front: the panel is in front of every card.
         let entries = shadows.iter().filter_map(|n| self.shadows.entry(n));

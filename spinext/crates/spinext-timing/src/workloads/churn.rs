@@ -38,7 +38,7 @@
 //!
 //! The pixel check (design/009): [`CHECK_FRAMES`] frames of the same
 //! sequence on the block's renderer, each frame's pixels equal to `cpu`'s
-//! frame of the scene with its variant ([`reference`], drawn apart from
+//! frame of the scene with its variant ([`reference()`], drawn apart from
 //! the sequence). The renderer has one target buffer, so a frame's
 //! pixels are read at its end, before the next frame is rendered: in the
 //! check the previous frame is complete at each release. The timed frames

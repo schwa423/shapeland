@@ -11,11 +11,13 @@
 //!   items they are drawn as.
 //! - [`panel`]: the blurred panel in front of them (step e6).
 //! - [`play`]: the scene on a renderer.
+//! - [`scripts`]: the panel animated in one way at a time (step e7).
 //!
 //! [`RATE`] frames are a second, whatever the display shows of them.
 
 pub mod panel;
 pub mod play;
+pub mod scripts;
 pub mod shadow;
 
 use std::f64::consts::TAU;
