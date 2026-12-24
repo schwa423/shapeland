@@ -34,14 +34,25 @@ with what the demo's own placing computes. Milliseconds a frame, on `zoom` and
 the frame a run could reach: *T* = *G* + *B* + 0.5 ms, against the plain
 frame of the same run set (24.1 ms with cpu1).
 
-- T at most 16.0 ms: a design is written. T at least 19.0: the idea ends.
-  Between: Josh decides.
+- A design is written if T is at most 16.0 ms **and** the same sum of the 95th
+  percentiles (span and pass, the slices at their medians) is at most 16.7 ms.
+  The idea ends if T is at least 19.0. Between: Josh decides.
 - `deep-zoom` and 2048 x 2048 are reported beside it and decide nothing.
-- *G* reads the arm that keeps the GPU busy, *B* the arm whose caches were
-  written over before each frame: the harder one of each pair where the two
-  could mislead. The other arms are reported.
-- Known to lean: *G* keeps two small copies a run would not make (too high);
-  `deep-zoom` leaves out clipping its 28 or 29 large shapes (too low).
+- *G* reads the arm that keeps the GPU busy, which is nearer to a running zoom
+  (a GPU left idle is likely slower), *B* the arm whose caches were written
+  over before each frame. The other arms are reported.
+- *G* is computed by a script from slices of the same block, arm and level, and
+  a second time frame by frame inside the traced run; the two must agree within
+  0.2 ms.
+- The gap between the busy work and the frame's commit is reported beside the
+  pass: if the pass is over 1.5 ms longer, the CPU spins the difference before
+  the timer and the run is repeated.
+- One paced block at 60 Hz of the staged frame and of the pass is reported; it
+  decides nothing, and the design has to answer it.
+- Known to lean: *G* keeps two small copies and some work per fill that a run
+  would not do (too high by at most 0.5 ms);
+  `deep-zoom` leaves out clipping its 28 or 29 large shapes (too low). Clips of
+  single items, group rows, release and presenting are in neither.
 
 **Phase 1, while a timing run holds the machine: write only.** No cargo,
 rustc, GPU, app or window. Commit as `wip`, marked uncompiled. **Phase 2, when
