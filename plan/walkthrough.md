@@ -160,6 +160,9 @@ item when he has gone over it. He may undo any of them.
       large fill that threads share get no slice each, only a count, to stay
       within 300 slices a frame.
 
+- [ ] **Frosted glass, how many a frame** (e8m, 2026-12-23): design/022's
+      1 ms rule names no display; it is read at 4K, the strictest timed.
+
 ## Waiting for him
 
 - [ ] **design/028, images from outside** (`design/028-images-from-outside.md`,

@@ -48,3 +48,15 @@ is timed by itself. (The blur's own time is e6's report.)
 ## Now: written, not compiled
 
 A timing run holds the machine: **no cargo, no rustc, no GPU, no app.**
+
+## Fixed before the judged run (2026-12-23)
+
+- The design's rule names no display. It is read on the largest one timed,
+  the meadow at 3840 × 2160, moving, a quarter: `frame_wall` of `split` less
+  `image`. Over 1 ms there: one backdrop a frame. The other displays are
+  reported beside it.
+- Small regions are reported too: a rough run shows that a strip costs about
+  half of a quarter, so a count alone bounds little. A bound by covered area
+  plus a fixed cost for each is put to Josh with the figures.
+- A row of the page counts only if the GPU probes beside it read near 255 µs;
+  in the rough runs they stood near 845 at times.
