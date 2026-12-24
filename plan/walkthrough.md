@@ -372,6 +372,9 @@ item when he has gone over it. He may undo any of them.
       (a) If one picture is refused, the image could no longer be moved until
       its producer sent another. Ruled: only the picture itself, the part of it
       shown and its opaque mark wait; moving, scaling and fading go on.
+      One exception, on the safe side: if the part shown is larger than the
+      part newly asked for, the move waits too, so that nothing is drawn
+      outside the place asked for.
       (b) If a texture is let go and brought in again, a later "you may draw
       into it" value can be smaller than an earlier one: producers wait for the
       largest they were given. Said in the comments; the design does not say
