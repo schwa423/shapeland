@@ -135,11 +135,11 @@ pub trait Passes {
     fn renderer(&mut self) -> &mut dyn Renderer;
 
     /// The renders and the blurs asked for from here to the next such call,
-    /// or to [`Self::end_node`], are for `node`, which is a `BackdropBlur` or a `Blur` and is drawn by
-    /// `decisions`. Passes that time what a frame asks for name the times by
-    /// it; for others it is nothing. Passes that wrap others hand it on, or
-    /// those have times without a name. (It has a body, so that wrappers that
-    /// nobody asks for times need not.)
+    /// or to [`Self::end_node`], are for `node`, which is a `BackdropBlur` or
+    /// a `Blur` and is drawn by `decisions`. Passes that time what a frame
+    /// asks for name the times by it; for others it is nothing. Passes that
+    /// wrap others hand it on, or those have times without a name. (It has a
+    /// body, so that wrappers that nobody asks for times need not.)
     fn start_node(&mut self, node: NodeId, is_backdrop: bool, decisions: &Decisions) {
         let _ = (node, is_backdrop, decisions);
     }
