@@ -184,7 +184,8 @@ impl MetalRenderer {
     /// are counted in a log that is dropped, so the last render's frame
     /// log stays as that render left it.
     fn skip_stat(&mut self, at: u32) -> u64 {
-        self.wait_all_into(&mut FrameLog::default());
+        let waited = self.wait_all_into(&mut FrameLog::default());
+        self.timeline.or_panic(waited);
         self.skip_stats
             .iter()
             .map(|(counts, stats)| {

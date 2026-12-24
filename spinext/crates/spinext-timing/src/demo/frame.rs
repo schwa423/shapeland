@@ -1475,6 +1475,26 @@ impl Stage {
     pub fn switch(&mut self, kind: RendererKind) -> Result<(), String> {
         let next = DemoRenderer::new(kind)?;
         self.renderer = next;
+        self.forget();
+        Ok(())
+    }
+
+    /// Makes the renderer as new after a failed command buffer
+    /// (design/030, section 2), and empties the cache as [`Stage::switch`]
+    /// does: every raster, flat path and image it held is gone. Does
+    /// nothing without a failure the renderer has seen.
+    pub fn recover(&mut self) -> Result<(), String> {
+        if let DemoRenderer::Metal(r) = &mut self.renderer
+            && r.failure().is_some()
+        {
+            r.recover().map_err(|e| format!("recover: {e}"))?;
+            self.forget();
+        }
+        Ok(())
+    }
+
+    /// Empties the cache, whose rasters went with their renderer.
+    fn forget(&mut self) {
         self.cache.rasters.forget_all();
         let RasterCache {
             rasters, full_only, ..
@@ -1484,7 +1504,6 @@ impl Stage {
             full_only,
             ..RasterCache::new()
         };
-        Ok(())
     }
 
     /// Releases every raster the cache holds and every flat path its layer

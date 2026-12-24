@@ -356,7 +356,9 @@ impl TimelineValue {
 }
 
 impl MetalRenderer {
-    /// Polls; never blocks. Panics on a failed command buffer.
+    /// The largest value such that every command buffer up to it has
+    /// finished. Polls; never blocks. Frozen by a failed command buffer
+    /// (design/030).
     pub fn completed(&self) -> TimelineValue;
     /// The value after which the raster can be read: the later of its
     /// writer's value and the pool's layout value at the call, so it
