@@ -274,6 +274,393 @@ def check_structural(seed):
     return out
 
 
+# ---------------------------------------------------------------- rule I
+#
+# The checks of R24 to R36 against proto.py: the rule's integers against
+# rationals, and the checks of design/023 ("Checks") that concern the rule.
+# They are seeded and do not depend on the number of cases on the command
+# line. Areas are doubled square subpixels, 2048 to a pixel, as in R25.
+
+COORD = 1 << 20
+
+
+def left_exact(lo, hi, h, c):
+    """Twice the area left of x = c and right of a straight line that spans
+    x = lo..hi over a height h: rational lo and hi, no rounding."""
+    if c <= lo:
+        return F(0)
+    if c >= hi:
+        return F(h) * (2 * c - lo - hi)
+    return h * (c - lo) ** 2 / F(hi - lo)
+
+
+def left_by_clipping(b, c):
+    """The same for a band piece, from the area of a clipped polygon."""
+    far = max(b.xr, c) + 1
+    poly = [(F(x), F(y)) for x, y in ((b.xa, b.ya), (far, b.ya), (far, b.yb), (b.xb, b.yb))]
+    return 2 * clip_area(poly, F(b.xl), F(b.ya), F(c), F(b.yb)) if c > b.xl else F(0)
+
+
+def exact_x(seg, y):
+    (x0, y0), (x1, y1) = seg
+    return x0 + F((x1 - x0) * (y - y0), y1 - y0)
+
+
+def pair_of(b, i, q):
+    """R26's pair at any pixel i, with T from rationals."""
+    t = math.floor(left_by_clipping(b, 32 * i + 32)) - math.floor(left_by_clipping(b, 32 * i))
+    return (b.s * b.h if i == q else 0), (-b.s * t if i < q else b.s * (64 * b.h - t))
+
+
+def check_band(seg, b, rng, res):
+    """One band piece: the ends, K at column lines, q, T and the pairs."""
+    # Ends: the exact crossing rounded half up; a segment's end is exact.
+    for x, y in ((b.xa, b.ya), (b.xb, b.yb)):
+        e = exact_x(seg, y)
+        assert x == math.floor(e + F(1, 2)), ('end', seg, y, x, e)
+        res['ends'] += 1
+        res['ties'] += e.denominator == 2
+    assert 1 <= b.h <= 32 and 32 * b.row <= b.ya < b.yb <= 32 * b.row + 32
+    assert (b.xl, b.xr, b.w) == (min(b.xa, b.xb), max(b.xa, b.xb), abs(b.xa - b.xb))
+    p, r = math.floor(F(b.xl, 32)), math.ceil(F(b.xr, 32))
+    full = 64 * b.h
+
+    # q, by the unrounded form of its inequality.
+    if math.floor(left_by_clipping(b, 32 * p + 32)) != 0:
+        q = p
+        assert b.h * (64 * (32 * (p + 1) - b.xl) + 1024) >= b.w, ('holds at p + 1', seg, b)
+    else:
+        q = max(p + 1, math.ceil((F(b.w, b.h) - 1024) / 2048 + F(b.xl, 32)))
+        assert q <= r - 1, ('q below r', seg, b)
+    assert cover_column(b) == q, ('q', seg, b, q)
+
+    # The pairs, over every column that has one.
+    pairs = contributions(b)
+    assert 1 <= len(pairs) <= max(1, r - p), ('count', seg, b)
+    assert all(p <= i <= max(p, r - 1) for i, _, _ in pairs)
+    assert [(i, c) for i, c, _ in pairs if c != 0] == [(q, b.s * b.h)]
+    at = {i: (c, a) for i, c, a in pairs}
+    acc = total = 0
+    for i in range(p, max(r, p + 1)):
+        c, a = at.get(i, (0, 0))
+        acc += c
+        t = b.s * (64 * acc - a)  # the band piece's share of V, unsigned
+        assert (t in (0, 1)) if i < q else (1 <= t <= full), ('T', seg, b, i, t)
+        assert abs(a) <= (1 if i < q else 2047) and abs(c) <= 32, ('range', seg, b, i)
+        total += t
+        res['contributions'] += (c, a) != (0, 0)
+        res['area'] = max(res['area'], abs(a))
+    assert total == b.h * b.w + 2 * b.h * (32 * max(r, p + 1) - b.xr), ('sum of T', seg, b)
+
+    # K at column lines: every one of a short band piece, a sample of a long.
+    if r - p <= 12:
+        cols = range(p - 1, r + 3)
+    else:
+        cols = {p - 1, p, p + 1, p + 2, q - 1, q, q + 1, q + 2, r - 2, r - 1, r, r + 1, r + 2}
+        cols |= {rng.randrange(p, r + 1) for _ in range(8)}
+    for i in cols:
+        c = 32 * i
+        e, k = left_by_clipping(b, c), area_left(b, c)
+        assert e == left_exact(b.xl, b.xr, b.h, c), ('two exact areas', seg, b, c)
+        assert k == math.floor(e) and 0 <= e - k < 1, ('K', seg, b, c, k, e)
+        assert b.xl < c < b.xr or e == k, ('exact where not crossed', seg, b, c)
+        assert k <= (1 << 26) + (1 << 12) or i > r + 1
+        assert pair_of(b, i, q) == at.get(i, (0, 0)), ('pair', seg, b, i)
+        # Step 4 of R36's derivation: against the segment itself.
+        lo, hi = sorted((exact_x(seg, b.ya), exact_x(seg, b.yb)))
+        d = abs(pixel_share(b, i) - left_exact(lo, hi, b.h, c + 32) + left_exact(lo, hi, b.h, c))
+        assert d <= 32, ('crossing rounding', seg, b, i, d)
+        assert lo < c + 32 and hi > c or d == 0, ('segment outside the open square', seg, b, i, d)
+        res['share_error'] = max(res['share_error'], d)
+        res['lines'] += 1
+
+
+def check_segment(seg, rng, res):
+    (x0, y0), (x1, y1) = seg
+    bands = band_pieces(seg)
+    if y0 == y1:
+        assert not bands
+        return
+    # The band pieces cover the segment's height, one a row, and share ends.
+    assert [b.row for b in bands] == list(range(min(y0, y1) // 32, (max(y0, y1) - 1) // 32 + 1))
+    assert (bands[0].xa, bands[0].ya) == min((x0, y0), (x1, y1), key=lambda v: v[1])
+    assert (bands[-1].xb, bands[-1].yb) == max((x0, y0), (x1, y1), key=lambda v: v[1])
+    assert all((a.xb, a.yb) == (b.xa, b.ya) for a, b in zip(bands, bands[1:]))
+    assert all(b.s == (1 if y1 > y0 else -1) for b in bands)
+    if len(bands) > 40:  # a tall segment: its ends and a sample
+        bands = bands[:3] + rng.sample(bands[3:-3], 20) + bands[-3:]
+    for b in bands:
+        check_band(seg, b, rng, res)
+    res['bands'] += len(bands)
+    res['segments'] += 1
+
+
+def new_counts():
+    return {k: 0 for k in ('segments', 'bands', 'ends', 'ties', 'lines', 'contributions', 'area', 'share_error')}
+
+
+def merge_counts(rs):
+    out = new_counts()
+    for r in rs:
+        for k, v in r.items():
+            out[k] = max(out[k], v) if k in ('area', 'share_error') else out[k] + v
+    return out
+
+
+def extreme_segments():
+    """Segments between points at the limits of R7 and next to the origin."""
+    m = COORD
+    pts = [(x, y) for x in (-m, -m + 1, -1, 0, 1, m - 1, m) for y in (-m, -33, -1, 0, 1, 31, 32, m)]
+    out = [(a, b) for a in pts for b in pts if a[1] != b[1]]
+    for h in (1, 2, 3, 31, 32):
+        for y in (-m, -32, 0, m - 32):
+            out += [((-m, y), (m, y + h)), ((m, y), (-m, y + h)), ((-m, y + h), (m, y))]
+    return out
+
+
+def check_extremes(k):
+    """Part k of 16 of the extreme segments."""
+    rng, res = random.Random(400000 + k), new_counts()
+    for seg in extreme_segments()[k::16]:
+        check_segment(seg, rng, res)
+    return res
+
+
+def check_integers(seed):
+    """Random segments: short ones on either side of zero, moderate ones,
+    and ones made to have ties (dx * k / dy a half) at row lines."""
+    rng, res = random.Random(seed), new_counts()
+    for n in range(100):
+        kind = n % 4
+        size = rng.choice((40, 200, 1500))
+        x0, y0 = rng.randint(-size, size), rng.randint(-size, size)
+        if kind == 0:
+            seg = ((x0, y0), (rng.randint(-size, size), rng.randint(-size, size)))
+        elif kind == 1:  # dy = 2 * k with k odd, y0 on a row line's odd multiple: ties
+            k = 2 * rng.randint(0, 6) + 1
+            y0 = 32 * rng.randint(-20, 20)
+            seg = ((x0, y0), (x0 + rng.choice((-1, 1)) * (2 * rng.randint(0, 400) + 1) * k, y0 + 64 * k))
+        elif kind == 2:  # about one band high and wide
+            seg = ((x0, y0), (x0 + rng.randint(-5000, 5000), y0 + rng.randint(-40, 40)))
+        else:  # far from the origin
+            fx, fy = (rng.choice((-1, 1)) * rng.randint(COORD - 9000, COORD) for _ in range(2))
+            seg = ((fx, fy), (min(COORD, max(-COORD, fx + x0)), min(COORD, max(-COORD, fy + y0))))
+        if rng.random() < 0.5:
+            seg = (seg[1], seg[0])
+        check_segment(seg, rng, res)
+    return res
+
+
+def check_thresholds(seed):
+    """Flat segments one band high whose w is at, just below or just above
+    the largest for which R26's inequality holds at some column line."""
+    rng, res = random.Random(seed), new_counts()
+    for _ in range(20):
+        h, x0, row = rng.randint(1, 32), rng.randint(-5000, 5000), rng.randint(-9, 9)
+        i = x0 // 32 + 1 + rng.choice((0, 1, 1, 2, 3, rng.randint(4, 20)))
+        w = h * (64 * (32 * i - x0) + 1024) + rng.choice((-1, 0, 1, h - 1, h))
+        y0 = 32 * row + rng.randint(0, 32 - h)
+        ends = [(x0, y0), (x0 + w, y0 + h)] if rng.random() < 0.5 else [(x0 + w, y0), (x0, y0 + h)]
+        check_segment(tuple(ends), rng, res)
+    return res
+
+
+def check_long(seed):
+    """Segments up to 2^21 wide and 1 to 100 high, or long and steep."""
+    rng, res = random.Random(seed), new_counts()
+    for _ in range(10):
+        if rng.random() < 0.5:
+            w = min(2 * COORD, int(2 ** rng.uniform(5, 21.01)))
+            h = rng.randint(1, 100)
+        else:
+            h = int(2 ** rng.uniform(5, 17))
+            w = rng.randint(0, max(1, h // rng.choice((1, 2, 8, 100))))
+        x0, y0 = rng.randint(-COORD, COORD - w), rng.randint(-COORD, COORD - h)
+        ends = [(x0, y0), (x0 + w, y0 + h)]
+        if rng.random() < 0.5:
+            ends = [(x0 + w, y0), (x0, y0 + h)]
+        if rng.random() < 0.5:
+            ends.reverse()
+        check_segment(tuple(ends), rng, res)
+    return res
+
+
+def check_crossing_rounding():
+    """Step 4 of R36's derivation at h = 32, w <= 64: both ends off by half
+    a subpixel to the same side, every xl mod 32 and pixel."""
+    worst, n = F(0), 0
+    for w in range(65):
+        for xl in range(32):
+            b = Band(0, 1, 32, xl, 0, xl + w, 32, xl, xl + w, w)
+            for side in (F(-1, 2), F(1, 2)):
+                lo, hi = xl + side, xl + w + side
+                for i in range(-1, 4):
+                    e = left_exact(lo, hi, 32, 32 * i + 32) - left_exact(lo, hi, 32, 32 * i)
+                    worst = max(worst, abs(pixel_share(b, i) - e))
+                    n += 1
+    assert worst <= 32, worst
+    return n, worst
+
+
+# The rule that rule I replaces: a segment is cut at row lines and at column
+# lines, and each piece contributes to the one pixel it lies in.
+
+def cut_value(segs):
+    rv = {}
+    for (x0, y0), (x1, y1) in segs:
+        if y0 == y1:
+            continue
+        dx, dy = x1 - x0, y1 - y0
+        cuts = {F(0): (x0, y0), F(1): (x1, y1)}
+        for Y in range((min(y0, y1) // 32 + 1) * 32, max(y0, y1), 32):
+            cuts[F(Y - y0, dy)] = (rhu(x0 * (y1 - Y) + x1 * (Y - y0), dy), Y)
+        for X in range((min(x0, x1) // 32 + 1) * 32, max(x0, x1), 32):
+            cuts[F(X - x0, dx)] = (X, rhu(y0 * (x1 - X) + y1 * (X - x0), dx))
+        pts = [cuts[t] for t in sorted(cuts)]
+        for (xa, ya), (xb, yb) in zip(pts, pts[1:]):
+            if ya == yb:
+                continue
+            i, j = (xa + xb) // 64, (ya + yb) // 64
+            c, a = rv.get((i, j), (0, 0))
+            rv[(i, j)] = (c + yb - ya, a + (yb - ya) * (xa + xb - 64 * i))
+    return {k: v for k, v in rv.items() if v != (0, 0)}
+
+
+def check_unchanged(seed):
+    """Vertical segments, rectangles and segments that cross no column line:
+    the raster value of the rule replaced."""
+    rng = random.Random(seed)
+    span = 700
+    for _ in range(200):
+        x = rng.choice((32 * rng.randint(-20, 20), rng.randint(-span, span)))
+        seg = ((x, rng.randint(-span, span)), (x, rng.randint(-span, span)))
+        assert raster_value([seg]) == cut_value([seg]), ('vertical', seg)
+    for _ in range(30):
+        x0, x1, y0, y1 = (rng.randint(-span, span) for _ in range(4))
+        v = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+        segs = list(zip(v, v[1:] + v[:1]))
+        assert raster_value(segs) == cut_value(segs), ('rectangle', v)
+    for _ in range(2000):
+        i = rng.randint(-20, 20)
+        seg = tuple((32 * i + rng.randint(0, 32), rng.randint(-150, 150)) for _ in range(2))
+        assert raster_value([seg]) == cut_value([seg]), ('in one column', seg)
+    return 200, 30, 2000
+
+
+def exact_pixels(segs, bx0, by0, bx1, by1):
+    """For each pixel of a box: 2048 times the integral of the winding
+    number of the segments themselves (rational), and how many segments
+    that are not horizontal meet its open square."""
+    out = {(i, j): [F(0), 0] for j in range(by0, by1) for i in range(bx0, bx1)}
+    for seg in segs:
+        ya, yb = sorted((seg[0][1], seg[1][1]))
+        s = 1 if seg[1][1] > seg[0][1] else -1
+        for j in range(by0, by1):
+            lo_y, hi_y = max(ya, 32 * j), min(yb, 32 * j + 32)
+            if lo_y >= hi_y:
+                continue
+            lo, hi = sorted((exact_x(seg, lo_y), exact_x(seg, hi_y)))
+            left = left_exact(lo, hi, hi_y - lo_y, 32 * bx0)
+            for i in range(bx0, bx1):
+                right = left_exact(lo, hi, hi_y - lo_y, 32 * i + 32)
+                cell = out[(i, j)]
+                cell[0] += s * (right - left)
+                cell[1] += lo < 32 * i + 32 and hi > 32 * i
+                left = right
+    return out
+
+
+def add_values(*values):
+    out = {}
+    for rv in values:
+        for k, (c, a) in rv.items():
+            cc, aa = out.get(k, (0, 0))
+            out[k] = (cc + c, aa + a)
+    return {k: v for k, v in out.items() if v != (0, 0)}
+
+
+def check_fill(seed):
+    """One closed polygon of 3 to 7 vertices on the grid: P1 to P4, R31 and
+    R35, and step 4 of R36's derivation summed over its segments. Returns
+    the pixels, those that no segment enters, and the largest error of V."""
+    rng = random.Random(seed)
+    side = rng.randint(40, 640)
+    ox, oy = rng.randint(-700, 700), rng.randint(-700, 700)
+    v = [(ox + rng.randint(0, side), oy + rng.randint(0, side)) for _ in range(rng.randint(3, 7))]
+    segs = [(a, b) for a, b in zip(v, v[1:] + v[:1]) if a != b]
+    rv = raster_value(segs)
+    if not segs:
+        return 0, 0, 0
+
+    shuffled = rng.sample(segs, len(segs))
+    assert raster_value(shuffled) == rv, ('P1', seed)
+    dx, dy = rng.randint(-50, 49), rng.randint(-50, 49)
+    moved = [tuple((x + 32 * dx, y + 32 * dy) for x, y in seg) for seg in segs]
+    assert raster_value(moved) == {(i + dx, j + dy): p for (i, j), p in rv.items()}, ('P2', seed)
+    for a, b in segs:
+        assert raster_value([(b, a)]) == {k: (-c, -t) for k, (c, t) in raster_value([(a, b)]).items()}, ('P4', seed)
+    k = rng.randrange(2, len(v))  # the chord v[0] v[k - 1]
+    one, two = v[:k], v[k - 1:] + v[:1]
+    halves = [raster_value(list(zip(part, part[1:] + part[:1]))) for part in (one, two)]
+    assert add_values(*halves) == rv, ('chord', seed)
+    sums = {}
+    for (i, j), (c, _) in rv.items():
+        sums[j] = sums.get(j, 0) + c
+    assert not any(sums.values()), ('P3', seed)
+
+    box = (min(x for x, _ in v) // 32 - 1, min(y for _, y in v) // 32 - 1,
+           max(x for x, _ in v) // 32 + 2, max(y for _, y in v) // 32 + 2)
+    exact = exact_pixels(segs, *box)
+    vs = coverage(rv, 'nonzero', box[0], box[2], box[1], box[3])
+    odd = coverage(rv, 'evenodd', box[0], box[2], box[1], box[3])[0]
+    # R31's integral, of the band pieces.
+    bands = {}
+    for seg in segs:
+        for b in band_pieces(seg):
+            bands.setdefault(b.row, []).append(b)
+    fv = [(F(x, 32), F(y, 32)) for x, y in v]
+    clean, worst = 0, F(0)
+    for (i, j), (e, entered) in exact.items():
+        V = vs[1][(i, j)]
+        L, R = 32 * i, 32 * i + 32
+        mine = [b for b in bands.get(j, []) if b.xl < R]
+        integral = sum(b.s * (left_exact(b.xl, b.xr, b.h, R) - left_exact(b.xl, b.xr, b.h, L)) for b in mine)
+        crossing = sum(b.xl < L < b.xr or b.xl < R < b.xr for b in mine)
+        assert abs(V - integral) < crossing if crossing else V == integral, ('R31', seed, i, j)
+        assert abs(V - e) <= 32 * entered, ('step 4', seed, i, j, V, e, entered)
+        worst = max(worst, abs(V - e))
+        if entered == 0:
+            clean += 1
+            w = winding_at(fv, F(2 * i + 1, 2), F(2 * j + 1, 2))
+            assert V == 2048 * w, ('R35', seed, i, j, V, w)
+            assert vs[0][(i, j)] == (255 if w else 0) and odd[(i, j)] == (255 if w % 2 else 0)
+        if (i + j) % 16 == 0:  # the integral once more, from a clipped polygon
+            assert e == -2048 * clip_area(fv, i, j, i + 1, j + 1), ('integral', seed, i, j)
+    return len(exact), clean, worst
+
+
+def check_rule(pool):
+    r = merge_counts(pool.imap_unordered(check_extremes, range(16)))
+    print('rule integers against rationals, segments at the limits: %(segments)d segments, %(bands)d band '
+          'pieces, %(ties)d ties, %(lines)d column lines, largest |area| %(area)d' % r)
+    r = merge_counts(pool.imap_unordered(check_integers, range(410000, 410150), chunksize=2))
+    print('rule integers against rationals, random: %(segments)d segments, %(bands)d band pieces, %(ends)d ends '
+          'of which %(ties)d ties, %(lines)d column lines, largest |area| %(area)d' % r)
+    print('  largest error of a segment in a pixel, of 2048 (R36 step 4: at most 32):', float(r['share_error']))
+    r = merge_counts(pool.imap_unordered(check_thresholds, range(415000, 415100), chunksize=2))
+    print('segments at the threshold of q: %(segments)d segments, %(contributions)d contributions' % r)
+    r = merge_counts(pool.imap_unordered(check_long, range(420000, 420400), chunksize=2))
+    print('long segments: %(segments)d segments, %(contributions)d contributions, largest |area| %(area)d' % r)
+    n, worst = check_crossing_rounding()
+    print('R36 step 4 at h = 32, w <= 64: cases', n, 'largest', float(worst))
+    r = pool.map(check_unchanged, range(430000, 430100), chunksize=2)
+    print('as under the rule replaced: %d vertical segments, %d rectangles, %d segments in one column'
+          % tuple(sum(c) for c in zip(*r)))
+    r = pool.map(check_fill, range(440000, 446000), chunksize=20)
+    print('closed polygons (P1 to P4, R31, R35):', len(r), 'pixels', sum(a for a, _, _ in r), 'entered by no segment',
+          sum(b for _, b, _ in r), 'largest error of V', float(max(w for _, _, w in r)))
+
+
 # ---------------------------------------------------------------- images
 #
 # The checks of design/024's Appendix B on R49, R50, R38 and P7 to P9,
@@ -636,6 +1023,9 @@ if __name__ == '__main__':
     print('failures:', len(bad))
     for m in bad[:20]:
         print('  ', m)
+    with Pool() as pool:
+        check_rule(pool)
+    print('rule checks: all held')
     with Pool() as pool:
         check_images(pool)
     print('image checks: all held')
