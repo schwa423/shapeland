@@ -24,9 +24,9 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `probe-paced` | Two ways to keep steady-rate frames off the slow cores (`steps/paced2.md`) | active experiment, never merged | One short timing run |
 | `probe-backdrop` | What the second render of a blur-behind (backdrop) costs (`steps/e8m.md`) | active experiment, never merged | Compiling, then a short timing run |
 | `probe-ahead` | How short a level change gets when the next level is ready beforehand (`steps/ahead0.md`) | active experiment, never merged | Compiling, then a short timing run |
-| `spinext-cpu1` | Three small CPU savings that change no behaviour (`steps/cpu1.md`) | merging | All three savings kept by their timings; full check on `spinext-int` running |
-| `spinext-int` | cpu1 and tr5 joined on `spinext` for one full check | merging | Merged when the check is green |
-| `spinext-tr5` | Tracer slices for the fast CPU renderer (`steps/tr5.md`) | merging | Timed, nothing slower; full check on `spinext-int` running |
+| `spinext-cpu1` | Three small CPU savings that change no behaviour (`steps/cpu1.md`) | merged | In `spinext` since 2026-12-24; can be cleaned up |
+| `spinext-int` | cpu1 and tr5 joined on `spinext` for one full check | merged | In `spinext` since 2026-12-24; can be cleaned up |
+| `spinext-tr5` | Tracer slices for the fast CPU renderer (`steps/tr5.md`) | merged | In `spinext` since 2026-12-24; can be cleaned up |
 | `spinext-e6` | Blur in the demo, and shadows made on the GPU (design/022, step e6) | merged | In `spinext` since 2026-12-23; can be cleaned up |
 | `spinext-dmg` | Counts damaged tiles whose pixels do not change (OQ-69) | experiment | Counted; its findings are on `spinext`, the program stays here |
 | `spinext-pt1` | The new coverage rule on the CPU renderers | waiting | Josh's decision on the coverage rule |
