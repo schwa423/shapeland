@@ -1318,3 +1318,4 @@ them are in the log below (search for "S2").
 - 2026-12-24 14:24 PST: p3's second tests written (nothing in `cpu` departs from R51 or R52 as read); p4 (`simd` draws gradients) starts, writing only.
 - 2026-12-24 14:29 PST: design/036 (stroke outlines without overlaps at inner corners) drafted; its review starts.
 - 2026-12-24 14:32 PST: tests for r3 and r4 on the new rule written by the reviewer (15 files on `spinext-rule-metal`, two in `simd`), literals of 25 worked cases among them; nothing run yet. The builder adds the write cap.
+- 2026-12-24 14:33 PST: p4 (`simd` draws gradients) written, not compiled; p5 (Metal: model, then kernel) starts, writing only.
