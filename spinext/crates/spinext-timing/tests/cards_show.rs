@@ -314,7 +314,6 @@ fn a_failed_blur_is_not_told_as_made() {
 ///
 /// Catches: a frame that failed told as if it had been drawn.
 #[test]
-#[ignore = "open since e8: the player tells Some(Whole) of a frame that failed after the panel's blur"]
 fn a_failed_glass_is_not_told_as_a_blur_made() {
     assert_eq!(after_a_failure(1), [None, Some(Made::Nothing)]);
 }

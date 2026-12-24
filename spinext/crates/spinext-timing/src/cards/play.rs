@@ -532,7 +532,7 @@ impl Player {
         let room = allowed.saturating_sub(self.shadows.wanted(&shadows, &decisions));
         // Right after the panel's rasters: their damage is told only once.
         let blurred = panel.blurs.frame(on, &[blur], &decisions, room)?;
-        self.blur_made = blurred.made.first().map(|(_, made)| *made);
+        let made = blurred.made.first().map(|(_, made)| *made);
         let held = panel.blurs.bytes() + on.log().scratch_bytes.max(glass_scratch);
         let room = allowed.saturating_sub(held);
         let shadows = self.shadows.frame_on(on, &shadows, &decisions, room)?;
@@ -543,6 +543,8 @@ impl Player {
             let room = allowance.saturating_sub(held);
             glass.glaze(on, pane, nodes, &mut self.frame, &decisions, room)?;
         }
+        // Told only of a frame that did not fail.
+        self.blur_made = made;
         Ok(self.taken(whole))
     }
 

@@ -95,8 +95,8 @@ pub struct Beneath<'a> {
     /// one whose clip is no tighter than the surface is always rendered.
     pub frame: &'a Frame,
     /// Where what is beneath differs from the last frame taken, also beyond
-    /// the surface's edge. It includes the damage of effects beneath and
-    /// where an item is no longer beneath.
+    /// the surface's edge. It includes the damage of effects beneath; items
+    /// that come, go or change places need not be told ([`Self::items`]).
     pub damage: &'a [Rect],
 }
 
