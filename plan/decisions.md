@@ -2141,3 +2141,14 @@ wants to **revisit 1, 3 and 4 later** (`plan/walkthrough.md`):
    automatic form, as mended, is judged no slower in its next timing. He was
    told that one main row was never officially judged, though three runs
    agree on about 40% less.
+
+## D-149 — design/029 goes on after its speed probe (2026-12-24)
+
+Josh saw both readings of p0 (`spinext/reports/paints-probe.md`): a
+full-screen gradient costs what a flat colour does, a see-through gradient
+layer in a stack 2.5 to 3 times a flat one, about 0.2 ms more at 2048 x 2048.
+"Yes build gradients further." So steps p1 to p7 are built as approved in
+D-146; the new rule text is still shown to him before any merge (he is
+reading it). His idea for the layered cost, bringing a tile's colour stops
+into the kernel once a tile and not reading them for every pixel, is tried as
+one more form of the probe before p5.

@@ -1124,3 +1124,16 @@ section.
   A = 0 and D = 0, so comparing the map's integers would show it. That matters
   once something downstream can redraw part of the screen (OQ on damage).
   (Josh, 2026-12-24)
+  A more general test than "vertical" (Josh suspected one): with the map
+  restated about a fixed point of the screen, a tile's paint is unchanged
+  when those integers and the source are the same as last frame's. That
+  covers moves along the gradient's lines of equal colour in any direction,
+  and paints fixed to the screen; a tile wholly beyond an end stop is one
+  colour whatever the map does. Kept for the damage work.
+- **OQ-91 — A gradient's idea for more than colour.** Josh would like the
+  notion of a gradient (not necessarily the fast implementation) to be able to
+  feed varying inputs to physically based materials: roughness, height,
+  a normal. Part of OQ-26. A map gives a position from a pixel; what is read
+  there need not be a colour. To settle with OQ-26: how a material names
+  several such inputs, their formats, and that shading stays outside the
+  renderer boundary. (2026-12-24)

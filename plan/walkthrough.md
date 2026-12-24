@@ -348,6 +348,16 @@ item when he has gone over it. He may undo any of them.
 - [ ] **Rounding allowed in the picture check of the cards' timing blocks**
   (`spinext/steps/fr0.md`): one level of 255 for each shadow lying over
   another, two more under a blurred panel; at most five.
+- [ ] **Why "send shapes to the GPU earlier" and "straight-lines sharing" are
+  hard to combine** (Josh asked for this one to be explained in more detail).
+  From the review (`spinext/reports/review-033-s.md`, point 1): sharing holds
+  each straight-edged shape once for all detail levels, and takes note of who
+  holds what at the end of a frame, in one step (`hold_shared`). Sending early
+  replaces the end of a frame by its own path (`commit_streamed`), which has no
+  such step: shapes would be sent, held by nobody, never freed, and sent again.
+  The clean-up of too many shared shapes also reads a list that is empty in
+  such a frame, and could drop shapes in use. Git reports no conflict. Show:
+  both frames side by side, the change, its tests, what it cost.
 - [ ] **To revisit with Josh (D-148):** design/028's give-back from the CPU;
   design/033, less waiting for the GPU, with its test helper; design/027 and
   032 merged on timing alone, one main row never officially judged.
