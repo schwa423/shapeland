@@ -22,6 +22,7 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-i7` | Timing tools for images (design/024, i7) | merging | Built and reviewed; its timings run from its own build; goes in with the full check after `spinext-next`'s |
 | `spinext-direct` | The sort's steps get their size from the CPU (dispatch-cost report; D-83 item 1) | waiting | Built and reviewed; the judged timing, then a full check |
 | `probe-paced` | Two ways to keep steady-rate frames off the slow cores (`steps/paced2.md`) | active experiment, never merged | One short timing run |
+| `probe-backdrop` | What the second render of a blur-behind (backdrop) costs (`steps/e8m.md`) | active experiment, never merged | Compiling, then a short timing run |
 | `spinext-e6` | Blur in the demo, and shadows made on the GPU (design/022, step e6) | being built | Tests, then the builder, then a full check |
 | `spinext-dmg` | Counts damaged tiles whose pixels do not change (OQ-69) | experiment | Counted; its findings are on `spinext`, the program stays here |
 | `spinext-pt1` | The new coverage rule on the CPU renderers | waiting | Josh's decision on the coverage rule |
