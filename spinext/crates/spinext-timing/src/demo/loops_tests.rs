@@ -1035,7 +1035,7 @@ fn on_stage(stage: &mut Stage, scene: &DemoScene, v: &View, size: SurfaceSize) -
 /// a group's clip that G meets are left with no segment at all (the two
 /// rectangles, all round G, have 4 each); and Paris's deep zoom.
 ///
-/// Mutation: loops up to 100 px inside G's edges left out.
+/// Mutation: loops up to 200 px inside G's edges left out.
 #[test]
 fn gpu_skipped_loops_on_every_renderer() {
     let test = "gpu_skipped_loops_on_every_renderer";
