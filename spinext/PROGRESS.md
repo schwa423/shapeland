@@ -1325,3 +1325,4 @@ them are in the log below (search for "S2").
 - 2026-12-24 14:41 PST: design/036 (stroke outlines) in review, five picks shown to Josh. r4: guard tests written, cap reviewed; the builder closes the unread overflow word of prepared chains and hardens the first-run script.
 - 2026-12-24 14:43 PST: per-tile's CPU model: the three faults fixed (block bound for any order of edges; split shapes ask for no more memory), proofs being checked; first-run script ready.
 - 2026-12-24 14:47 PST: r4: prepared chains' overflow is read too (the older gap), Drop is safe on a failing thread, the first-run script runs one GPU test a command with time limits. Still nothing compiled.
+- 2026-12-24 14:48 PST: per-tile's model reserves about what curves use (201 blocks for 200); c2 (effects report their cost) starts on `spinext-cost2`, writing only.
