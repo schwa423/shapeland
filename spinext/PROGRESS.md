@@ -1327,3 +1327,4 @@ them are in the log below (search for "S2").
 - 2026-12-24 14:47 PST: r4: prepared chains' overflow is read too (the older gap), Drop is safe on a failing thread, the first-run script runs one GPU test a command with time limits. Still nothing compiled.
 - 2026-12-24 14:48 PST: per-tile's model reserves about what curves use (201 blocks for 200); c2 (effects report their cost) starts on `spinext-cost2`, writing only.
 - 2026-12-24 14:48 PST: p5 (Metal draws gradients: model, kernel, renderer) written, not compiled; p4 and p5 are read by a new reviewer before their first run. Kept: `maps_gpu_refusals.rs` still holds before `enable_maps`; check 16 joins `Check::ALL` with design/029's edit after the first run.
+- 2026-12-24 14:49 PST: r4 is ready for its first compile and run (`a66364d3`): the race in reading overflow words is fixed.
