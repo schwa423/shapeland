@@ -2347,3 +2347,27 @@ joins were the occasion). New code gives the reason at each choice a reader
 would question: what was the alternative, why it lost, what would break. Some
 day everything should read like literate code; that is not an immediate goal,
 and nothing is rewritten for it now.
+
+## D-165 — Loop skipping merges on its first timing (2026-12-24)
+
+Josh approved the merge into `spinext` of loop skipping (D-150) on the result
+of `loops-1`, once its full check passes: Paris zoomed far in 3.1 ms a frame
+faster at both sizes, no row established slower. He was told that both far-zoom
+blocks are marked `drift` (only the GPU's probe moved) and that other rows are
+marked too, so that "nothing slower" is not fully confirmed. No recorded
+verdict changes.
+
+## D-166 — A block whose GPU probe alone moved is judged by parts (2026-12-24)
+
+Amends D-45. Josh's choice, from now on: when only GPU-time or wall probe rows
+of a block meet the established rule, (1) its GPU-time rows stay `drift`;
+(2) its rows of thread CPU time are judged by the ordinary rule; (3) a wall row
+is judged with its interval widened on both sides by the change of the block's
+GPU time a frame, over the row's median, and is established only if the widened
+interval lies wholly outside 0.98 to 1.02. A CPU-loop probe that moves still
+withholds the whole block. D-66 stands: a slower verdict must repeat before a
+step is reverted for it.
+
+It holds for comparisons started after this decision (15:22 PST): not for
+`loops-1` or `gf-1`. The table shows what the old rule would have said beside
+it. Basis: `research/spinext-drift-guard.md`.

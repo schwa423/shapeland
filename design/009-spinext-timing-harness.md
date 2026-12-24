@@ -414,6 +414,13 @@ A/B by alternated runs with a bootstrap interval on the ratio.
   levels about 2.2 times apart, and their probes move with them).
   Every row of such a block gets the verdict `drift` and is not
   judged; the table lists the blocks, and the remedy is more runs.
+  Amended 2026-12-24 (D-166): when only GPU-time or wall probe rows
+  moved, the block is judged by parts. Its GPU-time rows stay
+  `drift`; its rows of thread CPU time are judged as usual; a wall
+  row is judged with its interval widened by the change of the
+  block's GPU time a frame, because a slower GPU clock can delay a
+  frame by no more than that. A CPU-loop probe that moves still
+  withholds the block.
   The plain test of the probe's interval excluding 1 is not used,
   because with six probe rows a block it would withhold about a
   quarter of all blocks by chance. *Near zero:* a row whose median
