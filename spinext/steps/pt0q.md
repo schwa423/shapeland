@@ -35,3 +35,16 @@ grow by at most 2%.
 **Now: reading, and the counting program written, uncompiled**, on
 `spinext-pt0`. Building anything more waits for the owner. Rules: `o1.md`
 ("Rules (also for steps o2 and o3)"), `night-rules.md`.
+
+**Added before the count was run (2026-12-24, from the owner's second
+thought).** The owner asks whether the squares not made yet could be stood in
+for by long straight edges, so that a shape never needs its whole outline
+again. What such an edge has to carry is only the winding it hands to the
+squares on its right. Exactly that is one sum of covers a pixel row, which the
+kernels already take in at a square's left edge, and it depends on the outline
+alone, so nothing has to be kept up to date as squares are added. An index made
+once a shape and transform, listing for each square its segments and the row
+sums at its left edge, would give a new square only its own segments. The count
+therefore reports the pan clause twice: by whole outlines walked again (no
+index), and by segments handed to new squares plus their row sums (with one),
+with the index's bytes and the work to build it.

@@ -2071,3 +2071,14 @@ No dither against bands in long soft gradients now. Before dither is added,
 the state of the art in dither and noise is studied, blue noise and the
 rendering talk on the game "Inside" as starting points; what is found may
 serve the effects as well (OQ-85, `research/spinext-dither.md`).
+
+## D-144 — Paints: the renderer knows screen positions only (2026-12-24)
+
+design/029, questions 4 and 5, option (a) and its point of process. A paint
+is given in screen coordinates; the layer above ties it to a shape by giving
+its place anew each frame, so that moving with the shape and staying with
+the screen both work, under rotation and scale too. The new text of the
+pixel rules is written in step p1, checked by the prototype, and shown to
+Josh before anything merges. With D-141 and D-143 every question of
+design/029 is answered; approval of the design as a whole is asked for
+separately.
