@@ -73,7 +73,13 @@
 //!   1280 × 800 paced at 100 ms: `bench-paced:paris-1280x800`),
 //!   `image-cover` (design/024 prediction 9: `bench`'s move frame of Paris
 //!   under one last instance that covers the surface, `--cover`, with
-//!   markers: `image-cover:paris-1280x800`, `image-cover:paris-2048x2048`)
+//!   markers: `image-cover:paris-1280x800`, `image-cover:paris-2048x2048`),
+//!   `windows` (a desktop of eight windows, glyph by glyph, one window moved
+//!   or one page scrolled: `windows:1280x800`, `windows:3840x2160`) and
+//!   `cards` (the demo's cards with shadows, one of them moving, without the
+//!   blurred panel, with its blur kept and with it made each frame:
+//!   `cards:1920x1080`, `cards:3840x2160`), both only in a build with
+//!   `--features app-blocks`, else an error that says so,
 //!   or unit names
 //!   (`flush`, `render:glyph`,
 //!   `render:glyph-rounded`, `stage-paced`, `paced:glyph`, `paced:line`,
@@ -94,8 +100,8 @@
 //!   `stages,paced,b2b,prepare` (`damage`, `typing`, `bench`, `churn`,
 //!   `xform`, `flat`, `flat-frame`, `flat-bench`, `bench-tiles`,
 //!   `flat-frame-metal`, `flat-frame-chains`, `flat-frame-gpu`,
-//!   `bench-second`, `baselines`, `flush-apart`, `bench-paced` and
-//!   `image-cover` only when named). The units
+//!   `bench-second`, `baselines`, `flush-apart`, `bench-paced`,
+//!   `image-cover`, `windows` and `cards` only when named). The units
 //!   run in that order rotated left by the number of runs already in
 //!   `runs.tsv`.
 //! - `--size` (default `1280x800`) and `--tile` (default 16): every
@@ -121,7 +127,9 @@
 //!   runs for as long as a sampler needs. The `params` item gains
 //!   `bench_only KIND`. With `--bench-markers`, refused without
 //!   `--bench-only`, that kind's block with markers runs too, before the
-//!   other, and the `params` item gains `bench_markers on`.
+//!   other, and the `params` item gains `bench_markers on`. With a unit of
+//!   `windows` or `cards` it needs no `--bench-only`: each of their kinds
+//!   then has one more block, with markers.
 //! - `--image-form` (design/024 prediction 4): every frame of the stage
 //!   set's units (`stages`) and of `bench`'s, the frames of the pixel checks
 //!   included, is drawn with the image form of `metal`'s composite, which
@@ -163,11 +171,11 @@ use crate::tsv::{
 };
 use crate::workloads::{
     self, B2B_FULL_PREFIX, B2B_FULL_UNITS, BASELINES_UNITS, BENCH_PACED_UNITS, BENCH_SECOND_UNITS,
-    BlockResult, CHURN_UNITS, DAMAGE_UNITS, FIRST_HEAVY_UNITS, FLAT_BENCH_UNITS,
+    BlockResult, CARDS_UNITS, CHURN_UNITS, DAMAGE_UNITS, FIRST_HEAVY_UNITS, FLAT_BENCH_UNITS,
     FLAT_FRAME_CHAINS_UNITS, FLAT_FRAME_GPU_UNITS, FLAT_FRAME_METAL_UNITS, FLAT_FRAME_UNITS,
     FLAT_UNITS, FLUSH_APART_UNITS, GAME_UNITS, IMAGE_COVER_UNITS, PACED_FULL_PREFIX, PACED_UNITS,
     PREPARE_UNITS, Params, Profile, STAGE_UNITS, TEXT_BASELINES_UNITS, TEXT_UNITS, TILE_COPY_UNITS,
-    TYPING_UNITS, Unit, XFORM_UNITS,
+    TYPING_UNITS, Unit, WINDOWS_UNITS, XFORM_UNITS,
     bench::{BENCH_TILES_UNITS, BENCH_UNITS, BenchKind, Cover},
 };
 
@@ -216,6 +224,8 @@ fn unit_by_name(name: &str) -> Option<Unit> {
         .chain(&TEXT_BASELINES_UNITS)
         .chain(&FIRST_HEAVY_UNITS)
         .chain(&GAME_UNITS)
+        .chain(&WINDOWS_UNITS)
+        .chain(&CARDS_UNITS)
         .chain(&FLUSH_APART_UNITS)
         .chain(&BENCH_PACED_UNITS)
         .chain(&IMAGE_COVER_UNITS)
@@ -286,12 +296,35 @@ fn game_units() -> Result<[Unit; 5], String> {
     }
 }
 
+/// The `windows` units in a build with the feature `app-blocks`; in one
+/// without, [`workloads::WINDOWS_NEEDS_FEATURE`].
+fn windows_units() -> Result<[Unit; 2], String> {
+    if cfg!(feature = "app-blocks") {
+        Ok(WINDOWS_UNITS)
+    } else {
+        Err(workloads::WINDOWS_NEEDS_FEATURE.to_string())
+    }
+}
+
+/// The `cards` units in a build with the feature `app-blocks`; in one
+/// without, [`workloads::CARDS_NEEDS_FEATURE`].
+fn cards_units() -> Result<[Unit; 2], String> {
+    if cfg!(feature = "app-blocks") {
+        Ok(CARDS_UNITS)
+    } else {
+        Err(workloads::CARDS_NEEDS_FEATURE.to_string())
+    }
+}
+
 /// Refuses `--bench-markers`, `--cover` and `--image-form` where they would
 /// be recorded in the run's `params` and change nothing.
 fn check_image_options(p: &Params, units: &[Unit]) -> Result<(), String> {
-    if p.bench_markers && p.bench_only.is_none() {
+    let sampled_on_ask = |u: &Unit| matches!(u, Unit::Windows(_) | Unit::Cards(_));
+    if p.bench_markers && p.bench_only.is_none() && !units.iter().any(sampled_on_ask) {
         return Err(
-            "--bench-markers needs --bench-only KIND: without it both blocks run anyway".into(),
+            "--bench-markers needs --bench-only KIND, or a unit of windows or cards: without \
+             either, bench's units run both blocks anyway"
+                .into(),
         );
     }
     if p.cover.is_some() && !units.iter().any(|u| matches!(u, Unit::ImageCover(_))) {
@@ -403,6 +436,16 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
                         "game" => units.extend(game_units()?),
                         n if n.starts_with("game:") => {
                             game_units()?;
+                            units.push(unit_by_name(n).ok_or_else(|| format!("no block {n:?}"))?)
+                        }
+                        "windows" => units.extend(windows_units()?),
+                        n if n.starts_with("windows:") => {
+                            windows_units()?;
+                            units.push(unit_by_name(n).ok_or_else(|| format!("no block {n:?}"))?)
+                        }
+                        "cards" => units.extend(cards_units()?),
+                        n if n.starts_with("cards:") => {
+                            cards_units()?;
                             units.push(unit_by_name(n).ok_or_else(|| format!("no block {n:?}"))?)
                         }
                         n if n.starts_with("text-baselines:") => {
@@ -1613,6 +1656,115 @@ mod game_group_tests {
     #[test]
     fn the_game_group_needs_the_feature() {
         for ask in ["game", "game:1920x1080", "flush,game"] {
+            let e = parse_run_args(&args(&["--out", "d", "--blocks", ask])).unwrap_err();
+            assert!(e.contains("--features app-blocks"), "{ask}: {e:?}");
+        }
+    }
+}
+
+/// The `windows` and `cards` groups' selection: their units are in no default
+/// set, are selected by the group or by name only in a build with the feature
+/// `app-blocks`, and are refused without it.
+#[cfg(test)]
+mod windows_and_cards_group_tests {
+    use super::*;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// The units' names; the default run is the four default sets' units, in
+    /// order, and none of these.
+    ///
+    /// Catches: a unit added to a default set.
+    #[test]
+    fn the_units_are_in_no_default_set() {
+        assert_eq!(
+            WINDOWS_UNITS.map(Unit::name),
+            ["windows:1280x800", "windows:3840x2160"]
+        );
+        assert_eq!(
+            CARDS_UNITS.map(Unit::name),
+            ["cards:1920x1080", "cards:3840x2160"]
+        );
+        let d = parse_run_args(&args(&["--out", "d"])).unwrap();
+        let app = parse_app_args(&args(&["--out", "d"])).unwrap();
+        let sets = [
+            &STAGE_UNITS[..],
+            &PACED_UNITS[..],
+            &B2B_FULL_UNITS[..],
+            &PREPARE_UNITS[..],
+        ];
+        assert_eq!(d.units, sets.concat());
+        assert_eq!(app.run.units, d.units);
+        let ours = |u: &Unit| matches!(u, Unit::Windows(_) | Unit::Cards(_));
+        assert!(!d.units.iter().any(ours), "{:?}", d.units);
+    }
+
+    /// With the feature: each group and each name selects its units, a name
+    /// of no unit is refused, and `--bench-markers` needs no `--bench-only`
+    /// beside one of them, but does without.
+    ///
+    /// Catches: the arm or `unit_by_name`'s entry left out; the markers'
+    /// check gone for the other groups.
+    #[cfg(feature = "app-blocks")]
+    #[test]
+    fn the_groups_select_their_units() {
+        let run = |line: &str| {
+            let words: Vec<&str> = line.split(' ').collect();
+            parse_run_args(&args(
+                &[&["--out", "d", "--blocks"][..], &words[..]].concat(),
+            ))
+        };
+        let units = |line: &str| run(line).map(|a| a.units);
+        assert_eq!(units("windows").unwrap(), WINDOWS_UNITS.to_vec());
+        assert_eq!(units("cards").unwrap(), CARDS_UNITS.to_vec());
+        for u in WINDOWS_UNITS.into_iter().chain(CARDS_UNITS) {
+            assert_eq!(units(&u.name()).unwrap(), vec![u]);
+        }
+        for no in ["windows:", "windows:1920x1080", "cards:1280x800"] {
+            assert!(units(no).is_err(), "{no}");
+        }
+        for ask in ["windows", "cards:3840x2160", "bench,windows"] {
+            let r = run(&format!("{ask} --bench-markers")).unwrap();
+            assert!(r.params.bench_markers && r.params.bench_only.is_none());
+            assert!(!run(ask).unwrap().params.bench_markers);
+        }
+        let e = run("bench,game --bench-markers").unwrap_err();
+        for name in ["--bench-only", "windows", "cards"] {
+            assert!(e.contains(name), "{name}: {e}");
+        }
+    }
+
+    /// `bench_markers` without `bench_only`, as a run of `windows` or
+    /// `cards` beside `bench` has it, leaves `bench`'s blocks as they are.
+    ///
+    /// Catches: `bench` running one block alone, or in another order.
+    #[test]
+    fn the_markers_alone_leave_bench_as_it_is() {
+        let plain = Params::default();
+        let markers = Params {
+            bench_markers: true,
+            ..plain
+        };
+        let variants = workloads::bench::bench_variants;
+        assert_eq!(variants(&markers), [true, false]);
+        assert_eq!(variants(&markers), variants(&plain));
+    }
+
+    /// Without the feature: the groups and each unit's name are refused with
+    /// an error naming the feature.
+    ///
+    /// Catches: a unit's name let through where the group is refused.
+    #[cfg(not(feature = "app-blocks"))]
+    #[test]
+    fn the_groups_need_the_feature() {
+        for ask in [
+            "windows",
+            "windows:1280x800",
+            "flush,cards",
+            "cards:3840x2160",
+        ] {
             let e = parse_run_args(&args(&["--out", "d", "--blocks", ask])).unwrap_err();
             assert!(e.contains("--features app-blocks"), "{ask}: {e:?}");
         }

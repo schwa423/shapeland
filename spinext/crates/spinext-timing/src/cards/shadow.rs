@@ -251,14 +251,14 @@ impl Plan {
 /// The whole pixel `v` is in and the fraction beyond it in [`PARTS`], `v`
 /// rounded to them, halves up: up on both sides of 0, so that a move by
 /// whole pixels keeps the fraction.
-pub(super) fn on_grid(v: f64) -> (f64, u8) {
+pub(crate) fn on_grid(v: f64) -> (f64, u8) {
     let parts = (v * PARTS + 0.5).floor();
     let whole = (parts / PARTS).floor();
     (whole, (parts - whole * PARTS) as u8)
 }
 
 /// The pixels in both.
-pub(super) fn meet(r: Rect, s: Rect) -> Rect {
+pub(crate) fn meet(r: Rect, s: Rect) -> Rect {
     Rect::new(
         r.x0.max(s.x0),
         r.y0.max(s.y0),
@@ -689,7 +689,7 @@ impl Shadows {
 }
 
 /// The least rect that holds both, neither being empty.
-pub(super) fn join(r: Rect, s: Rect) -> Rect {
+pub(crate) fn join(r: Rect, s: Rect) -> Rect {
     Rect::new(
         r.x0.min(s.x0),
         r.y0.min(s.y0),
