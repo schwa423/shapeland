@@ -331,3 +331,8 @@ item when he has gone over it. He may undo any of them.
 - [ ] **A test helper's key** (2026-12-24, branch `spinext-sl`, design/032): in
   the new test `two_entries_in_one_frame` one hand-made request used the same
   key as the helper's next one, so it now uses 1000. No check changed.
+- [ ] **A test's count of uploads follows design/032** (2026-12-24, branch
+  `spinext-sl`): `counts_follow_the_model` still expected seven shapes to be
+  sent to the GPU again when sharing is switched back on in mid-level. The
+  design keeps them where they are, so the test now expects none. The check is
+  as exact as before.
