@@ -19,6 +19,23 @@ Tables: `data/sl3-bench`.
   0.600 and 0.809 to 0.824), far from the limits. The group `shared-levels` is
   timed again in the next quiet run; the first row decides the design.
 
+## The repeat (`sl3-bench-2`, 2026-12-23, 21:51 to 22:10 PST)
+
+| Paris 1280 × 800, `frame_wall`, ms | Before | Sharing | Ratio | Verdict | First run |
+|---|---|---|---|---|---|
+| `out-seen` | 76.1 | 44.0 | 0.578 | **drift** | 0.593, drift |
+| `out-cold` | 75.7 | 61.8 | 0.817 | established | 0.817, drift |
+| `in-cold` | 44.4 | 33.7 | 0.759 | established | 0.773, established |
+| `zoom` | 26.5 | 25.6 | 0.965 | established | 0.976, not established |
+
+- No `frame_wall` or `frame_cpu` row is established slower; Tiger's rows do
+  not change.
+- `out-seen` reads drift for the GPU probe before the block, which is faster
+  beside the sharing build in both runs (434 to 259 µs, then 513 to 428). The
+  CPU probe does not move (within 2%), and nine tenths of this frame is CPU
+  time: `frame_cpu` 70.2 to 39.5 ms, 0.562, 0.565 the first time. By the
+  design's rule the row is still timed again (`sl3-bench-3`).
+
 ## Memory
 
 Counts are items of `runs.tsv`, the same in all 16 runs of a side. They are
