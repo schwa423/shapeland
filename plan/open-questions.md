@@ -1147,9 +1147,12 @@ section.
   commit of the retained layer that keeps shapes not asked for again, is worth
   2.5 to 2.9 ms of it. First a trace of that frame and a figure for the
   zoomed-in pan, at a quiet gate. (Josh asked for the cause, 2026-12-24)
+- **OQ-95 — Measured time on Vulkan:** which devices give it, at what delay, and what is reported without it.
+- **OQ-96 — Which effect goes first under a limit:** the front-most served first, or an order the caller names.
+- **OQ-97 — The device refuses an allocation:** today a panic in the renderer; an error, and what is on screen then, is a renderer design.
+- **OQ-98 — Blurs in batches:** blurs of one nesting depth in one pass and their inputs in one render, as shadows are, so that passes stop growing with the number of nodes.
 - **OQ-99 — Can a false "opaque" show what should stay hidden?** Spinext reads
   such an image as opaque, so nothing beneath shows. A renderer that skips
   what lies beneath on the word of the mark, but then blends, could show old
   or foreign pixels. Matters once clients that do not trust each other share a
-  surface. (Josh, 2026-12-24, D-154; numbers 93 to 98 belong to the drafts of
-  design/034 and design/035)
+  surface. (Josh, 2026-12-24, D-154)

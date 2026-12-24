@@ -1,5 +1,5 @@
 # 022 — Effects on scene-graph nodes
-Status: Approved (2026-12-22); amended 2026-12-22 (blur scale, coverage shares, 16-bit scratch, D-114)
+Status: Approved (2026-12-22); amended 2026-12-22 (blur scale, coverage shares, 16-bit scratch, D-114); amended by [design/035](035-effects-cost.md) (cost is reported, not limited, D-155)
 Answers: OQ-11 (the taxonomy becomes four sorts, each with its own
 mechanism). Answers in part OQ-8 (how a subtree is made into pixels for
 a node's effect; Vello's own filters are not relied on) and OQ-50 (which

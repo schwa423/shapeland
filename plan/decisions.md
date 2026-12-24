@@ -2218,9 +2218,11 @@ rule makes unnecessary leave the list.
    down as Spinext's only. A possible security side is noted as OQ-99, not
    pursued now.
 
-## D-155 — Effects: no built-in count but nesting; a caller's limit draws the fallback and says so (2026-12-24)
+## D-155 — design/035 approved: effects report their cost, and only memory and nesting limit them (2026-12-24)
 
-Three of design/035's four questions (the design itself is not approved yet):
+design/035 is approved with its steps c1 to c3, the rewriting of the effects
+tests its Appendix A lists, and one call in `spinext-metal` that gives a
+finished image render's GPU time. The four questions:
 
 - **Q1 (a):** the limit of 16 effects a display goes. Nesting stays at 4
   deep, and an effect it drops is reported.
@@ -2230,3 +2232,7 @@ Three of design/035's four questions (the design itself is not approved yet):
   time and what a frame in fact redrew; it may pass figures on. This part is
   Shapeland's (a compositor's), not Spinext's: Spinext only says how long a
   finished render took.
+- **Q4 (a):** effects may hold 6 times the display's own size in memory, with
+  the shared working memory (scratch) charged once a session. The layer above
+  may change the number; what does not fit is drawn as its fallback and
+  reported.

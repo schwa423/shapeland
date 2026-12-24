@@ -153,7 +153,7 @@ Goal: make "near-optimal" quantitative.
   (OQ-10). Must compose around the renderer, not inside it (Forma
   constraint).
 - Effects attached to scene-graph nodes (blur, group opacity; OQ-8, OQ-11).
-  Design: design/022 (approved, D-111, amended by D-114); its probes e1
+  Design: design/022 (approved, D-111, amended by D-114 and by design/035, D-155); its probes e1
   and e2 are done. The image item (e3): design/024 (approved, D-116);
   steps i0 to i5 are merged: images on all renderers, the GPU's
   included. Opaque is said per use (D-130). Next: Shapeland's

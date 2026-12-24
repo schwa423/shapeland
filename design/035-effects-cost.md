@@ -1,5 +1,5 @@
 # 035 — Effects: cost is reported, not limited
-Status: Draft
+Status: Approved (2026-12-24, D-155), each question as its option (a)
 Amends: [design/022](022-effects.md): section 1 ("Allowances", "The fallback is the server's"), the last paragraph of section 4, section 6 ("Allowance", "Fallback"), "within depth, count and bytes" in section 7, "hence a constant count" in section 8, Q5, Q6, and what steps e1 and e8 decide. Basis: D-152. Answers OQ-54 in part. Figures: [research/spinext-backdrop-limit.md](../research/spinext-backdrop-limit.md).
 
 ## Summary
