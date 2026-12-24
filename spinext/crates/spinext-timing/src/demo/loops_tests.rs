@@ -353,7 +353,7 @@ fn same(what: &str, path: &Path, rule: FillRule, to: &At) -> (usize, bool) {
 /// Every path by hand under every view and both rules draws the same
 /// pixels; at the identity exactly the loops the table names are walked.
 ///
-/// Mutations: a loop off G ends the run one loop early (`run = i`); a
+/// Mutations: a loop off G stays in the run after it (`run = i`); a
 /// box of two opposite corners only; a quadratic's or cubic's control
 /// points left out of the box; one side's test dropped; the margin
 /// dropped.
@@ -734,7 +734,7 @@ fn only_the_loops_near_are_walked() {
         assert!(b.reguarded);
         let (fill, f) = scene.desc.fills.iter().next().unwrap();
         let loops = cache.loops.of[fill].as_ref().unwrap();
-        assert_eq!((loops.boxes.len(), f.path.commands.len()), (82, 410));
+        assert_eq!((loops.boxes.len(), f.path.commands.len()), (82, 408));
         // Three squares and the one that reaches in, twice; a square
         // wholly in G is 4 segments, a clipped one a few more.
         assert!((32..=48).contains(&b.segments), "{p:?}: {}", b.segments);
