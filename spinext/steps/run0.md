@@ -37,6 +37,11 @@ frame of the same run set (24.1 ms with cpu1).
 - T at most 16.0 ms: a design is written. T at least 19.0: the idea ends.
   Between: Josh decides.
 - `deep-zoom` and 2048 x 2048 are reported beside it and decide nothing.
+- *G* reads the arm that keeps the GPU busy, *B* the arm whose caches were
+  written over before each frame: the harder one of each pair where the two
+  could mislead. The other arms are reported.
+- Known to lean: *G* keeps two small copies a run would not make (too high);
+  `deep-zoom` leaves out clipping its 28 or 29 large shapes (too low).
 
 **Phase 1, while a timing run holds the machine: write only.** No cargo,
 rustc, GPU, app or window. Commit as `wip`, marked uncompiled. **Phase 2, when
