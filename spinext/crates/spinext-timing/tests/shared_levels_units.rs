@@ -80,6 +80,7 @@ fn opt_in() {
         "bench-second",
         "flush-apart",
         "bench-paced",
+        "image-cover",
     ] {
         assert!(
             !ours(units_of(&["--out", "d", "--blocks", group])),

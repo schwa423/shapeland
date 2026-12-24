@@ -1,18 +1,13 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! design/027 step s1, the demo's use of shared flats, on `cpu` and
-//! `simd` (no GPU, macOS only): with `Stage::set_shared_levels` on, a
-//! fill whose path has no curve is flattened once at the shared level and
-//! held for every level. `gpu_demo_second_shared.rs` is the `metal` twin.
-//!
-//! **The mark** (which fills are curve-free, found at load):
-//! `a_path_is_curve_free_without_quad_or_cubic`,
-//! `the_loaders_mark_every_fill`, `bench_scenes_are_marked`.
-//!
-//! **The refusal** (section 1, "G2 under S"), which no demo frame takes,
-//! on the helper alone: `place_shared_by_hand`,
-//! `place_shared_is_placing_at_the_level`.
+//! design/027 step s1 as design/032 step a2 changes it, the demo's use of
+//! shared flats, on `cpu` and `simd` (no GPU, macOS only): with
+//! `Stage::set_shared_levels` on, a fill whose path has no curve is
+//! flattened once and held for every level. The scene says nothing of it:
+//! the demo asks for every path by `Flats::request_path`, and the counts
+//! here come from the definition ([`shared_common::without_curves`]).
+//! `gpu_demo_second_shared.rs` is the `metal` twin.
 //!
 //! **Nothing drawn changes** ([`shared_common::run_pair`]: bytes, every
 //! raster's value, the frame, `Built`, `SecondBuilt` less its flat
@@ -20,13 +15,16 @@
 //! `frames_equal_across_changes_of_the_setting`,
 //! `multiapp_frames_equal_with_and_without`,
 //! `refused_and_degenerate_fills_draw_alike`,
+//! `a_replaced_fill_shows_after_off_and_on`,
 //! `tiger_frames_equal_with_and_without`,
 //! `paris_frames_equal_on_simd`, `paris_frames_equal_on_cpu`,
 //! `first_preparation_is_unchanged`.
 //!
-//! **What is held**: `counts_by_hand`, `counts_follow_the_model`.
+//! **What is held**: `bench_scenes_have_these_paths`, `counts_by_hand`,
+//! `counts_follow_the_model`.
 //!
-//! **The setting**: `off_by_default`, `the_setting_outlives_the_renderer`.
+//! **The setting**: `off_by_default`, `a_cache_without_a_stage_is_off`,
+//! `the_setting_outlives_the_renderer`.
 //!
 //! Each test's comment names the mutations it is meant to catch.
 
@@ -41,335 +39,23 @@ use shared_common::{
     BENCH, MULTI, NO_CAP, SIZE, Seen, Step, at, bench, changes, crossings, draw, glyphs, moved,
     panned, renderer_flats, run_pair, second, sequence, snippet, windows, without_curves,
 };
-use spinext_core::flat::{CheckedFlat, CheckedPlaced, place_figures, validate_flat};
-use spinext_core::{
-    Color, Error, Fill, FillRule, Path, PathCommand, Point, Refusal, SurfaceSize, Target, TileSize,
-    Transform, flatten,
-};
-use spinext_retain::SHARED_LEVEL;
-use spinext_testkit::scene::{FillId, FrameDesc, SceneDesc};
+use spinext_core::flat::validate_flat;
+use spinext_core::{Color, Fill, Path, PathCommand, Point, SurfaceSize, Target, TileSize, flatten};
+use spinext_cpu::CpuRenderer;
+use spinext_testkit::scene::FillId;
 use spinext_timing::demo::clip::{OVERSIZED_PX, transformed_box};
-use spinext_timing::demo::frame::{
-    DemoScene, Preparation, Stage, curve_free_fills, multiapp_scene, place_shared,
-};
-use spinext_timing::demo::scenes::{MultiAppKind, PARIS, TIGER};
+use spinext_timing::demo::frame::{DemoScene, Preparation, RasterCache, Stage, build_frame_second};
+use spinext_timing::demo::scenes::{PARIS, TIGER};
 use spinext_timing::demo::view::{Guard, RendererKind, View, place};
-
-// ---------------------------------------------------------------------
-// The mark.
-
-/// A scene of one fill per path, ids 0, 1, ..., and no instance.
-fn desc_of(paths: &[Path]) -> SceneDesc {
-    let fills = paths.iter().enumerate().map(|(i, path)| {
-        let fill = Fill {
-            path: path.clone(),
-            rule: FillRule::NonZero,
-            transform: Transform::IDENTITY,
-        };
-        (FillId(i as u32), Arc::new(fill))
-    });
-    SceneDesc {
-        fills: fills.collect(),
-        frame: FrameDesc::new(SIZE, Color::WHITE),
-    }
-}
-
-/// `curve_free_fills` by hand: a path counts exactly when it has no
-/// `QuadTo` and no `CubicTo`, whatever else it lacks (no command, moves
-/// only, closed without a line), and wherever the curve is; a curve whose
-/// points are on one line, or are one point, is still a curve.
-///
-/// Mutations caught: only `CubicTo`, or only `QuadTo`, looked for; only
-/// the first or the last drawing command looked at; "has a `LineTo`" in
-/// place of "has no curve"; empty paths left out; flat curves counted as
-/// lines.
-#[test]
-fn a_path_is_curve_free_without_quad_or_cubic() {
-    use PathCommand::{Close, CubicTo, LineTo, MoveTo, QuadTo};
-    let p = Point::new;
-    let (o, a, b, c) = (p(0.0, 0.0), p(4.0, 0.0), p(8.0, 0.0), p(3.0, 9.0));
-    let cases: Vec<(&str, Vec<PathCommand>, bool)> = vec![
-        ("no command", vec![], true),
-        ("one move", vec![MoveTo(a)], true),
-        ("moves only", vec![MoveTo(o), MoveTo(a), MoveTo(c)], true),
-        ("closed without a line", vec![MoveTo(a), Close], true),
-        ("a line", vec![MoveTo(o), LineTo(c)], true),
-        (
-            "a triangle",
-            vec![MoveTo(o), LineTo(a), LineTo(c), Close],
-            true,
-        ),
-        ("a line to its start", vec![MoveTo(o), LineTo(o)], true),
-        ("a quadratic", vec![MoveTo(o), QuadTo(c, b)], false),
-        ("a cubic", vec![MoveTo(o), CubicTo(c, a, b)], false),
-        (
-            "lines, then a quadratic",
-            vec![MoveTo(o), LineTo(a), LineTo(c), QuadTo(b, o), Close],
-            false,
-        ),
-        (
-            "a cubic, then lines",
-            vec![MoveTo(o), CubicTo(c, a, b), LineTo(c), LineTo(a), Close],
-            false,
-        ),
-        (
-            "a curve between lines",
-            vec![MoveTo(o), LineTo(a), QuadTo(c, b), LineTo(c), Close],
-            false,
-        ),
-        (
-            "a curve in the second subpath",
-            vec![
-                MoveTo(o),
-                LineTo(a),
-                LineTo(c),
-                Close,
-                MoveTo(b),
-                CubicTo(a, c, o),
-                Close,
-            ],
-            false,
-        ),
-        (
-            "a quadratic on one line",
-            vec![MoveTo(o), QuadTo(a, b)],
-            false,
-        ),
-        (
-            "a cubic of one point",
-            vec![MoveTo(a), CubicTo(a, a, a)],
-            false,
-        ),
-    ];
-    let paths: Vec<Path> = cases
-        .iter()
-        .map(|(_, commands, _)| Path {
-            commands: commands.clone(),
-        })
-        .collect();
-    let got = curve_free_fills(&desc_of(&paths));
-    for (i, (what, _, want)) in cases.iter().enumerate() {
-        assert_eq!(got.contains(&FillId(i as u32)), *want, "{what}");
-    }
-    assert!(got.iter().all(|id| (id.0 as usize) < cases.len()));
-}
-
-/// The scene's mark is found by both loaders, for every fill, those of
-/// the group clips too: the snippet's 7 of 12 (`shared_common`'s list, in
-/// paint order), and the multi-app scenes' against the definition, with
-/// some fills of each kind.
-///
-/// Mutations caught: a loader that leaves the set empty; group clips'
-/// fills, which no instance names, left out.
-#[test]
-fn the_loaders_mark_every_fill() {
-    let scene = snippet();
-    assert_eq!(scene.curve_free, without_curves(&scene));
-    assert_eq!((scene.desc.fills.len(), scene.curve_free.len()), (12, 7));
-    let clips: Vec<bool> = (scene.desc.frame.groups.iter())
-        .filter_map(|g| g.clip)
-        .map(|c| scene.curve_free.contains(&FillId(c.raster.0)))
-        .collect();
-    assert_eq!(clips, [true, false], "the triangle's and the circle's");
-
-    for kind in [
-        MultiAppKind::Glyph,
-        MultiAppKind::Line,
-        MultiAppKind::Paragraph,
-    ] {
-        let scene = multiapp_scene("multi", kind, MULTI).unwrap();
-        let want = without_curves(&scene);
-        assert!(!want.is_empty(), "{kind:?}: no curve-free fill");
-        assert!(want.len() < scene.desc.fills.len(), "{kind:?}: no curve");
-        assert_eq!(scene.curve_free, want, "{kind:?}");
-    }
-}
-
-/// Tiger's and Paris's marks against the definition, where their files
-/// are present; Paris's 35,876 of 50,620 are the figures of design/027's
-/// "Context", counted there by a script of its own; Tiger, its strokes
-/// outlined, has none.
-///
-/// Mutations caught: as above, on scenes with every kind of path.
-#[test]
-fn bench_scenes_are_marked() {
-    for scene in [&TIGER, &PARIS] {
-        let Some((loaded, _)) = bench(scene, BENCH, "bench_scenes_are_marked") else {
-            continue;
-        };
-        assert_eq!(loaded.curve_free, without_curves(&loaded), "{}", scene.name);
-        let counts = (loaded.desc.fills.len(), loaded.curve_free.len());
-        println!("{}: {counts:?} fills, curve-free fills", scene.name);
-        let want = [(50_620, 35_876), (182, 0)][usize::from(scene == &TIGER)];
-        assert_eq!(counts, want, "{}", scene.name);
-    }
-}
-
-// ---------------------------------------------------------------------
-// The refusal.
-
-/// A closed path through `points`; empty without one.
-fn polygon(points: &[(f64, f64)]) -> Path {
-    let mut path = Path::new();
-    for (i, &(x, y)) in points.iter().enumerate() {
-        if i == 0 {
-            path.move_to(x, y);
-        } else {
-            path.line_to(x, y);
-        }
-    }
-    path
-}
-
-fn checked(path: &Path, level: f64) -> CheckedFlat {
-    CheckedFlat::new(flatten(path, FillRule::NonZero, level).unwrap()).unwrap()
-}
-
-/// `place_shared` at one level by hand. ‖M‖_F of `diag(v, 0)` is v, of
-/// (l/2)·[[1, 1], [1, −1]] exactly l: a norm equal to the level is placed
-/// and the next one above it is refused as G2 refuses it; an empty path
-/// is placed at any finite M, as G1 alone reads it, but a path of one
-/// `MoveTo` is not empty; what `place_figures` itself refuses under S
-/// keeps its name, and a matrix that is not finite is G1's error, not a
-/// refusal.
-///
-/// Mutations caught: `>=` for `>`; the empty path refused; `segments ==
-/// 0` for `empty`; the refusal before `place_figures` (names change); no
-/// refusal; the largest entry, or ‖M‖_F squared, in place of ‖M‖_F; the
-/// figures' level in place of the frame's.
-#[test]
-fn place_shared_by_hand() {
-    let diag = |v: f64| Transform::new(v, 0.0, 0.0, 0.0);
-    let all = |v: f64| Transform::new(v, v, v, -v);
-    let line = checked(
-        &polygon(&[(0.0, 0.0), (3.0, 1.0), (1.0, 4.0)]),
-        SHARED_LEVEL,
-    );
-    let one = checked(&polygon(&[(3.0, -7.0)]), SHARED_LEVEL);
-    let empty = checked(&Path::new(), SHARED_LEVEL);
-    assert!(empty.figures().empty && !one.figures().empty);
-    assert_eq!((one.figures().segments, empty.figures().segments), (0, 0));
-    let t = [0.0, 0.25];
-    let level = Err(Error::Refused(Refusal::Level));
-    for l in [0.5, 2.0, 16.0] {
-        for (what, flat, m, refused) in [
-            ("at the level", &line, diag(l), false),
-            ("next above", &line, diag(l.next_up()), true),
-            ("four entries at the level", &line, all(l / 2.0), false),
-            ("four entries over it", &line, all(l * 0.75), true),
-            ("one move at the level", &one, diag(l), false),
-            ("one move over it", &one, diag(l.next_up()), true),
-            ("empty, over it", &empty, diag(9.0 * l), false),
-        ] {
-            let got = place_shared(flat.figures(), m, t, l);
-            if refused {
-                assert_eq!(got, level, "level {l}: {what}");
-            } else {
-                let want = place_figures(flat.figures(), m, t);
-                assert!(want.is_ok(), "level {l}: {what}");
-                assert_eq!(got, want, "level {l}: {what}");
-            }
-        }
-    }
-    let figures = line.figures();
-    assert_eq!(
-        place_shared(figures, diag(1e6), t, 2.0),
-        Err(Error::Refused(Refusal::Range)),
-        "over the level and out of range"
-    );
-    for flat in [&line, &empty] {
-        assert_eq!(
-            place_shared(flat.figures(), diag(f64::NAN), t, 2.0),
-            Err(Error::NonFiniteTransform)
-        );
-    }
-}
-
-/// SplitMix64.
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
-    }
-
-    /// Uniform in [−1, 1).
-    fn unit(&mut self) -> f64 {
-        (self.next() >> 11) as f64 / (1u64 << 52) as f64 - 1.0
-    }
-}
-
-/// 4,000 seeded polygons of 0 to 6 points under seeded matrices whose
-/// norms fall on both sides of the level: `place_shared` of the flat at S
-/// succeeds exactly when `place_figures` of the flat at the frame's level
-/// does, with the same placement, whose witness ([`CheckedPlaced::new`])
-/// is the same too; a refusal is G2's unless `place_figures` refuses at S
-/// already. Every outcome occurs.
-///
-/// Mutations caught: as `place_shared_by_hand`, and a norm that sums the
-/// entries in another order than G2 (the last bit, at the boundary).
-#[test]
-fn place_shared_is_placing_at_the_level() {
-    let mut rng = Rng(27);
-    let (mut placed, mut by_level, mut by_other) = (0, 0, 0);
-    for case in 0..4000 {
-        let level = 2f64.powi((rng.next() % 12) as i32 - 3);
-        let extent = 2f64.powi((rng.next() % 14) as i32);
-        let points: Vec<(f64, f64)> = (0..rng.next() % 7)
-            .map(|_| (rng.unit() * extent, rng.unit() * extent))
-            .collect();
-        let path = polygon(&points);
-        let mut m = [0.0; 4].map(|_| rng.unit());
-        if rng.next().is_multiple_of(2) {
-            // A norm within a few units in the last place of the level.
-            let norm = m.iter().map(|v| v * v).sum::<f64>().sqrt();
-            m = m.map(|v| v / norm * level);
-        } else {
-            m = m.map(|v| v * level);
-        }
-        let m = Transform::new(m[0], m[1], m[2], m[3]);
-        let t = [rng.unit() * 0.5, rng.unit() * 0.5];
-        let (at_s, at_l) = (checked(&path, SHARED_LEVEL), checked(&path, level));
-        let got = place_shared(at_s.figures(), m, t, level);
-        match place_figures(at_l.figures(), m, t) {
-            Ok(p) => {
-                placed += 1;
-                assert_eq!(got, Ok(p), "case {case}");
-                assert_eq!(
-                    CheckedPlaced::new(at_s.figures(), p),
-                    CheckedPlaced::new(at_l.figures(), p),
-                    "case {case}: the witness"
-                );
-            }
-            Err(_) => {
-                let want = match place_figures(at_s.figures(), m, t) {
-                    Ok(_) => {
-                        by_level += 1;
-                        Error::Refused(Refusal::Level)
-                    }
-                    Err(e) => {
-                        by_other += 1;
-                        e
-                    }
-                };
-                assert_eq!(got, Err(want), "case {case}");
-            }
-        }
-    }
-    assert!(
-        placed > 500 && by_level > 200 && by_other > 50,
-        "placed {placed}, by the level {by_level}, by another check {by_other}"
-    );
-}
 
 // ---------------------------------------------------------------------
 // Nothing drawn changes.
 
 const KINDS: [RendererKind; 2] = [RendererKind::Cpu, RendererKind::Simd];
+
+/// A level to flatten a path without a curve at, whose flat is the same at
+/// every level.
+const ANY_LEVEL: f64 = 1.0;
 
 /// [`run_pair`] on `cpu` and on `simd`, whose frames and counts with the
 /// setting are then equal; returns `cpu`'s.
@@ -399,7 +85,7 @@ fn on_both(
 #[test]
 fn frames_equal_with_and_without() {
     let scene = snippet();
-    let all: u64 = sizes(&scene, &without_curves(&scene), SHARED_LEVEL)
+    let all: u64 = sizes(&scene, &without_curves(&scene), ANY_LEVEL)
         .iter()
         .sum();
     for kept in [1, 2] {
@@ -454,8 +140,8 @@ fn multiapp_frames_equal_with_and_without() {
 /// The snippet's fills refused by hand, a curve-free one and a curved one
 /// (`Stage::refuse_fills`): prepared by R19 with the setting as without.
 /// Then the snippet with its pentagon, star and ring made degenerate (one
-/// move; closed without a line; no command), its marks found again: equal
-/// over the sequence, and the two with a point are shared as any other.
+/// move; closed without a line; no command): equal over the sequence, and
+/// the two with a point are shared as any other.
 ///
 /// Mutations caught: `refuse` read for one kind of request only; a flat
 /// with no segment not held, so uploaded at each crossing.
@@ -501,12 +187,70 @@ fn refused_and_degenerate_fills_draw_alike() {
         };
         scene.desc.fills.insert(id, Arc::new(fill));
     }
-    scene.curve_free = curve_free_fills(&scene.desc);
-    assert_eq!(scene.curve_free, free, "degenerate paths have no curve");
+    assert_eq!(without_curves(&scene), free, "still without a curve");
     let start = (1, Some(NO_CAP));
     let seen = on_both("degenerate", &scene, SIZE, start, &sequence(), 1);
     // All 7 but the one without a point, which is never requested.
     assert_eq!(seen[0].2, 6, "shared after the first frame");
+}
+
+/// The contract on path ids (design/032 section 2): a fill replaced under
+/// its id shows its new outline once the setting went off and on. The
+/// snippet's background, without a curve, becomes a triangle of the same
+/// box, or one with a curved side, after a frame at home; then the frames
+/// at 3 times home, at home and at 3 times home again are, byte for byte,
+/// those of a new stage that only ever saw the new scene. At levels kept 1
+/// and 2, on `cpu` and `simd`.
+///
+/// Without going off and on, the old outline is drawn, with no error: the
+/// contract is needed, and this test sees a stage that keeps the flat.
+///
+/// Mutations caught: going off leaving the shared flats to be found when
+/// it goes on again; the demo holding the first scene's paths, or a mark
+/// of each, beside the layer.
+#[test]
+fn a_replaced_fill_shows_after_off_and_on() {
+    let old = snippet();
+    let id = old.desc.frame.instances[0].fill;
+    assert!(without_curves(&old).contains(&id), "the background");
+    let [x0, y0, x1, y1] = old.control_boxes[&id];
+    for curved in [false, true] {
+        let mut path = Path::new();
+        path.move_to(x1, y0).line_to(x1, y1).line_to(x0, y1);
+        if curved {
+            path.quad_to(Point::new(x0, y0), Point::new(x1, y0));
+        }
+        path.close();
+        let fill = Fill {
+            path,
+            ..(*old.desc.fills[&id]).clone()
+        };
+        let mut new = old.clone();
+        new.desc.fills.insert(id, Arc::new(fill));
+        assert_eq!(without_curves(&new).contains(&id), !curved);
+        for (kind, kept) in KINDS.into_iter().flat_map(|k| [(k, 1), (k, 2)]) {
+            let what = format!("{kind:?}, levels kept {kept}, curved {curved}");
+            let play = |retire: bool| {
+                let mut stage = second(kind, kept);
+                stage.set_shared_levels(Some(NO_CAP));
+                draw(&mut stage, &old, &HOME.view(), SIZE).unwrap();
+                if retire {
+                    stage.set_shared_levels(None);
+                    stage.set_shared_levels(Some(NO_CAP));
+                }
+                [NEAR, HOME, NEAR].map(|v| draw(&mut stage, &new, &v.view(), SIZE).unwrap())
+            };
+            let mut fresh = second(kind, kept);
+            fresh.set_shared_levels(Some(NO_CAP));
+            let want = [NEAR, HOME, NEAR].map(|v| draw(&mut fresh, &new, &v.view(), SIZE).unwrap());
+            for (i, (a, b)) in play(true).iter().zip(&want).enumerate() {
+                assert!(a.bytes == b.bytes, "{what}: frame {i}: pixels differ");
+                assert_eq!(a.second.refused, 0, "{what}: frame {i}");
+            }
+            let stale = play(false);
+            assert!(stale[0].bytes != want[0].bytes, "{what}: no flat was kept");
+        }
+    }
 }
 
 /// Tiger at 1280 × 800, where its file is present: home, 4 times home,
@@ -610,6 +354,21 @@ const HOME: At = At(1.0, [0.0, 0.0]);
 /// Scale 3, level 8 from [`HOME`]: every fill still within the guard
 /// rectangle.
 const NEAR: At = At(3.0, [-100.0, -60.0]);
+
+/// Tiger's and Paris's paths, where their files are present: Paris's
+/// 35,876 without a curve of 50,620 are the figures of design/027's
+/// "Context", counted there by a script of its own; Tiger, its strokes
+/// outlined, has none. The figures of the cases above rest on these.
+#[test]
+fn bench_scenes_have_these_paths() {
+    for (scene, want) in [(&TIGER, (182, 0)), (&PARIS, (50_620, 35_876))] {
+        let Some((loaded, _)) = bench(scene, BENCH, "bench_scenes_have_these_paths") else {
+            continue;
+        };
+        let counts = (loaded.desc.fills.len(), without_curves(&loaded).len());
+        assert_eq!(counts, want, "{}", scene.name);
+    }
+}
 
 /// The snippet's 12 fills, 7 curve-free, all in view at both views, by
 /// hand. Levels kept 1, home, near, home, near: 12 paths uploaded, then
@@ -723,7 +482,7 @@ fn keys(scene: &DemoScene, view: &View, g: &Guard, level: f64) -> BTreeSet<Key> 
     out
 }
 
-/// What a stage should hold, by design/017, design/018 and design/027's
+/// What a stage should hold, by design/017, design/018 and design/032's
 /// texts: the flats of the current and of the kept level, the shared
 /// ones, the last frame's rasters by key, and how many flats left since
 /// the last frame (the setting going off).
@@ -773,14 +532,16 @@ impl Model {
         let mut uploaded = 0;
         for &id in &paths {
             let set = match self.cap {
-                Some(_) if free.contains(&id) => &mut self.shared,
+                // A path in the level's map, from when the setting was off,
+                // stays there until that level goes (design/032 section 2).
+                Some(_) if free.contains(&id) && !current.contains(&id) => &mut self.shared,
                 _ => &mut *current,
             };
             uploaded += usize::from(set.insert(id));
         }
         if let Some(cap) = self.cap
             && crossing
-            && sizes(scene, &self.shared, SHARED_LEVEL).iter().sum::<u64>() > cap
+            && sizes(scene, &self.shared, ANY_LEVEL).iter().sum::<u64>() > cap
         {
             let before = self.shared.len();
             self.shared.retain(|id| paths.contains(id));
@@ -791,7 +552,7 @@ impl Model {
 
     /// Every flat's `flat_bytes`, ascending.
     fn held(&self, scene: &DemoScene) -> Vec<u64> {
-        let mut out = sizes(scene, &self.shared, SHARED_LEVEL);
+        let mut out = sizes(scene, &self.shared, ANY_LEVEL);
         for (level, fills) in [&self.current, &self.kept].into_iter().flatten() {
             out.extend(sizes(scene, fills, *level));
         }
@@ -820,7 +581,7 @@ impl Model {
 fn counts_follow_the_model() {
     let scene = snippet();
     let free = without_curves(&scene);
-    let shared_sizes = sizes(&scene, &free, SHARED_LEVEL);
+    let shared_sizes = sizes(&scene, &free, ANY_LEVEL);
     let distinct: BTreeSet<u64> = shared_sizes.iter().copied().collect();
     assert_eq!(distinct.len(), free.len(), "sizes: {shared_sizes:?}");
     let all: u64 = shared_sizes.iter().sum();
@@ -923,7 +684,8 @@ fn counts_follow_the_model() {
 /// A new stage, of either preparation, has the setting off, and drawing
 /// without it shares nothing.
 ///
-/// Mutations caught: the demo's stage turning the setting on by itself.
+/// Mutations caught: the layer's own default, on, reaching the demo's
+/// stage.
 #[test]
 fn off_by_default() {
     let scene = snippet();
@@ -943,6 +705,28 @@ fn off_by_default() {
                 .unwrap();
         }
         assert_eq!((stage.shared_levels(), stage.flats_shared()), (None, 0));
+    }
+}
+
+/// A raster cache made without a [`Stage`], by either constructor, shares
+/// nothing: `build_frame_second` over home, near and home uploads the 12
+/// paths each time and releases the 12 of the level left.
+///
+/// Mutations caught: the cache's default set by `Stage` alone, so that the
+/// layer's own default is a bare cache's; one of the two constructors
+/// left out.
+#[test]
+fn a_cache_without_a_stage_is_off() {
+    let scene = snippet();
+    for mut cache in [RasterCache::new(), RasterCache::default()] {
+        let mut r = CpuRenderer::new();
+        let got = [HOME, NEAR, HOME].map(|v| {
+            let view = v.view();
+            let (_, s) =
+                build_frame_second(&scene, &view, SIZE, Color::WHITE, &mut r, &mut cache).unwrap();
+            (s.uploaded, s.flats_released, s.flats_held)
+        });
+        assert_eq!(got, [(12, 0, 12), (12, 12, 12), (12, 12, 12)]);
     }
 }
 

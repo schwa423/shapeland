@@ -14,7 +14,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use spinext_core::flat::validate_flat;
 use spinext_core::flatten;
-use spinext_retain::SHARED_LEVEL;
 use spinext_testkit::scene::FillId;
 use spinext_timing::demo::clip::{OVERSIZED_PX, transformed_box};
 use spinext_timing::demo::frame::DemoScene;
@@ -26,6 +25,10 @@ use crate::shared_common::without_curves;
 
 /// Step s3's cap.
 pub const CAP: u64 = 16_000_000;
+
+/// A level to flatten a path without a curve at, whose flat is the same at
+/// every level.
+const ANY_LEVEL: f64 = 1.0;
 
 /// The kinds with a set-up, and by design/027 section 5 the views each
 /// draws after a clear, as indices into [A, B], the timed one last.
@@ -159,10 +162,10 @@ pub fn wanted(
             uploaded += usize::from(shared.insert(id));
         }
         let before = shared.len();
-        let mut bytes = flat_bytes(scene, &shared, SHARED_LEVEL);
+        let mut bytes = flat_bytes(scene, &shared, ANY_LEVEL);
         if cap.is_some_and(|cap| bytes > cap) {
             shared.retain(|id| now.contains(id));
-            bytes = flat_bytes(scene, &shared, SHARED_LEVEL);
+            bytes = flat_bytes(scene, &shared, ANY_LEVEL);
         }
         let cap_retired = before - shared.len();
         released += cap_retired;
@@ -203,6 +206,6 @@ pub fn paris_figures(scene: &DemoScene, views: &[View; 2], dims: (u32, u32)) {
     let held = seen[1].bytes as f64;
     assert!((held / 8.98e6 - 1.0).abs() < 0.01, "after B: {held} bytes");
     assert!(seen.iter().all(|w| w.cap_retired == 0));
-    let all = flat_bytes(scene, &without_curves(scene), SHARED_LEVEL);
+    let all = flat_bytes(scene, &without_curves(scene), ANY_LEVEL);
     assert!(all < CAP / 2, "all curve-free paths: {all} bytes");
 }

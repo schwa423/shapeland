@@ -17,7 +17,7 @@
 use std::sync::{Mutex, PoisonError};
 
 use objc2::Message;
-use spinext_core::{SurfaceSize, Target, TileSize};
+use spinext_core::{PathCommand, SurfaceSize, Target, TileSize};
 use spinext_metal::renderer::testing::Hooks;
 use spinext_testkit::hash::fnv1a64;
 
@@ -73,7 +73,12 @@ fn gate(case: &str) -> bool {
 /// [`SCENE`] as a loaded unit.
 fn unit() -> BenchUnit {
     let demo = load_scene("snippet", SCENE, Home::SceneSize, 1).unwrap();
-    assert_eq!((demo.desc.fills.len(), demo.curve_free.len()), (7, 4));
+    let curved = |c: &PathCommand| matches!(c, PathCommand::QuadTo(..) | PathCommand::CubicTo(..));
+    let fills = demo.desc.fills.values();
+    let free = fills
+        .filter(|f| !f.path.commands.iter().any(curved))
+        .count();
+    assert_eq!((demo.desc.fills.len(), free), (7, 4));
     let home = View::home(demo.home, DIMS).unwrap();
     BenchUnit {
         name: "snippet",
