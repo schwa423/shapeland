@@ -11,7 +11,7 @@
 //!   reduced mod 64 under EvenOdd), written here in checked and wrapping
 //!   i32 arithmetic, equals `coverage(64·p − a)` for both rules on every
 //!   sample: an exhaustive window around the rules' thresholds, the
-//!   boundary values of p and a (±2^24, ±2^25, ±2^26, 2016·2^20, the i32
+//!   boundary values of p and a (±2^24, ±2^25, ±2^26, 2047·2^20, the i32
 //!   extremes) with their neighbours, and seeded pairs over all of i32.
 //! - `a_raster_reaches_v_past_32_bits`: an open fill of 2^20 identical
 //!   segments (R7's segment limit) has a carry of 2^25, so V = 2^31 to its
@@ -65,14 +65,14 @@ fn special() -> Vec<i32> {
         32,
         33,
         64,
-        2016,
+        2047,
         2048,
         4096,
         1 << 24,
         1 << 25,
         1 << 26,
         1 << 30,
-        2016 << 20,
+        2047 << 20,
         i64::from(i32::MAX),
     ];
     base.extend((1..=6).map(|k| 2048 * k));
