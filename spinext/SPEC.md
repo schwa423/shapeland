@@ -1100,7 +1100,8 @@ Raster value: (0, 0) = (0, 671), (1, 0) = (0, 756), (2, 0) = (0, 85),
 For example V(0, 0) = 64·0 − 671 = −671, which is 97 − 768, the two
 segments' s·T(0); and V(3, 1) = 64·(−26 + 26) − 856 = −856. Row sums
 of covers are 24 − 24 = 0 and −26 + 26 = 0 (P3). The exact values of
-255·A are 83.5, 93.9, 10.5 and 103.6, 207.2, 193.3, 106.5, 17.2.
+255·A for the prepared polygon (its lower edge at 58/32, not 1.8) are
+83.5, 93.9, 10.5 and 103.6, 207.2, 193.3, 106.5, 17.2.
 
 ### 9.3 Overlapping subpaths under each fill rule
 
