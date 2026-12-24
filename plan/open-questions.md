@@ -1076,4 +1076,5 @@ section.
 - **OQ-85 — Dither and noise.** Raised by D-143: which dither, if any, for soft
   gradients, shadows and blurs, that stays exact between renderers, does not
   crawl when content moves, and survives opacity and soft edges.
-  `research/spinext-dither.md`.
+  `research/spinext-dither.md`; findings: `research/spinext-dither-findings.md`
+  (blue noise from a 4 KB table at the paint, tied to the paint, first).
