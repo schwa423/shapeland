@@ -1068,6 +1068,10 @@ section.
   the worst test row reaches 1.31 of today's memory at best
   (`research/spinext-per-tile-open-points.md`, section 2). Later, if the
   exception of D-140 proves to hurt.
+  Counted (`spinext/reports/per-tile-pieces-count.md`): on Tiger 2048 with
+  a level change, blocks reserved are 7 times those used, 91% of them from
+  outline length; the tighter bound brings the reserve to 0.77 of today's,
+  not to the 0.715 needed, so Tiger's exception (D-140) stays either way.
 - **OQ-84 — Coverage in fewer bytes (per-tile).** Raised by D-140, studied in
   `research/spinext-coverage-storage-findings.md`: keep only the 4 x 4 cells
   of a tile that an edge can touch. Exact, perhaps a quarter to half fewer

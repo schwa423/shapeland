@@ -376,3 +376,14 @@ item when he has gone over it. He may undo any of them.
       into it" value can be smaller than an earlier one: producers wait for the
       largest they were given. Said in the comments; the design does not say
       it.
+- [ ] **Per-tile, point 3 (the slow frame in long pans), counted**
+      (`spinext/reports/per-tile-pieces-count.md`). The grid of pieces fails
+      the rule set beforehand at 256, 512 and 1,024 pixels, with an index or
+      without: in the worst steady-pan frame most of the work is small shapes
+      coming into view, which no scheme avoids. It would lower memory on
+      zooms (25 to 47% fewer tile slots at 512). "Cut only shapes larger than
+      the rectangle" costs 17 to 50% more there and removes only a third of
+      the slow frame's segments on Paris. Keeping the prepared segments
+      (about 1.5 MB on Paris) removes practically all of its extra
+      preparation, from smoke times about 5.3 ms at 1280x800 and 2.2 at
+      2048. **Pick: that one; to be decided.**
