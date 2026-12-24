@@ -2,29 +2,48 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! The rasterize kernels' walk of R24 to R26 (`walk()` in
-//! `rasterize.metal`) against the model, every input dispatched twice, as
-//! cases of the GPU harness (`harness`): the two dispatches' buffers equal
-//! each other and the model's byte for byte, in the batch chain
-//! (`raster_count`, `batch_emit`) and in the per-fill one
-//! (`raster_count`, `raster_emit`).
+//! `rasterize.metal`) against the model and against literals, every input
+//! dispatched twice, as cases of the GPU harness (`harness`): the two
+//! dispatches' buffers equal each other and the model's byte for byte.
 //!
-//! - `rule_walk/worked`: example 9.2, both ways round and on negative
-//!   coordinates, and a rectangle.
-//! - `rule_walk/seeded`: seeded segments over R7's range: flat ones, whose
-//!   covers lie past their first column and some of whose cell runs emit
-//!   nothing, steep ones, segments through lattice points, and segments on
-//!   both sides of the narrow walk's slope and width.
-//! - `rule_walk/scenes`: the fills of the generated sequences and of the
-//!   multi-app scenes, a batch each.
+//! The batch chain (`raster_count`, `batch_emit`, whose writes a bound
+//! caps), its cases under `rule_walk/batch/`:
+//!
+//! - `worked`: the cases worked by hand in
+//!   `spinext/reports/rule-i/cases.md`, their pieces its literals too
+//!   (`rule_cases`); example 9.2's triangle, both ways round and on
+//!   negative coordinates, and a rectangle.
+//! - `limits`: segments on both sides of the narrow walk's width and slope
+//!   limits, in every direction and from both ends.
+//! - `seeded`: seeded segments over R7's range: flat ones, whose covers lie
+//!   past their first column and some of whose cell runs emit nothing,
+//!   steep ones, segments through lattice points, and segments on both
+//!   sides of the narrow walk's slope and width.
+//! - `scenes`: the fills of the generated sequences and of the multi-app
+//!   scenes, a batch each.
+//! - `guards`: a triangle on each of the worked and limit segments, in a
+//!   flat chain, whose hook has guard words past every buffer: with the
+//!   keys' buffer and bound at the number of keys the model emits, no
+//!   guard word changes, `RC_KEYS` is that number and `RC_OVERFLOW` is 0,
+//!   as they are with the buffer at the CPU's bound.
+//!
+//! The per-fill chain (`raster_count`, `raster_emit`), under
+//! `rule_walk/fill/`: `worked`, `limits` and `seeded` again. Each of its
+//! tests first runs `rule_walk/batch/worked`, once for them all, and stops
+//! if that fails: `raster_emit` has no hook with guard words, so the walk
+//! is first seen to be right where a wrong one is capped.
 //!
 //! Each runs under shader validation and again without it, since
 //! validation compiles the kernels to other code.
 
 mod common;
+mod flat_common;
 mod harness;
+mod rule_cases;
 mod stage_check;
 
 use std::env;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use harness::{CASE_VAR, Validation, run_case};
@@ -43,44 +62,101 @@ fn child() {
     panic!("GPU case {case} in a child on a host without Metal");
 }
 
-fn both_ways(case: &str) {
+/// `case` with shader validation and without it.
+fn try_both_ways(case: &str) -> Result<(), String> {
     for validation in [Validation::Full, Validation::ApiOnly] {
-        if let Err(failure) = run_case(case, TIMEOUT, validation) {
-            panic!("{validation:?}: {failure}");
-        }
+        run_case(case, TIMEOUT, validation)
+            .map_err(|failure| format!("{validation:?}: {failure}"))?;
+    }
+    Ok(())
+}
+
+#[track_caller]
+fn both_ways(case: &str) {
+    if let Err(failure) = try_both_ways(case) {
+        panic!("{failure}");
+    }
+}
+
+/// The batch chain's worked cases, run once in this process.
+fn batch_worked() -> Result<(), String> {
+    static RAN: OnceLock<Result<(), String>> = OnceLock::new();
+    RAN.get_or_init(|| try_both_ways("rule_walk/batch/worked"))
+        .clone()
+}
+
+/// A case of the per-fill chain, once the batch chain's worked cases
+/// have passed.
+#[track_caller]
+fn after_the_batch(case: &str) {
+    if let Err(failure) = batch_worked() {
+        panic!("{case} not run, the batch chain's worked cases failed: {failure}");
+    }
+    both_ways(case);
+}
+
+#[test]
+fn batch_worked_cases_equal_the_literals_and_the_model() {
+    if let Err(failure) = batch_worked() {
+        panic!("{failure}");
     }
 }
 
 #[test]
-fn the_worked_example_equals_the_model() {
-    both_ways("rule_walk/worked");
+fn batch_limit_segments_equal_the_model() {
+    both_ways("rule_walk/batch/limits");
 }
 
 #[test]
-fn seeded_segments_equal_the_model() {
-    both_ways("rule_walk/seeded");
+fn batch_seeded_segments_equal_the_model() {
+    both_ways("rule_walk/batch/seeded");
 }
 
 #[test]
-fn scenes_equal_the_model() {
-    both_ways("rule_walk/scenes");
+fn batch_scenes_equal_the_model() {
+    both_ways("rule_walk/batch/scenes");
+}
+
+#[test]
+fn batch_emit_writes_its_count_and_no_more() {
+    both_ways("rule_walk/batch/guards");
+}
+
+#[test]
+fn fill_worked_cases_equal_the_literals_and_the_model() {
+    after_the_batch("rule_walk/fill/worked");
+}
+
+#[test]
+fn fill_limit_segments_equal_the_model() {
+    after_the_batch("rule_walk/fill/limits");
+}
+
+#[test]
+fn fill_seeded_segments_equal_the_model() {
+    after_the_batch("rule_walk/fill/seeded");
 }
 
 #[cfg(target_os = "macos")]
 mod cases {
     use objc2::rc::autoreleasepool;
     use spinext_core::layout::{RULE_EVEN_ODD, RULE_NON_ZERO, Segment};
+    use spinext_core::{FlatPath, Placed};
     use spinext_metal::metal::MTLCreateSystemDefaultDevice;
     use spinext_metal::model::batch::batch_tables;
+    use spinext_metal::model::flat::{flat_batch, flat_chain_keys, flat_stage, flat_tables};
     use spinext_metal::model::pool::PoolBuffers;
     use spinext_metal::model::rasterize;
     use spinext_metal::model::testing::{FillSegments, item_counts, rasterize_batch};
+    use spinext_metal::msl::{RC_KEYS, RC_OVERFLOW};
     use spinext_metal::renderer::MetalRenderer;
     use spinext_metal::renderer::testing::{Hooks, Stages};
     use spinext_testkit::rng::Rng;
 
     use super::common::{generated_cases, multiapp_cases, sequence_fills};
+    use super::flat_common::{NO_RESERVE, UNIT, assert_stage_eq, flat_of, word};
     use super::harness::{NO_DEVICE, PASSED};
+    use super::rule_cases::{by_fill, limit_segments, seg, worked_cases};
     use super::stage_check::{
         assert_buffers_equal, batch_buffers, item_buffers, pool_buffers, rasterize_buffers,
     };
@@ -91,9 +167,21 @@ mod cases {
             return;
         }
         autoreleasepool(|_| match case {
-            "rule_walk/worked" => worked(),
-            "rule_walk/seeded" => seeded(),
-            "rule_walk/scenes" => scenes(),
+            "rule_walk/batch/worked" => batch_worked(),
+            "rule_walk/batch/limits" => batch_limits(),
+            "rule_walk/batch/seeded" => batch_seeded(),
+            "rule_walk/batch/scenes" => scenes(),
+            "rule_walk/batch/guards" => guards(),
+            "rule_walk/fill/worked" => fill_worked(),
+            "rule_walk/fill/limits" => {
+                check_fill(&mut renderer(), "the limits", &limits_fill());
+            }
+            "rule_walk/fill/seeded" => {
+                let mut r = renderer();
+                for (n, fill) in seeded_fills().iter().enumerate() {
+                    check_fill(&mut r, &format!("fill {n}"), fill);
+                }
+            }
             _ => panic!("unknown GPU case {case}"),
         });
         println!("{PASSED}: {case}");
@@ -103,16 +191,11 @@ mod cases {
         <MetalRenderer as Hooks>::with_stages(Stages::All).expect("a Metal device")
     }
 
-    fn seg(x0: i32, y0: i32, x1: i32, y1: i32) -> Segment {
-        Segment { x0, y0, x1, y1 }
-    }
-
     type Fill = (Vec<Segment>, u32);
 
-    /// `fills` in one chain, twice, against the model. Returns how many
-    /// cell runs emitted nothing.
-    fn check_batch(r: &mut MetalRenderer, what: &str, fills: &[Fill]) -> usize {
-        let fs: Vec<FillSegments<'_>> = fills
+    /// `fills` with header slots 0, 1, 2 and so on.
+    fn in_slots(fills: &[Fill]) -> Vec<FillSegments<'_>> {
+        fills
             .iter()
             .enumerate()
             .map(|(n, (segments, rule))| FillSegments {
@@ -120,7 +203,13 @@ mod cases {
                 rule: *rule,
                 header: n as u32,
             })
-            .collect();
+            .collect()
+    }
+
+    /// `fills` in one chain, twice, against the model. Returns how many
+    /// cell runs emitted nothing.
+    fn check_batch(r: &mut MetalRenderer, what: &str, fills: &[Fill]) -> usize {
+        let fs = in_slots(fills);
         let batch = batch_tables(&fs);
         let counts = item_counts(&batch);
         let mut pool = PoolBuffers::default();
@@ -155,7 +244,9 @@ mod cases {
         }
     }
 
-    fn worked() {
+    /// Example 9.2 both ways round, here and on negative coordinates, and a
+    /// rectangle on grid lines.
+    fn example_fills() -> Vec<Fill> {
         let triangle = |ox: i32, oy: i32| {
             vec![
                 seg(ox + 16, oy + 8, ox + 147, oy + 58),
@@ -168,7 +259,7 @@ mod cases {
         };
         let there = triangle(0, 0);
         let away = triangle(-1000, -777);
-        let fills: Vec<Fill> = vec![
+        vec![
             (there.clone(), RULE_NON_ZERO),
             (reversed(&there), RULE_NON_ZERO),
             (away.clone(), RULE_EVEN_ODD),
@@ -182,17 +273,118 @@ mod cases {
                 ],
                 RULE_NON_ZERO,
             ),
-        ];
+        ]
+    }
+
+    /// Each worked case's segment as a fill, in order.
+    fn case_fills() -> Vec<Fill> {
+        worked_cases()
+            .iter()
+            .map(|c| (vec![c.segment], RULE_NON_ZERO))
+            .collect()
+    }
+
+    /// Example 9.2 first and alone, the smallest dispatches of this file;
+    /// then the worked cases in one chain, whose pieces after emit
+    /// `check_batch` has compared with the model's, against the literals.
+    fn batch_worked() {
         let mut r = renderer();
+        let fills = example_fills();
         for (n, fill) in fills.iter().enumerate() {
             check_batch(
                 &mut r,
                 &format!("fill {n} alone"),
                 core::slice::from_ref(fill),
             );
-            check_fill(&mut r, &format!("fill {n}"), fill);
         }
         check_batch(&mut r, "all", &fills);
+        let fills = case_fills();
+        check_batch(&mut r, "the worked cases", &fills);
+        let fs = in_slots(&fills);
+        let got = r.run_batch(&fs, &mut PoolBuffers::default());
+        for (case, got) in worked_cases().iter().zip(by_fill(&got.batch, &got.pieces)) {
+            case.check("the batch chain", &got);
+        }
+    }
+
+    fn fill_worked() {
+        let mut r = renderer();
+        for (n, fill) in example_fills().iter().enumerate() {
+            check_fill(&mut r, &format!("fill {n}"), fill);
+        }
+        for (case, fill) in worked_cases().iter().zip(case_fills()) {
+            check_fill(&mut r, &format!("case {}", case.number), &fill);
+            let got: Vec<_> = r
+                .run_rasterize(&fill.0, fill.1)
+                .pieces
+                .into_iter()
+                .map(rasterize::unpack_piece)
+                .collect();
+            case.check("the per-fill chain", &got);
+        }
+    }
+
+    /// Every limit segment, in one fill.
+    fn limits_fill() -> Fill {
+        (
+            limit_segments().into_iter().map(|(s, _)| s).collect(),
+            RULE_NON_ZERO,
+        )
+    }
+
+    fn batch_limits() {
+        let fills: Vec<Fill> = limit_segments()
+            .chunks(32)
+            .map(|c| (c.iter().map(|&(s, _)| s).collect(), RULE_EVEN_ODD))
+            .collect();
+        check_batch(&mut renderer(), "the limits", &fills);
+    }
+
+    /// The triangle (x0, y0), (x1, y1), (x0, y1) on each limit segment and
+    /// on each worked case's but 23, whose 2^16 columns would be most of
+    /// the chain's keys.
+    fn guard_paths() -> Vec<FlatPath> {
+        worked_cases()
+            .iter()
+            .filter(|c| c.number != 23)
+            .map(|c| c.segment)
+            .chain(limit_segments().into_iter().map(|(s, _)| s))
+            .map(|s| flat_of(vec![[s.x0, s.y0], [s.x1, s.y1], [s.x0, s.y1]], vec![3]))
+            .collect()
+    }
+
+    fn guards() {
+        let paths = guard_paths();
+        let fills: Vec<(&FlatPath, Placed)> = paths.iter().map(|f| (f, UNIT)).collect();
+        let n = fills.len();
+        let free = flat_stage(flat_tables(&fills, &[n], NO_RESERVE));
+        let bound = free.tables.chains[0].piece_bound;
+        let count = flat_chain_keys(&flat_batch(&fills, &[n], &free, 0), bound).len() as u32;
+        assert!(
+            u64::from(count) < bound,
+            "{count} keys at the bound {bound}"
+        );
+        let mut r = renderer();
+        for (what, reserve) in [
+            ("the CPU's bound", NO_RESERVE),
+            ("a bound of the keys emitted", [count, u32::MAX]),
+        ] {
+            let want = flat_stage(flat_tables(&fills, &[n], reserve));
+            let batch = flat_batch(&fills, &[n], &want, 0);
+            let keys = flat_chain_keys(&batch, want.tables.chains[0].piece_bound);
+            assert_eq!(keys.len(), count as usize, "{what}: the model's keys");
+            r.force_flat_reserve(reserve[0], reserve[1]);
+            for turn in ["first", "second"] {
+                let what = format!("{what}, {turn} dispatch");
+                let got = r.run_flat_chains(&fills, &[n]);
+                assert_stage_eq(&what, &got.stage, &want);
+                assert!(got.guards_intact, "{what}: a guard word changed");
+                assert_eq!(word(&got.rc[0][..], RC_KEYS), count, "{what}: RC_KEYS");
+                assert_eq!(word(&got.rc[0][..], RC_OVERFLOW), 0, "{what}: RC_OVERFLOW");
+                assert!(got.keys[0] == keys, "{what}: keys differ");
+            }
+        }
+        r.force_flat_reserve(u32::MAX, u32::MAX);
     }
 
     /// One segment of family `n` mod 7.
@@ -224,7 +416,7 @@ mod cases {
         seg(c(x0), c(y0), c(x0 + dx), c(y0 + dy))
     }
 
-    fn seeded() {
+    fn seeded_fills() -> Vec<Fill> {
         let m = 1 << 20;
         let mut rng = Rng::new(0x5EED_0034);
         let mut fills: Vec<Fill> = (0..60)
@@ -254,15 +446,17 @@ mod cases {
             ],
             RULE_NON_ZERO,
         ));
+        fills
+    }
+
+    fn batch_seeded() {
+        let fills = seeded_fills();
         let mut r = renderer();
         let mut empty = 0;
         for (n, chain) in fills.chunks(8).enumerate() {
             empty += check_batch(&mut r, &format!("chain {n}"), chain);
         }
         assert!(empty > 10, "only {empty} cell runs emitted nothing");
-        for (n, fill) in fills.iter().enumerate() {
-            check_fill(&mut r, &format!("fill {n}"), fill);
-        }
     }
 
     fn scenes() {

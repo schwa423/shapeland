@@ -448,7 +448,7 @@ fn key_packs_and_unpacks_at_every_width_boundary() {
                 for fill in values(f) {
                     for row in values(r) {
                         for column in values(c) {
-                            for (cover, area) in [(-32, -2016), (0, 0), (-1, 1), (32, 2016)] {
+                            for (cover, area) in [(-32, -2047), (0, 0), (-1, 1), (32, 2047)] {
                                 let piece = BatchPiece {
                                     fill,
                                     row,

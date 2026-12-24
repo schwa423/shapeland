@@ -8,10 +8,12 @@
 //! checked 32-bit arithmetic.
 //!
 //! The condition (`stated_condition`): every coordinate at most 2^20 in
-//! magnitude (R7) and |dx|·|dy| < 2^31. Under it the walk's quantities
-//! fit a signed 32-bit integer when a cell's start is computed as
+//! magnitude (R7), |dx|·|dy| < 2^31, and |dx| < 2^13 or |dx| ≤ 255·|dy|,
+//! either of which keeps every band piece narrower than 2^13, so that
+//! R25's h·(c − xl)² is below 2^31. Under it the walk's quantities fit a
+//! signed 32-bit integer when a cell's start is computed as
 //! q = v0 + ⌊s·dv·(U − u0) / d⌋ rather than from R24's full numerator
-//! (`narrow_item_points`, which returns `None` at the first overflow).
+//! (`narrow_item`, which returns `None` at the first overflow).
 
 // Each test file includes this module and uses only part of it.
 #![allow(dead_code)]
@@ -137,18 +139,21 @@ pub fn layout(s: &Segment) -> LayoutSegment {
     }
 }
 
-/// The condition the audit states, in 64 bits.
+/// The condition the module's documentation states, in 64 bits.
 pub fn stated_condition(s: &LayoutSegment) -> bool {
     let in_range = |v: i32| v.unsigned_abs() <= M as u32;
     let dx = (i64::from(s.x1) - i64::from(s.x0)).abs();
     let dy = (i64::from(s.y1) - i64::from(s.y0)).abs();
-    [s.x0, s.y0, s.x1, s.y1].into_iter().all(in_range) && dx * dy < 1 << 31
+    [s.x0, s.y0, s.x1, s.y1].into_iter().all(in_range)
+        && dx * dy < 1 << 31
+        && (dx < 1 << 13 || dx <= 255 * dy)
 }
 
 /// The segments of the boundary table, with the condition's value:
-/// spans at 2^31 at the origin and at R7's ends, coordinates at 2^20 and
-/// one past (which only the renderer's hooks could pass to a kernel,
-/// never a prepared fill).
+/// spans at 2^31 at the origin and at R7's ends, flat ones on both sides
+/// of the width and the slope limit, coordinates at 2^20 and one past
+/// (which only the renderer's hooks could pass to a kernel, never a
+/// prepared fill).
 pub fn boundary_table() -> Vec<(&'static str, LayoutSegment, bool)> {
     let seg = |x0, y0, x1, y1| LayoutSegment { x0, y0, x1, y1 };
     vec![
@@ -163,14 +168,18 @@ pub fn boundary_table() -> Vec<(&'static str, LayoutSegment, bool)> {
             seg(0, 0, -(1 << 15), -(1 << 16)),
             false,
         ),
-        ("2^21 × 1023", seg(-M, -M, M, -M + 1023), true),
+        ("2^21 × 1023", seg(-M, -M, M, -M + 1023), false),
         ("2^21 × 1024", seg(-M, -M, M, -M + 1024), false),
         ("1023 × 2^21", seg(M, M, M - 1023, -M), true),
         ("1024 × 2^21", seg(M, M, M - 1024, -M), false),
         ("2^21 × 2^21", seg(-M, -M, M, M), false),
         ("vertical 2^21", seg(M, -M, M, M), true),
-        ("horizontal 2^21", seg(-M, M, M, M), true),
-        ("2^21 × 1", seg(-M, 0, M, 1), true),
+        ("horizontal 2^21", seg(-M, M, M, M), false),
+        ("2^21 × 1", seg(-M, 0, M, 1), false),
+        ("8191 × 32", seg(0, 0, 8191, 32), true),
+        ("8192 × 32, up-left", seg(0, 0, -8192, -32), false),
+        ("8415 × 33, down-left", seg(0, 0, -8415, 33), true),
+        ("8416 × 33", seg(0, 0, 8416, 33), false),
         ("short at (2^20, 2^20)", seg(M - 45, M - 77, M, M), true),
         (
             "short at (−2^20, −2^20)",
@@ -351,54 +360,59 @@ fn lines(from: i32, to: i32) -> Option<Lines> {
     }
 }
 
-/// R26's fields of the piece (xa, ya) → (xb, yb) in 32 bits.
-fn piece(xa: i32, ya: i32, xb: i32, yb: i32) -> Option<(i32, i32, i32, i32)> {
-    let px = floor_div(xa.checked_add(xb)?, 2 * S)?;
-    let py = floor_div(ya.checked_add(yb)?, 2 * S)?;
-    let cover = yb.checked_sub(ya)?;
-    let left = S.checked_mul(px)?;
-    let la = xa.checked_sub(left)?;
-    let lb = xb.checked_sub(left)?;
-    let area = cover.checked_mul(la.checked_add(lb)?)?;
-    Some((px, py, cover, area))
+/// R25's K(c) of the band piece of height `h` from `xl` to `xr`, with
+/// h·(c − xl)² formed in 32 bits.
+fn left_of(h: i32, xl: i32, xr: i32, c: i32) -> Option<i32> {
+    let w = xr.checked_sub(xl)?;
+    if c <= xl {
+        Some(0)
+    } else if c >= xr {
+        let past = h.checked_mul(2)?.checked_mul(c.checked_sub(xr)?)?;
+        h.checked_mul(w)?.checked_add(past)
+    } else {
+        let d = c.checked_sub(xl)?;
+        Some(h.checked_mul(d)?.checked_mul(d)? / w)
+    }
 }
 
-/// The points of the item of `cells` cells from cell `first` of `s`, as
-/// `item_points` gives them, computed with every quantity a signed 32-bit
-/// integer: the cell's start from q = v0 + ⌊s·dv·(U − u0) / d⌋, the cuts
-/// from the anchor as `walk()` takes them, the order of a row and a
-/// column cut by the products |Y − y0|·|dx| and |X − x0|·|dy|, and every
-/// piece's fields. `None` at the first quantity that does not fit.
+/// The points and the pieces of an item, as `item_points` and
+/// `item_pieces` give them.
+pub struct NarrowItem {
+    pub points: Vec<(i64, i64)>,
+    pub pieces: Vec<(i64, i64, i64, i64)>,
+}
+
+/// The item of `cells` cells from cell `first` of `s`, computed with
+/// every quantity a signed 32-bit integer: its start from
+/// q = v0 + ⌊s·dv·(U − u0) / d⌋, R24's cuts from the anchor as `walk()`
+/// takes them, and R25's and R26's quantities of each band piece in the
+/// item's columns. `None` at the first quantity that does not fit.
 ///
 /// # Panics
 ///
 /// If `s` is horizontal or `first` is not below its cell count.
-pub fn narrow_item_points(s: &LayoutSegment, first: u32, cells: u32) -> Option<Vec<(i64, i64)>> {
+pub fn narrow_item(s: &LayoutSegment, first: u32, cells: u32) -> Option<NarrowItem> {
     let (x0, y0, x1, y1) = (s.x0, s.y0, s.x1, s.y1);
     let dx = x1.checked_sub(x0)?;
     let dy = y1.checked_sub(y0)?;
     assert!(dy != 0, "a horizontal segment has no item");
     let rows = lines(y0, y1)?;
     let cols = lines(x0, x1)?;
-    let den_r = dy.checked_abs()?;
-    let den_c = dx.checked_abs()?;
-    let major_y = den_r >= den_c;
+    let major_y = dy.checked_abs()? >= dx.checked_abs()?;
     let major = if major_y { rows } else { cols };
     let total = u64::from(major.count) + 1;
     assert!(u64::from(first) < total, "cell {first} of {total}");
-    let end = u64::from(first) + u64::from(cells);
-    let last = end >= total;
-    let (u0, v0, u1, v1) = if major_y {
-        (y0, x0, y1, x1)
+    let end = first.checked_add(cells)?;
+    let (u0, v0, du, dv) = if major_y {
+        (y0, x0, dy, dx)
     } else {
-        (x0, y0, x1, y1)
+        (x0, y0, dx, dy)
     };
-    let du = u1.checked_sub(u0)?;
-    let dv = v1.checked_sub(v0)?;
     let d = du.checked_abs()?;
     let sign = du.signum();
-    let (anchor, q, r, start, mut a, mut b) = if first == 0 {
-        (u0, v0, 0, (x0, y0), 0u32, 0u32)
+    // The anchor, and the row lines behind the first band piece.
+    let (anchor, q, r, mut a) = if first == 0 {
+        (u0, v0, 0, 0u32)
     } else {
         let u = major
             .first
@@ -407,95 +421,119 @@ pub fn narrow_item_points(s: &LayoutSegment, first: u32, cells: u32) -> Option<V
         let qq = floor_div(t, d)?;
         let r = t.checked_sub(qq.checked_mul(d)?)?;
         let q = v0.checked_add(qq)?;
-        let v = q.checked_add(i32::from(r.checked_mul(2)? >= d))?;
-        let minor = match dv.signum() {
-            1 => floor_div(q, S)?.checked_sub(floor_div(v0, S)?)?,
-            -1 => {
-                let ceil_n = q.checked_add(i32::from(r != 0))?;
-                floor_div(v0.checked_add(S - 1)?, S)?
-                    .checked_sub(floor_div(ceil_n.checked_add(S - 1)?, S)?)?
-            }
-            _ => 0,
-        };
-        let minor = u32::try_from(minor).ok()?;
-        if major_y {
-            (u, q, r, (v, u), first, minor)
+        let a = if major_y {
+            first
+        } else if dv > 0 {
+            u32::try_from(floor_div(q, S)?.checked_sub(floor_div(v0, S)?)?).ok()?
         } else {
-            (u, q, r, (u, v), minor, first)
-        }
+            let ceil_n = q.checked_add(i32::from(r != 0))?;
+            let behind = floor_div(v0.checked_add(S - 1)?, S)?
+                .checked_sub(floor_div(ceil_n.checked_add(S - 1)?, S)?)?;
+            u32::try_from(behind).ok()?
+        };
+        (u, q, r, a)
     };
-    let major_cut = |line: i32| -> Option<i32> {
-        let n = r.checked_add(
-            sign.checked_mul(dv)?
-                .checked_mul(line.checked_sub(anchor)?)?,
-        )?;
-        q.checked_add(rhu(n, d)?)
+    // R24's cut on row line k.
+    let cut = |k: u32| -> Option<(i32, i32)> {
+        let y = rows
+            .first
+            .checked_add(i32::try_from(k).ok()?.checked_mul(rows.step)?)?;
+        let x = if major_y {
+            let along = sign.checked_mul(dv)?.checked_mul(y.checked_sub(anchor)?)?;
+            q.checked_add(rhu(r.checked_add(along)?, d)?)?
+        } else {
+            let along = du.checked_mul(y.checked_sub(q)?)?;
+            anchor.checked_add(rhu(along.checked_sub(sign.checked_mul(r)?)?, dv)?)?
+        };
+        Some((x, y))
     };
-    let minor_cut = |line: i32| -> Option<i32> {
-        let n = du
-            .checked_mul(line.checked_sub(q)?)?
-            .checked_sub(sign.checked_mul(r)?)?;
-        anchor.checked_add(rhu(n, dv)?)
+    // The item's columns in travel order, for the major axis x.
+    let right = dx >= 0;
+    let step = if right { 1 } else { -1 };
+    let columns = if major_y {
+        None
+    } else {
+        let c0 = if right {
+            floor_div(x0, S)?
+        } else {
+            floor_div(x0.checked_sub(1)?, S)?
+        };
+        let from = c0.checked_add(step * i32::try_from(first).ok()?)?;
+        let to = c0.checked_add(step * i32::try_from(end - 1).ok()?)?;
+        Some((from, to))
     };
-    let mut out = vec![start];
-    for _ in 0..2 * cells {
-        let at_major = if major_y { a } else { b };
-        if (!last && u64::from(at_major) >= end) || (a >= rows.count && b >= cols.count) {
+    let mut points = vec![if a == 0 { (x0, y0) } else { cut(a - 1)? }];
+    for _ in 0..=cells {
+        if a >= rows.count {
+            points.push((x1, y1));
             break;
         }
-        let yy = rows
-            .first
-            .checked_add(i32::try_from(a).ok()?.checked_mul(rows.step)?)?;
-        let xx = cols
-            .first
-            .checked_add(i32::try_from(b).ok()?.checked_mul(cols.step)?)?;
-        let order = if b >= cols.count {
-            -1
-        } else if a >= rows.count {
-            1
+        let (x, y) = cut(a)?;
+        points.push((x, y));
+        a += 1;
+        let done = match columns {
+            None => a >= end,
+            Some((_, to)) if right => x >= S.checked_mul(to)?.checked_add(S)?,
+            Some((_, to)) => x <= S.checked_mul(to)?,
+        };
+        if done {
+            break;
+        }
+    }
+    let mut pieces = Vec::new();
+    for w in points.windows(2) {
+        let ((xa, ya), (xb, yb)) = (w[0], w[1]);
+        let (down, h) = ((yb - ya).signum(), (yb - ya).abs());
+        let (xl, xr) = (xa.min(xb), xa.max(xb));
+        let width = xr.checked_sub(xl)?;
+        let p = floor_div(xl, S)?;
+        let last = p.max(floor_div(xr.checked_add(S - 1)?, S)? - 1);
+        let e = S.checked_mul(p)?.checked_add(S)?.checked_sub(xl)?;
+        let cover_at = if width <= e || h.checked_mul(e)?.checked_mul(e)? >= width {
+            p
         } else {
-            let row_t = yy.checked_sub(y0)?.checked_abs()?.checked_mul(den_c)?;
-            let col_t = xx.checked_sub(x0)?.checked_abs()?.checked_mul(den_r)?;
-            row_t.cmp(&col_t) as i32
+            let need = width.checked_add(h - 1)? / h;
+            let least = xl
+                .checked_mul(2 * S)?
+                .checked_add(need)?
+                .checked_add(1023)?;
+            (p + 1).max(floor_div(least, 2048)?)
         };
-        let p = match order {
-            -1 => {
-                let x = if major_y {
-                    major_cut(yy)?
-                } else {
-                    minor_cut(yy)?
-                };
-                a += 1;
-                (x, yy)
+        let (mut from, mut to) = (p, last);
+        if let Some((c0, c1)) = columns {
+            (from, to) = (from.max(c0.min(c1)), to.min(c0.max(c1)));
+        }
+        let start = pieces.len();
+        for i in from..=to {
+            let near = S.checked_mul(i)?;
+            let t =
+                left_of(h, xl, xr, near.checked_add(S)?)?.checked_sub(left_of(h, xl, xr, near)?)?;
+            let cover = if i == cover_at { down * h } else { 0 };
+            let area = if i < cover_at {
+                -down * t
+            } else {
+                down * (2 * S * h - t)
+            };
+            if (cover, area) != (0, 0) {
+                pieces.push((
+                    i64::from(i),
+                    i64::from(floor_div(ya.min(yb), S)?),
+                    i64::from(cover),
+                    i64::from(area),
+                ));
             }
-            1 => {
-                let y = if major_y {
-                    minor_cut(xx)?
-                } else {
-                    major_cut(xx)?
-                };
-                b += 1;
-                (xx, y)
-            }
-            _ => {
-                a += 1;
-                b += 1;
-                (xx, yy)
-            }
-        };
-        out.push(p);
+        }
+        if !right {
+            pieces[start..].reverse();
+        }
     }
-    if last {
-        out.push((x1, y1));
-    }
-    for w in out.windows(2) {
-        piece(w[0].0, w[0].1, w[1].0, w[1].1)?;
-    }
-    Some(
-        out.into_iter()
+    Some(NarrowItem {
+        points: points
+            .into_iter()
             .map(|(x, y)| (i64::from(x), i64::from(y)))
             .collect(),
-    )
+        pieces,
+    })
 }
 
 /// The first cells of `s`'s items, as `segment_items` gives them.

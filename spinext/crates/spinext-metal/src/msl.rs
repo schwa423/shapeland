@@ -986,6 +986,7 @@ mod tests {
         for source in [
             raster,
             include_str!("composite.metal"),
+            include_str!("images.metal"),
             include_str!("place.metal"),
             include_str!("flat.metal"),
             include_str!("xform.metal"),

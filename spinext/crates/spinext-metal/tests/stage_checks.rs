@@ -14,8 +14,8 @@
 //!   so the GPU tests compare with the model itself;
 //! - the scenes reach what the stage checks need (tied clip keys, pixels
 //!   of several pieces, open rows whose fill rules give different pixels,
-//!   carries, clip keys before their group's first instance, horizontal
-//!   pieces, pixels whose pieces cancel, empty rasters);
+//!   carries, clip keys before their group's first instance, pieces of
+//!   cover 0, pixels whose pieces cancel, empty rasters);
 //! - the model's buffers, damaged as a faulty stage would damage them,
 //!   fail the comparison, which names the buffer, the element and the
 //!   field;
@@ -176,10 +176,11 @@ fn staged_buffers_are_the_models() {
 /// instance in a tile; a record row with a nonzero carry; open rows under
 /// both rules, whose pixels differ when the even-odd raster is drawn under
 /// non-zero instead; some render with at least two keys (for the overflow
-/// variants); an empty damage list; and, under each rule, a horizontal
-/// piece, a pixel whose pieces cancel to (0, 0) between two entries of
-/// its row, a row inside the raster whose pieces all cancel, and a fill of
-/// pieces whose raster is empty, all dropped by the model.
+/// variants); an empty damage list; and, under each rule, a piece of
+/// cover 0 (and no piece (0, 0), which R26 does not contribute), a pixel
+/// whose pieces cancel to (0, 0) between two entries of its row, a row
+/// inside the raster whose pieces all cancel, and a fill of pieces whose
+/// raster is empty, the last three dropped by the model.
 #[test]
 fn scenes_reach_what_the_checks_need() {
     let all = all_staged();
@@ -207,8 +208,14 @@ fn scenes_reach_what_the_checks_need() {
     for rule in [FillRule::NonZero, FillRule::EvenOdd] {
         let of_rule = || fills.iter().filter(|f| f.rule == rule);
         assert!(
-            of_rule().any(|f| horizontal_piece(&rasterized(f)).is_some()),
-            "{rule:?}: no horizontal piece"
+            of_rule().any(|f| coverless_piece(&rasterized(f)).is_some()),
+            "{rule:?}: no piece of cover 0"
+        );
+        assert!(
+            of_rule()
+                .flat_map(|f| stages(f).0)
+                .all(|k| !matches!(rasterize::unpack_piece(k), (_, _, 0, 0))),
+            "{rule:?}: a piece (0, 0)"
         );
         assert!(
             of_rule().any(|f| cancelled_between(f).is_some()),
@@ -332,13 +339,13 @@ fn stages(fill: &spinext_core::PreparedFill) -> (Vec<u64>, Vec<u64>, rasterize::
     (pieces, sorted, raster)
 }
 
-/// The first piece after emit, not the last, that is horizontal (cover
-/// and area 0).
-fn horizontal_piece(buffers: &[Buffer]) -> Option<usize> {
+/// The first piece after emit, not the last, of cover 0: a column that a
+/// band piece enters beside the one that has its cover (R26).
+fn coverless_piece(buffers: &[Buffer]) -> Option<usize> {
     let pieces = &buffers.iter().find(|b| b.name == "pieces")?.words;
     (0..pieces.len().saturating_sub(1)).find(|&i| {
-        let (_, _, cover, area) = rasterize::unpack_piece(pieces[i]);
-        (cover, area) == (0, 0)
+        let (_, _, cover, _) = rasterize::unpack_piece(pieces[i]);
+        cover == 0
     })
 }
 
@@ -520,18 +527,18 @@ fn clip_key_after_its_first_instance_is_named() {
     assert_named(&faulty, &model, "sorted keys", i, "slot");
 }
 
-/// A horizontal piece dropped at emit: removed from the pieces after emit.
+/// A piece of cover 0 dropped at emit: removed from the pieces after emit.
 /// The comparison names the pieces, the dropped piece's position and the
 /// first field in which it differs from the piece that took its place.
 #[test]
-fn a_dropped_horizontal_piece_is_named() {
+fn a_dropped_piece_of_cover_0_is_named() {
     let fill = scenes()
         .into_iter()
         .flat_map(|s| s.fills)
-        .find(|f| horizontal_piece(&rasterized(f)).is_some())
-        .expect("a horizontal piece");
+        .find(|f| coverless_piece(&rasterized(f)).is_some())
+        .expect("a piece of cover 0");
     let model = rasterized(&fill);
-    let i = horizontal_piece(&model).unwrap();
+    let i = coverless_piece(&model).unwrap();
     let mut faulty = model.clone();
     buffer(&mut faulty, "pieces").words.remove(i);
     let (a, b) = (model[0].words[i], model[0].words[i + 1]);

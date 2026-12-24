@@ -1453,8 +1453,9 @@ mod tests {
     use crate::model::rasterize::count_pieces;
 
     /// The bound is at least each segment's pieces, and equals them when
-    /// no cut is shared: segments of every direction, through lattice
-    /// points and not, horizontal and vertical.
+    /// no cut is shared and no column of a band piece has the pair (0, 0):
+    /// segments of every direction, through lattice points and not,
+    /// horizontal and vertical.
     ///
     /// Mutation checked: dropping the "+ 1" makes this test fail.
     #[test]
@@ -1479,7 +1480,7 @@ mod tests {
             assert!(bound >= pieces, "{s:?}: bound {bound} < {pieces} pieces");
             exact += usize::from(bound == pieces);
         }
-        assert!(exact > 4000, "the bound is exact for only {exact} segments");
+        assert!(exact > 3800, "the bound is exact for only {exact} segments");
         let diagonal = Segment {
             x0: 16,
             y0: 16,

@@ -19,11 +19,15 @@
 //!   major line: the cut point there, the major lines consumed (the
 //!   cell's index) and the minor lines whose parameter is at most the
 //!   line's;
-//! - each item's points are the reference's points from its first cell's
-//!   start to its last cell's end, so consecutive items share their
-//!   boundary point and the last ends at (x1, y1);
-//! - each item has 1 to 2·B pieces, R26's pieces of its points, and its
-//!   count equals the pieces it emits; the items number ⌈cells / B⌉;
+//! - each item's points are the reference's ends of its band pieces
+//!   (R24): with the major axis y its cells, so that consecutive items
+//!   share their boundary point, and with the major axis x those that
+//!   enter its columns, so that consecutive items share a point or a band
+//!   piece; the last item ends at (x1, y1);
+//! - each item has at most 2·B pieces, and may have none: the pairs of
+//!   R26 other than (0, 0) of its band pieces, or with the major axis x
+//!   those in its columns; its count equals the pieces it emits; the
+//!   items number ⌈cells / B⌉;
 //! - the items' pieces, concatenated, equal the whole segment's walk;
 //! - at B = `ITEM_CELLS`, a segment's items are its first cells 0, B,
 //!   2B and so on, none for a horizontal segment.
@@ -85,8 +89,9 @@ fn rhu(n: i64, d: i64) -> i64 {
     }
 }
 
-/// A cut point of R24: its parameter num / den (den > 0), its point, and
-/// whether it is a row cut, a column cut or both (a lattice point).
+/// A point of the segment on a grid line: its parameter num / den (den >
+/// 0), its point, and whether it is on a row line, a column line or both
+/// (a lattice point).
 #[derive(Clone, Copy, Debug)]
 struct Cut {
     num: i128,
@@ -103,8 +108,8 @@ impl Cut {
     }
 }
 
-/// R24 and R25: the cut points of `s` in order of parameter, a row and a
-/// column cut of equal parameter merged into one.
+/// The points of `s` on grid lines in order of parameter, a row and a
+/// column line's of equal parameter merged into one.
 fn reference_cuts(s: &LayoutSegment) -> Vec<Cut> {
     let (x0, y0, x1, y1) = (
         i64::from(s.x0),
@@ -154,13 +159,69 @@ fn reference_cuts(s: &LayoutSegment) -> Vec<Cut> {
     merged
 }
 
-/// R26: (px, py, cover, area) of the piece (xa, ya) → (xb, yb).
-fn r26(a: (i64, i64), b: (i64, i64)) -> (i64, i64, i64, i64) {
+/// R24: the ends of `s`'s band pieces, from (x0, y0) to (x1, y1), each
+/// cut taken from the segment's upper end as the text says.
+fn reference_points(s: &LayoutSegment) -> Vec<(i64, i64)> {
+    let start = (i64::from(s.x0), i64::from(s.y0));
+    let end = (i64::from(s.x1), i64::from(s.y1));
+    let (top, bottom) = if start.1 < end.1 {
+        (start, end)
+    } else {
+        (end, start)
+    };
+    let mut out = vec![start];
+    out.extend(lines(start.1, end.1).into_iter().map(|y| {
+        let x = top.0 + rhu((bottom.0 - top.0) * (y - top.1), bottom.1 - top.1);
+        (x, y)
+    }));
+    out.push(end);
+    out
+}
+
+/// R25 and R26: (i, j, cover, area) of the band piece `a` → `b` for each
+/// column where the pair is not (0, 0), by increasing column when `right`
+/// and by decreasing column otherwise. Its sign is R24's: +1 going down.
+fn reference_band(a: (i64, i64), b: (i64, i64), right: bool) -> Vec<(i64, i64, i64, i64)> {
     let ((xa, ya), (xb, yb)) = (a, b);
-    let px = (xa + xb).div_euclid(64);
-    let py = (ya + yb).div_euclid(64);
-    let cover = yb - ya;
-    (px, py, cover, cover * ((xa - 32 * px) + (xb - 32 * px)))
+    let (sign, h) = ((yb - ya).signum(), (yb - ya).abs());
+    let (xl, xr) = (xa.min(xb), xa.max(xb));
+    let w = xr - xl;
+    let k = |c: i64| {
+        if c <= xl {
+            0
+        } else if c >= xr {
+            h * w + 2 * h * (c - xr)
+        } else {
+            (h * (c - xl) * (c - xl)).div_euclid(w)
+        }
+    };
+    let t = |i: i64| k(32 * i + 32) - k(32 * i);
+    let p = xl.div_euclid(32);
+    let r = -(-xr).div_euclid(32);
+    let mut q = p;
+    if t(p) == 0 {
+        let steepness = -(-w).div_euclid(h);
+        q = p + 1;
+        while 64 * (32 * q - xl) + 1024 < steepness {
+            q += 1;
+        }
+    }
+    let mut out: Vec<_> = (p..=r)
+        .map(|i| {
+            let cover = if i == q { sign * h } else { 0 };
+            let area = if i < q {
+                -sign * t(i)
+            } else {
+                sign * (64 * h - t(i))
+            };
+            (i, ya.min(yb).div_euclid(32), cover, area)
+        })
+        .filter(|&(_, _, cover, area)| (cover, area) != (0, 0))
+        .collect();
+    if !right {
+        out.reverse();
+    }
+    out
 }
 
 /// The whole segment's pieces, as the model's per-segment walk gives
@@ -174,9 +235,9 @@ fn whole_pieces(s: &LayoutSegment) -> Vec<(i64, i64, i64, i64)> {
 // ------------------------------------------------------- one segment
 
 /// Checks the items of `s` at each B of `bs` against the reference; see
-/// the module's documentation.
+/// the module's documentation. Returns how many of them have no piece.
 #[track_caller]
-fn check_segment(s: LayoutSegment, bs: &[u32]) {
+fn check_segment(s: LayoutSegment, bs: &[u32]) -> usize {
     let what = format!("{s:?}");
     let (x0, y0, x1, y1) = (
         i64::from(s.x0),
@@ -199,7 +260,7 @@ fn check_segment(s: LayoutSegment, bs: &[u32]) {
             segment_items(&s, 3).is_empty(),
             "{what}: a horizontal segment's items"
         );
-        return;
+        return 0;
     }
     let major_lines = match axis {
         MajorAxis::Y => lines(y0, y1),
@@ -223,6 +284,7 @@ fn check_segment(s: LayoutSegment, bs: &[u32]) {
         .collect();
     assert_eq!(major_at.len(), major_lines.len(), "{what}: reference");
 
+    let mut minors = Vec::with_capacity(cells as usize);
     for c in 0..cells {
         let st = cell_start(&s, c);
         let (point, minor) = if c == 0 {
@@ -241,56 +303,100 @@ fn check_segment(s: LayoutSegment, bs: &[u32]) {
         assert_eq!((st.x, st.y), point, "{what}: cell {c}'s start point");
         assert_eq!(st.major, c, "{what}: cell {c}'s major lines consumed");
         assert_eq!(st.minor, minor, "{what}: cell {c}'s minor lines consumed");
+        minors.push(minor as usize);
     }
 
+    let right = dx >= 0;
+    let ends = reference_points(&s);
+    let mut want_whole = Vec::new();
+    // Where each band piece's pieces start in `want_whole`.
+    let mut band_at = vec![0];
+    for w in ends.windows(2) {
+        want_whole.extend(reference_band(w[0], w[1], right));
+        band_at.push(want_whole.len());
+    }
     let whole = whole_pieces(&s);
+    assert!(
+        whole == want_whole,
+        "{what}: the segment's pieces differ from R26's"
+    );
+    // With the major axis x a cell is a column; `along` counts them from
+    // the segment's start, and never falls over the pieces in order.
+    let (column0, step) = if right {
+        (x0.div_euclid(32), 1)
+    } else {
+        ((x0 - 1).div_euclid(32), -1)
+    };
+    let along = |px: i64| (px - column0) * step;
+    let mut empty = 0;
     for &b in bs {
         let what = format!("{what}, B = {b}");
         let mut joined = Vec::new();
-        let mut last_end: Option<(i64, i64)> = None;
+        let mut last_end: Option<usize> = None;
         let mut items = 0;
         for first in (0..cells).step_by(b as usize) {
             let pts = item_points(&s, first, b);
-            let start = if first == 0 {
-                0
-            } else {
-                major_at[first as usize - 1]
-            };
-            let end = if first + b >= cells {
-                points.len() - 1
-            } else {
-                major_at[(first + b) as usize - 1]
+            // The item's band pieces run between the points `start` to
+            // `end`; its pieces are `want`.
+            let (start, end, want) = match axis {
+                MajorAxis::Y => {
+                    let (start, end) = (first as usize, (first + b).min(cells) as usize);
+                    (start, end, &whole[band_at[start]..band_at[end]])
+                }
+                MajorAxis::X => {
+                    let start = minors[first as usize];
+                    let last = column0 + step * i64::from(first + b - 1);
+                    let end = (start + 1..ends.len() - 1)
+                        .find(|&n| {
+                            if right {
+                                ends[n].0 >= 32 * last + 32
+                            } else {
+                                ends[n].0 <= 32 * last
+                            }
+                        })
+                        .unwrap_or(ends.len() - 1);
+                    let lo = whole.partition_point(|p| along(p.0) < i64::from(first));
+                    let hi = whole.partition_point(|p| along(p.0) < i64::from(first + b));
+                    (start, end, &whole[lo..hi])
+                }
             };
             assert_eq!(
                 pts,
-                points[start..=end],
+                ends[start..=end],
                 "{what}: points of the item at cell {first}"
             );
             if let Some(p) = last_end {
-                assert_eq!(pts[0], p, "{what}: item at cell {first}: boundary");
+                assert!(
+                    start == p || (axis == MajorAxis::X && start + 1 == p),
+                    "{what}: item at cell {first}: boundary"
+                );
             }
-            last_end = pts.last().copied();
+            last_end = Some(end);
             let mut pieces = Vec::new();
             item_pieces(&s, first, b, |px, py, cover, area| {
                 pieces.push((px, py, cover, area));
             });
             assert!(
-                (1..=2 * b as usize).contains(&pieces.len()),
+                pieces.len() <= 2 * b as usize,
                 "{what}: item at cell {first}: {} pieces",
                 pieces.len()
             );
+            empty += usize::from(pieces.is_empty());
             assert_eq!(
                 count_item_pieces(&s, first, b) as usize,
                 pieces.len(),
                 "{what}: item at cell {first}: count"
             );
-            let want: Vec<_> = pts.windows(2).map(|w| r26(w[0], w[1])).collect();
             assert_eq!(pieces, want, "{what}: item at cell {first}: R26");
             joined.extend(pieces);
             items += 1;
         }
         assert_eq!(items, cells.div_ceil(b), "{what}: items");
-        assert_eq!(last_end, Some((x1, y1)), "{what}: the last item's end");
+        assert_eq!(
+            last_end.map(|n| ends[n]),
+            Some((x1, y1)),
+            "{what}: the last item's end"
+        );
         assert!(
             joined == whole,
             "{what}: the items' pieces differ from the segment's"
@@ -302,6 +408,7 @@ fn check_segment(s: LayoutSegment, bs: &[u32]) {
         .map(|first| BatchItem { segment: 7, first })
         .collect();
     assert_eq!(segment_items(&s, 7), want_items, "{what}: items");
+    empty
 }
 
 fn segment(x0: i64, y0: i64, x1: i64, y1: i64) -> LayoutSegment {
@@ -320,19 +427,21 @@ fn segment(x0: i64, y0: i64, x1: i64, y1: i64) -> LayoutSegment {
 /// segments of up to 3.5 pixels in every direction and slope, through
 /// grid corners, on grid lines, and every tie of R24 in that window.
 ///
-/// Items of B = 1, 2, 3 and `ITEM_CELLS` cells.
+/// Items of B = 1, 2, 3 and `ITEM_CELLS` cells, some with no piece.
 #[test]
 fn items_of_every_small_segment_equal_the_segments_pieces() {
     const STARTS: [i64; 9] = [0, 1, 2, 5, 15, 16, 17, 30, 31];
+    let mut empty = 0;
     for x0 in STARTS {
         for y0 in STARTS {
             for x1 in -40..73 {
                 for y1 in -40..73 {
-                    check_segment(segment(x0, y0, x1, y1), &[1, 2, 3, ITEM_CELLS]);
+                    empty += check_segment(segment(x0, y0, x1, y1), &[1, 2, 3, ITEM_CELLS]);
                 }
             }
         }
     }
+    assert!(empty > 0, "every item has a piece");
 }
 
 /// SplitMix64: a fixed, seeded sequence.
@@ -429,9 +538,9 @@ fn long_segments() -> Vec<LayoutSegment> {
 }
 
 /// Generated long segments (see `long_segments`) at B = 1, 3 and
-/// `ITEM_CELLS`. The segments are independent and are checked on several
-/// threads, at most the machine's parallelism; a failing segment fails
-/// the test with its own message, which names it.
+/// `ITEM_CELLS`, some items with no piece. The segments are independent
+/// and are checked on several threads, at most the machine's parallelism;
+/// a failing segment fails the test with its own message, which names it.
 #[test]
 fn items_of_long_segments_equal_the_segments_pieces() {
     let segments = long_segments();
@@ -443,17 +552,23 @@ fn items_of_long_segments_equal_the_segments_pieces() {
             .map(|t| {
                 let segments = &segments;
                 scope.spawn(move || {
-                    for &s in segments.iter().skip(t).step_by(threads) {
-                        check_segment(s, &[1, 3, ITEM_CELLS]);
-                    }
+                    segments
+                        .iter()
+                        .skip(t)
+                        .step_by(threads)
+                        .map(|&s| check_segment(s, &[1, 3, ITEM_CELLS]))
+                        .sum::<usize>()
                 })
             })
             .collect();
+        let mut empty = 0;
         for h in handles {
-            if let Err(panic) = h.join() {
-                std::panic::resume_unwind(panic);
+            match h.join() {
+                Ok(n) => empty += n,
+                Err(panic) => std::panic::resume_unwind(panic),
             }
         }
+        assert!(empty > 0, "every item has a piece");
     });
 }
 
@@ -537,10 +652,7 @@ fn emit_per_item_equals_emit_per_segment() {
                 count_item_pieces(s, item.first, ITEM_CELLS),
                 "{name}: item {k}: count"
             );
-            assert!(
-                (1..=2 * ITEM_CELLS).contains(&count),
-                "{name}: item {k}: {count} pieces"
-            );
+            assert!(count <= 2 * ITEM_CELLS, "{name}: item {k}: {count} pieces");
         }
 
         let pieces = emit_batch_items(&batch);

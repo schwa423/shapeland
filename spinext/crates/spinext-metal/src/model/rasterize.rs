@@ -836,11 +836,8 @@ mod walk_tests;
 mod tests {
     use super::*;
 
-    /// Example 9.2's sloped segment: R26's pieces in order of parameter,
-    /// with their biases.
-    ///
-    /// Mutation checked: computing `area` from `xa` alone (cover times
-    /// 2·la) fails this test.
+    /// Example 9.2's sloped segment: R26's pieces in travel order, with
+    /// their biases.
     #[test]
     fn example_9_2_pieces_in_parameter_order() {
         let pieces = emit_pieces(&[Segment {
@@ -853,12 +850,12 @@ mod tests {
         assert_eq!(
             got,
             vec![
-                (0, 0, 6, 288),
-                (1, 0, 12, 384),
-                (2, 0, 6, 90),
-                (2, 1, 7, 329),
-                (3, 1, 12, 384),
-                (4, 1, 7, 133),
+                (0, 0, 24, 1439),
+                (1, 0, 0, 756),
+                (2, 0, 0, 85),
+                (2, 1, 26, 1554),
+                (3, 1, 0, 856),
+                (4, 1, 0, 138),
             ]
         );
     }

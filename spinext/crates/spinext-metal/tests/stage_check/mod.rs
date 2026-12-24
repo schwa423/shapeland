@@ -728,7 +728,7 @@ pub fn cancel_rows(rule: FillRule) -> PreparedFill {
 }
 
 /// A quadrilateral whose top and bottom edges are nearly horizontal, so
-/// they have horizontal pieces (cover and area 0, R26): the top one
+/// that all their pieces but one each have cover 0 (R26): the top one
 /// lying on the pixel edge y = 64, the bottom one inside pixel row 5.
 pub fn horizontal_pieces(rule: FillRule) -> PreparedFill {
     fill(
@@ -742,8 +742,8 @@ pub fn horizontal_pieces(rule: FillRule) -> PreparedFill {
     )
 }
 
-/// Nothing but cancelling pieces, horizontal ones among them: an empty
-/// raster.
+/// Nothing but cancelling pieces, those of a nearly horizontal segment
+/// among them: an empty raster.
 pub fn only_cancelling(rule: FillRule) -> PreparedFill {
     fill(
         cancelling(&[
@@ -754,7 +754,7 @@ pub fn only_cancelling(rule: FillRule) -> PreparedFill {
     )
 }
 
-/// Horizontal pieces and pixels whose pieces cancel, under both rules,
+/// Pieces of cover 0 and pixels whose pieces cancel, under both rules,
 /// and two empty rasters (fills 4 and 5, which no instance draws).
 pub fn cancel() -> Scene {
     let r = |n| RasterId(n);
