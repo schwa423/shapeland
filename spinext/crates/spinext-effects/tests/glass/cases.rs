@@ -636,7 +636,7 @@ pub fn the_frames_own_items_are_drawn_once(make: Make) {
     // Forty along the lower edge, out of reach.
     let far = |i: u64| item(20 + i, [5 * i as i32, 150], [4, 6], Color::WHITE);
     drop(items.splice(0..0, (0..40).map(far)));
-    let taken = desk.show(&items, "first");
+    let taken = desk.take(&items).unwrap();
     let input = Levels::of(glass(&mut items, 5), STAGE).input;
     let beneath = items.iter().take_while(|item| item.id() != 5);
     let touch = |item: &&Item| {
@@ -1221,7 +1221,9 @@ pub fn charged_and_held_as_a_blur(make: Make) {
 /// one keeps goes, the scratch with it; with room it stays.
 ///
 /// Catches: a hidden panel's levels held beside the allowance; scratch that
-/// nothing needs counted by nobody; a drawn panel's levels let go of.
+/// nothing needs counted by nobody; a drawn panel's levels let go of; the
+/// scratch that a drawn panel needs counted as free, or a hidden panel's
+/// levels let go of though all fits, to the byte.
 pub fn the_hidden_make_room(make: Make) {
     let mut desk = GlassDesk::new(make(), STAGE);
     let mut items = scene(6.0);
@@ -1247,6 +1249,23 @@ pub fn the_hidden_make_room(make: Make) {
     glass(&mut items, 9).visible = false;
     desk.show(&items, "one hidden, with room");
     assert_eq!(desk.kept.glasses.bytes(), both, "nothing had to go");
+
+    // The scratch is what the larger panel needs, which is drawn.
+    let scratch = desk.rig.log().scratch_bytes;
+    assert!(scratch > 0);
+    for (short, stays) in [(0, true), (1, false)] {
+        glass(&mut items, 9).visible = true;
+        desk.room = u64::MAX;
+        desk.show(&items, "both, with room");
+        assert_eq!(desk.kept.glasses.bytes(), both);
+        glass(&mut items, 9).visible = false;
+        desk.room = both + scratch - short;
+        desk.take(&items).unwrap();
+        let held = desk.kept.glasses.bytes();
+        assert_eq!(held == both, stays, "{short} bytes short: {held}");
+        assert!(held + desk.rig.log().scratch_bytes <= desk.room);
+        assert!(held >= one, "what is drawn stays");
+    }
     desk.close();
 }
 
@@ -1254,7 +1273,8 @@ pub fn the_hidden_make_room(make: Make) {
 
 /// Each call of the passes in a frame fails in turn: nothing of it counts as
 /// made, and the next frame is right and damages what the failed one would
-/// have, whether or not it shows the same scene.
+/// have, whether or not it shows the same scene. No level is told as held
+/// after the error, as [`Backdrops::frame`] says.
 ///
 /// Catches: a level recorded before its passes ran; damage that is told once
 /// and lost with the error; the upper panel right and the lower one stale.
@@ -1275,11 +1295,129 @@ pub fn a_failed_pass_is_not_kept(make: Make) {
             }
             desk.rig.watch.fail_after = Some(call);
             failed += u32::from(desk.take(&tried).is_err());
+            for id in [5, 9] {
+                let held = desk.kept.glasses.held(NodeId(id));
+                assert!(held.input.is_none() && held.output.is_none(), "{id}");
+            }
             desk.rig.watch.fail_after = None;
             desk.show(&items, &format!("call {call} failed, {moves}"));
         }
     }
     assert_eq!(failed, 8, "every call told to fail did");
+    desk.close();
+}
+
+/// A frame whose panels were all made and which was then given up, for a
+/// reason of the caller's: the next one is right, though the caller's damage
+/// says nothing of the scene between. The change is just outside the region
+/// and within the reach, so that nothing else damages the panel, and the next
+/// frame damages a piece of the panel from in front, where a stale level
+/// would show.
+///
+/// Catches: levels of a scene that was never shown taken as this one's; the
+/// damage of a move, or of a panel that goes, told to the frame given up and
+/// lost with it; a panel's old place left on the surface; an order compared
+/// with the one that was never shown.
+pub fn an_abandoned_frame(make: Make) {
+    // Mark 7 touches the region's right side, near mark 6.
+    let start = |desk: &mut GlassDesk| {
+        let mut items = scene(5.0);
+        items.insert(4, item(7, [160, 84], [8, 22], Color::new(0, 0, 0, 255)));
+        items.push(Item::Glass(Glass::new(9, [10, 90], [60, 40], 4.0)));
+        glass(&mut items, 9).content.clear();
+        desk.show(&items, "at first");
+        items
+    };
+    let white = |items: &mut Vec<Item>| mark(items, 7).color = Color::WHITE;
+    let front = |items: &mut Vec<Item>| mark(items, 6).color = Color::new(0, 90, 0, 130);
+    type Edit = fn(&mut Vec<Item>);
+    let gone = |items: &mut Vec<Item>| items.retain(|item| item.id() != 9);
+    let ways: [(&str, Edit, Edit); 9] = [
+        ("back as it was", white, front),
+        ("shown after all", white, white),
+        (
+            "moved twice",
+            |i| glass(i, 5).origin[0] += 40,
+            |i| glass(i, 5).origin[0] -= 30,
+        ),
+        // Panel 9 is without content, so the crate alone tells where it was.
+        ("then moved", white, |i| glass(i, 9).origin[0] += 80),
+        ("then gone", white, gone),
+        ("gone", gone, gone),
+        ("gone and back", gone, front),
+        ("another order", |i| i.swap(1, 2), |i| i.swap(1, 2)),
+        ("another order and back", |i| i.swap(1, 2), front),
+    ];
+    for (way, tried, shown) in ways {
+        for times in [1, 2] {
+            let mut desk = GlassDesk::new(make(), STAGE);
+            let items = start(&mut desk);
+            let (mut a, mut b) = (items.clone(), items);
+            tried(&mut a);
+            shown(&mut b);
+            for _ in 0..times {
+                desk.abandon(&a);
+            }
+            desk.show(&b, &format!("{way}, {times} given up"));
+            let taken = desk.show(&b, way);
+            is_hit(&taken.log, way);
+            desk.close();
+        }
+    }
+}
+
+/// The items beneath a panel that come, go or change places, with nothing
+/// told of it: a mark, a `Blur`, and another panel, blurred or fallen back,
+/// one of them without content, whose own damage when it goes only the crate
+/// can tell.
+///
+/// Catches: a panel that knows of a changed order only what its caller says;
+/// each of coming, going and changing places left out; a panel that is gone
+/// and still on the surface.
+pub fn a_changed_order_is_not_told(make: Make) {
+    let mut desk = GlassDesk::new(make(), STAGE);
+    let items = scene(5.0);
+    let soft = Soft {
+        mark: Mark {
+            id: 8,
+            at: [90, 70],
+            size: [30, 20],
+            color: Color::new(10, 200, 90, 255),
+        },
+        sigma: 3.0,
+    };
+    let mut bare = Glass::new(9, [50, 40], [60, 50], 4.0);
+    bare.content.clear();
+    let full = Glass::new(9, [50, 40], [60, 50], 4.0);
+    let mark7 = item(7, [95, 60], [30, 30], Color::new(250, 0, 250, 255));
+    let room = desk.limits;
+    for (what, new) in [
+        ("a mark", mark7),
+        ("a blur", Item::Soft(soft)),
+        ("a panel without content", Item::Glass(bare)),
+        ("a panel", Item::Glass(full)),
+    ] {
+        for backdrops in [100, 1] {
+            desk.limits = room;
+            desk.room_for(backdrops);
+            let mut with = items.clone();
+            // Under mark 3, then over it and last in front of panel 5.
+            with.insert(2, new.clone());
+            for (step, scene) in [("without", &items), ("comes", &with), ("goes", &items)] {
+                let log = desk.show(scene, &format!("{what}, {step}")).log;
+                assert!(
+                    step == "without" || log.fragment_renders > 0,
+                    "{what}, {step}"
+                );
+            }
+            desk.show(&with, what);
+            for i in [2, 3, 4] {
+                with.swap(i, i + 1);
+                desk.show(&with, &format!("{what} changes places with {i}"));
+            }
+            desk.show(&items, &format!("{what} goes from in front"));
+        }
+    }
     desk.close();
 }
 

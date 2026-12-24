@@ -3,7 +3,7 @@
 
 //! `BackdropBlur` with its passes in plain Rust, on `cpu` and on `simd`
 //! (design/022, section 6, step e8). What each test catches is said at its
-//! case, in `glass/cases.rs`. Run in release. Ignored until e8.
+//! case, in `glass/cases.rs`. Run in release.
 
 mod common;
 mod glass;
@@ -135,6 +135,18 @@ fn the_hidden_make_room() {
 #[test]
 fn a_failed_pass_is_not_kept() {
     cases::a_failed_pass_is_not_kept(cpu);
+}
+
+/// Nothing of a frame that was given up is relied on, nor its damage lost.
+#[test]
+fn an_abandoned_frame() {
+    cases::an_abandoned_frame(cpu);
+}
+
+/// What comes, goes or changes places beneath, a panel among it, is not told.
+#[test]
+fn a_changed_order_is_not_told() {
+    cases::a_changed_order_is_not_told(cpu);
 }
 
 /// P8 over random sequences, on both renderers.

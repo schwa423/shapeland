@@ -4,7 +4,7 @@
 //! `BackdropBlur` with its passes on the GPU (design/022, section 6, step
 //! e8), macOS only and only with `SPINEXT_REQUIRE_METAL=1` (otherwise a skip
 //! line and a pass; with it a Metal device is required). What each test
-//! catches is said at its case, in `glass/cases.rs`. Ignored until e8.
+//! catches is said at its case, in `glass/cases.rs`.
 //!
 //! [`validated`] runs a small panel in a child under Metal's validation with
 //! a timeout: run it first. The others run without validation, whose other
@@ -136,6 +136,8 @@ fn damage_and_limits() {
         cases::charged_and_held_as_a_blur(metal);
         cases::the_hidden_make_room(metal);
         cases::a_failed_pass_is_not_kept(metal);
+        cases::an_abandoned_frame(metal);
+        cases::a_changed_order_is_not_told(metal);
     }
 }
 

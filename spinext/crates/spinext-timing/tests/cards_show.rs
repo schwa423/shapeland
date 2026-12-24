@@ -8,9 +8,9 @@
 
 #![cfg(target_os = "macos")]
 
-use spinext_core::{Rect, SurfaceSize, Target, TileSize};
+use spinext_core::{Error, Frame, ImageId, Rect, Renderer, SurfaceSize, Target, TileSize};
 use spinext_cpu::CpuRenderer;
-use spinext_effects::{CpuPasses, Made};
+use spinext_effects::{BlurJob, CopyJob, CpuPasses, Made, PassLog, Passes, ShadowJob};
 use spinext_timing::cards::play::Player;
 use spinext_timing::cards::scripts::Shot;
 use spinext_timing::cards::show::{PERIOD, Stop};
@@ -220,6 +220,103 @@ fn what_the_motions_make() {
         }
         player.close_on(on).unwrap();
     }
+}
+
+/// The passes, of which one call to blur can be told to fail.
+struct Failing<'a> {
+    inner: &'a mut dyn Passes,
+    /// The blur after this many more fails, once.
+    fail_after: Option<u32>,
+}
+
+impl Passes for Failing<'_> {
+    fn renderer(&mut self) -> &mut dyn Renderer {
+        self.inner.renderer()
+    }
+
+    fn render_fragment(&mut self, frame: &Frame, input: ImageId) -> Result<(), Error> {
+        self.inner.render_fragment(frame, input)
+    }
+
+    fn blur(&mut self, job: &BlurJob) -> Result<(), Error> {
+        match self.fail_after {
+            Some(0) => {
+                self.fail_after = None;
+                return Err(Error::InvalidLevel);
+            }
+            Some(n) => self.fail_after = Some(n - 1),
+            None => {}
+        }
+        self.inner.blur(job)
+    }
+
+    fn copy(&mut self, jobs: &[CopyJob]) -> Result<(), Error> {
+        self.inner.copy(jobs)
+    }
+
+    fn shadows(&mut self, jobs: &[ShadowJob]) -> Result<(), Error> {
+        self.inner.shadows(jobs)
+    }
+
+    fn release_scratch(&mut self) {
+        self.inner.release_scratch();
+    }
+
+    fn release_image(&mut self, image: ImageId) -> Result<(), Error> {
+        self.inner.release_image(image)
+    }
+
+    fn log(&self) -> PassLog {
+        self.inner.log()
+    }
+}
+
+/// A frame of a fractional slide whose blur number `fails`, from 0, fails,
+/// after one that was whole; gives what the player tells of the one that
+/// failed, and of the same frame tried again.
+fn after_a_failure(fails: u32) -> [Option<Made>; 2] {
+    let size = SurfaceSize::new(640, 400);
+    let mut r = CpuRenderer::new();
+    let mut passes = CpuPasses::new();
+    let mut inner = passes.on(&mut r);
+    let on = &mut Failing {
+        inner: &mut inner,
+        fail_after: None,
+    };
+    let mut player = Player::with_glass(on, size).unwrap();
+    let mut target = Target::new(size);
+    let mut draw = |player: &mut Player, on: &mut Failing<'_>, f| {
+        let drawn = player.draw_shown(on, f, Stop::FractionalSlide, TileSize::T16, &mut target);
+        (drawn.is_ok(), player.blur_made())
+    };
+    assert_eq!(draw(&mut player, on, 60), (true, Some(Made::Whole)));
+    on.fail_after = Some(fails);
+    let (is_drawn, failed) = draw(&mut player, on, 61);
+    assert!(!is_drawn);
+    assert_eq!(on.fail_after, None, "the blur was not tried");
+    let (is_drawn, again) = draw(&mut player, on, 61);
+    assert!(is_drawn);
+    player.close_on(on).unwrap();
+    [failed, again]
+}
+
+/// After a frame whose panel's blur failed the player tells of no blur, as
+/// [`Player::blur_made`] says, and of the next frame what that made.
+///
+/// Catches: the title going on about the frame before the one that failed.
+#[test]
+fn a_failed_blur_is_not_told_as_made() {
+    assert_eq!(after_a_failure(0), [None, Some(Made::Whole)]);
+}
+
+/// The same if the panel's blur was made and the glass over it failed. The
+/// panel's blur is then kept.
+///
+/// Catches: a frame that failed told as if it had been drawn.
+#[test]
+#[ignore = "open since e8: the player tells Some(Whole) of a frame that failed after the panel's blur"]
+fn a_failed_glass_is_not_told_as_a_blur_made() {
+    assert_eq!(after_a_failure(1), [None, Some(Made::Nothing)]);
 }
 
 /// The title has the stop and the blur right after the scene; without them

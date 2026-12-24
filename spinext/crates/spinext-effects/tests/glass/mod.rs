@@ -362,9 +362,14 @@ fn fill(shape: Shape, size: [u32; 2]) -> Fill {
 
 /// The caller's damage between two scenes.
 struct Changes {
-    /// Of items in both, or new: where their own boxes differ.
+    /// Of items in both: where their own boxes differ. A panel over them is
+    /// told of it.
     own: BTreeMap<u64, Vec<Rect>>,
-    /// Of items that are gone or lie in another order now.
+    /// Of items that are new, gone or in another place of the order: the
+    /// frame's alone. **No panel is told of it**: it has to find that out
+    /// from the items beneath it ([`Beneath::items`]). Of a panel that is
+    /// gone these are its content's boxes; the rest of it is the crate's to
+    /// tell ([`Backdrops::start`]).
     order: Vec<Rect>,
 }
 
@@ -385,10 +390,14 @@ impl Changes {
                     own.extend([a, b].into_iter().flatten().map(|(r, _)| *r));
                 }
             }
+            if find(last, item.id()).is_none() {
+                changes.order.append(&mut own);
+            }
             changes.own.insert(item.id(), own);
         }
         let gone = last.iter().filter(|item| find(now, item.id()).is_none());
-        changes.order.extend(gone.map(Item::bounds));
+        let boxes = gone.flat_map(Item::boxes);
+        changes.order.extend(boxes.map(|(r, _)| r));
         let left: Vec<&Item> = last
             .iter()
             .filter(|item| find(now, item.id()).is_some())
@@ -479,6 +488,9 @@ impl Side {
     }
 }
 
+/// The error of a frame that was given up.
+const ABANDONED: &str = "abandoned";
+
 /// A frame to be taken.
 struct Given<'a> {
     table: &'a Table,
@@ -487,6 +499,9 @@ struct Given<'a> {
     last: &'a [Item],
     decisions: &'a Decisions,
     room: u64,
+    /// Whether it ends in an error after the last panel, before
+    /// [`Backdrops::finish`], as if what the caller does next had failed.
+    is_abandoned: bool,
 }
 
 impl Given<'_> {
@@ -501,11 +516,12 @@ impl Given<'_> {
         });
         let ids: Vec<NodeId> = ids.collect();
         let made = rig.with(|on| -> Result<_, String> {
-            let soft = side.blurs.frame(on, &softs, self.decisions, self.room)?;
+            // A blur lets go of nothing here, not of the scratch either: the
+            // room is the panels' to make.
+            let soft = side.blurs.frame(on, &softs, self.decisions, u64::MAX)?;
             // Beneath every panel.
             let mut common = side.glasses.start(&ids);
             common.extend(&soft.damage);
-            common.extend(&changes.order);
             // Each item's, in the scene's order.
             let mut own: Vec<Vec<Rect>> = Vec::new();
             let mut glasses = BTreeMap::new();
@@ -535,9 +551,13 @@ impl Given<'_> {
                 }
                 own.push(damage);
             }
+            if self.is_abandoned {
+                return Err(ABANDONED.into());
+            }
             let room = self.room.saturating_sub(side.blurs.bytes());
             side.glasses.finish(on, room)?;
             common.extend(own.iter().flatten());
+            common.extend(&changes.order);
             Ok((soft, glasses, common))
         });
         let (soft, glasses, damage) = made?;
@@ -640,6 +660,20 @@ impl GlassDesk {
     /// Takes `items` through a frame of the kept side alone; an error leaves
     /// the desk as it was before.
     pub fn take(&mut self, items: &[Item]) -> Result<Taken, String> {
+        let taken = self.run_kept(items, false)?;
+        self.last = items.to_vec();
+        Ok(taken)
+    }
+
+    /// Takes `items` through a frame of the kept side whose passes all
+    /// succeed and which is given up before it is finished. It is never
+    /// shown: the next frame's damage is from the one before it.
+    pub fn abandon(&mut self, items: &[Item]) {
+        let error = self.run_kept(items, true).err();
+        assert_eq!(error.as_deref(), Some(ABANDONED));
+    }
+
+    fn run_kept(&mut self, items: &[Item], is_abandoned: bool) -> Result<Taken, String> {
         let decisions = self.verdicts(items);
         self.rig.watch = Watch {
             fail_after: self.rig.watch.fail_after,
@@ -652,10 +686,9 @@ impl GlassDesk {
             last: &self.last,
             decisions: &decisions,
             room: self.room,
+            is_abandoned,
         };
-        let taken = given.run(&mut self.kept, &mut self.rig)?;
-        self.last = items.to_vec();
-        Ok(taken)
+        given.run(&mut self.kept, &mut self.rig)
     }
 
     /// Takes `items` through a frame, draws only its damage onto what the
@@ -698,6 +731,7 @@ impl GlassDesk {
             last: &last,
             decisions: &decisions,
             room: self.room,
+            is_abandoned: false,
         };
         let mut fresh = given
             .run(&mut self.anew, &mut self.rig)

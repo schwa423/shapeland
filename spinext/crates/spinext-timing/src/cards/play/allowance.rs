@@ -101,7 +101,8 @@ fn the_hidden_make_room_for_the_drawn() {
 /// The same with the glass panel, whose images and scratch are counted
 /// too: the blurred panel is hidden while the shadows grow, and then the
 /// glass falls back while they do and the panel is drawn. What is hidden is
-/// held only within the allowance, and stays while there is room.
+/// held only within the allowance, and stays while there is room beside what
+/// is drawn, that "counted as if everything missed" (section 4).
 ///
 /// Catches: the glass's bytes left out of the room for the others; its
 /// images' rounding not counted; its levels kept past the allowance once it
@@ -122,12 +123,20 @@ fn the_hidden_make_room_for_the_glass() {
 
     for is_glass_drawn in [true, false] {
         let panel = if is_glass_drawn { &hidden } else { &shown };
-        let (mut kept, mut gone, mut least) = (0, 0, u64::MAX);
+        let (mut kept, mut gone) = (0, 0);
+        // The scratch of what is drawn, all of it made anew.
+        player.limits.backdrops = u32::from(is_glass_drawn);
+        player.limits.display_areas = 6;
+        player.drop_kept_on(on).unwrap();
+        on.release_scratch();
+        let [.., needed] = show(&mut player, on, panel);
+        assert!(needed > 0);
         for side in 10..120u32 {
             // All held anew, as without shadows.
             player.limits.backdrops = 1;
             player.limits.display_areas = 6;
             resize(&mut player, 1.0);
+            player.drop_kept_on(on).unwrap();
             show(&mut player, on, &shown);
             let all = player.blurs().unwrap().bytes() + glass(&player);
 
@@ -145,15 +154,15 @@ fn the_hidden_make_room_for_the_glass() {
                 glass(&player)
             };
             assert!(held <= allowance || spare == 0, "{side}: {held}, {spare}");
-            least = least.min(allowance.saturating_sub(held));
             if levels + glass(&player) == all {
                 kept += 1;
             } else {
+                let whole = images + all + needed;
+                assert!(whole > allowance, "{side}: all fits, with {whole}");
                 gone += 1;
             }
         }
         assert!(kept > 0 && gone > 0, "{kept} and {gone}");
-        assert!(least < 8000, "{least} bytes are always free");
     }
     player.close_on(on).unwrap();
 }

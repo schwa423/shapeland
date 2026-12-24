@@ -4,7 +4,7 @@
 //! The scene `cards` with its blurred panel and one glass panel over both
 //! (design/022, section 6, step e8), on `cpu`, `simd` and, with
 //! `SPINEXT_REQUIRE_METAL=1`, `metal`. macOS only, as the scene is. Run in
-//! release. Ignored until e8.
+//! release.
 
 #![cfg(target_os = "macos")]
 
