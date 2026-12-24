@@ -1324,3 +1324,4 @@ them are in the log below (search for "S2").
 - 2026-12-24 14:38 PST: r4: the per-fill path has its write cap and reports an overflow (written, not compiled); first-run script ready. To close later: the renderer reads the overflow word only for flat chains, so a wrong bound in a prepared chain would lose pieces silently (older than r4).
 - 2026-12-24 14:41 PST: design/036 (stroke outlines) in review, five picks shown to Josh. r4: guard tests written, cap reviewed; the builder closes the unread overflow word of prepared chains and hardens the first-run script.
 - 2026-12-24 14:43 PST: per-tile's CPU model: the three faults fixed (block bound for any order of edges; split shapes ask for no more memory), proofs being checked; first-run script ready.
+- 2026-12-24 14:47 PST: r4: prepared chains' overflow is read too (the older gap), Drop is safe on a failing thread, the first-run script runs one GPU test a command with time limits. Still nothing compiled.
