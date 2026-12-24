@@ -1,5 +1,5 @@
 # 032 — Spinext: sharing across detail levels with nothing asked of the caller
-Status: In review
+Status: Approved (2026-12-23)
 Answers: OQ-63. Amends design/027, design/018 section 3 and design/031
 section 2, as "Amendments" says. No `SPEC.md` rule.
 

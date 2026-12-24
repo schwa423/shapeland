@@ -833,6 +833,11 @@ section.
   compositor of `research/app-damage-swapchain.md` idea D). A keep-alive
   load, its power cost and who drives it are not designed; OQ-35 covers
   how such figures are stated.
+  For measuring only: Instruments can hold the GPU at a chosen performance
+  state while it records (`research/metal-profiling.md`). To try, asked by
+  Josh on 2026-12-24: a template saved with that setting, given to
+  `xctrace` from a script. Whether the setting is kept in a template and
+  obeyed on a Mac is not known.
 - **OQ-46 — A judged comparison between two blocks of one build.**
   Raised by design/020. `compare` judges one row across two builds;
   design/020 reads Glyph against Line and Spinext against a baseline
@@ -1041,3 +1046,60 @@ section.
   everything the GPU wrote is dropped and remade once by a full frame; a
   second failure soon after is the app's error. Status: **Open**, seven
   questions for Josh.
+- **OQ-78 — When the demo's stages share levels by default (design/032).**
+  The bench's crossing tables stop being comparable with older ones, and
+  tests that pin counts change. Status: **Open**; after the merge.
+- **OQ-79 — Whether a file may bring flattened paths marked on trust
+  (design/032).** Josh's idea that a file knows a path is straight-edged;
+  the design leaves room for a lines-only source and trusts no claim.
+  Status: **Open**; when a file format is designed. Related: OQ-63.
+- **OQ-80 — The cap on shared levels (design/032).** 16 MB is provisional;
+  should it follow the view's size? Status: **Open**; blocks nothing.
+- **OQ-81 — Feeding the GPU when shapes arrive slower than it rasterizes them
+  (design/033).** What is left of OQ-44 once shapes are handed over while the
+  frame is laid out: a cap on batches in flight, or a first batch before a full
+  one. Status: **Open**; taken up from that step's timing.
+- **OQ-82 — Is the first preparation worth tuning any more (design/033)?** It
+  draws only the `bench` group, refused shapes and clipped ones today. Status:
+  **Open**; blocks nothing.
+- **OQ-83 — A tighter bound on the tiles a shape needs (per-tile).** Raised by
+  D-140. Shapes the GPU places are given 4 blocks a subpath plus 4 for each 16
+  pixels of an upper bound of their outline. About ten lines would tighten it;
+  the worst test row reaches 1.31 of today's memory at best
+  (`research/spinext-per-tile-open-points.md`, section 2). Later, if the
+  exception of D-140 proves to hurt.
+- **OQ-84 — Coverage in fewer bytes (per-tile).** Raised by D-140, studied in
+  `research/spinext-coverage-storage-findings.md`: keep only the 4 x 4 cells
+  of a tile that an edge can touch. Exact, perhaps a quarter to half fewer
+  bytes on Paris (not counted), no time gained on the M1 Max; it matters on a
+  phone. Later: a CPU-only count decides whether a probe is worth it.
+- **OQ-85 — Dither and noise.** Raised by D-143: which dither, if any, for soft
+  gradients, shadows and blurs, that stays exact between renderers, does not
+  crawl when content moves, and survives opacity and soft edges.
+  `research/spinext-dither.md`; findings: `research/spinext-dither-findings.md`
+  (blue noise from a 4 KB table at the paint, tied to the paint, first).
+- **OQ-86 — A queue of images for each layer.** Raised by D-147. Fuchsia's
+  display coordinator keeps, for each layer, the images waiting with their
+  fences and takes the newest ready one. There a ready image passes earlier
+  ones that are not ready, which are dropped (`waiting-image-list.cc`,
+  `PopNewestReadyImage`): design/028's option (b) of question 2, a layer at a
+  time. Where such a queue lives here (the
+  layer above the renderer, or a higher API), and how a content that must
+  change together with others (a resize) is kept in step, is open.
+- **OQ-87 — Who makes reduced copies of an image** (design/029, D-143): the
+  application, a higher-level API with copies made when needed, or some day
+  the renderer.
+- **OQ-88 — Which further paint kinds come first** (design/029): sweep, and
+  the others left out.
+- **OQ-89 — Working on only the part of a large outline in view.** Raised by
+  the owner (2026-12-24): cut an outline before it is flattened. Studied in
+  `research/spinext-outline-chunks-findings.md`: exact when each run of curves
+  out of view is replaced by the straight line between its ends (6,000 random
+  cases, no difference); survives zoom and rotation; matters for one outline
+  far larger than the view (a coast, a long road), hardly for the scenes held
+  today. It would feed the grid of pieces (D-142) in place of an index. Counted
+  (`spinext/reports/outline-chunks-count.md`): Paris zoomed far in walks 95 to
+  96% fewer segments (about 1.2 ms, computed), other views little; the coast
+  at 16 and 256 times walks at most 1.2 times what is in view. At 4,096 times
+  the rule's wording leaves the verdict open (about 50 segments are in view).
+  Open: whether to write the design, first step the demo's clipper.

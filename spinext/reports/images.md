@@ -14,9 +14,8 @@ median, with four rows to be timed again.**
 - **Wrong:** a stream of frames that each draw one image first waits for
   the GPU twice a frame, not once, when nothing slows the CPU down.
 - **The larger form of the drawing kernel costs little on ordinary
-  frames:** the drawing step is at most 3.4% slower (Paris) and up to 4.5%
-  faster (Tiger); the limit was 5%. The intervals of four Paris rows reach
-  or pass 5%, so those rows are timed again.
+  frames:** over two runs the drawing step's medians are at most 3.9% slower
+  (Paris) and up to 4.5% faster (Tiger); the limit was 5%.
 
 ## Changed or left out against the design
 
@@ -64,7 +63,7 @@ program with itself (`spinext/PROGRESS.md`, 12:33).
 | 1 | `cpu`, `simd`, `metal` and its model give equal bytes, at every enlargement and tile size, full and damaged | no byte differs | **held** |
 | 2 | No golden, fixture or counter of today changes | none did | **held** |
 | 3 | A frame without images: (a) same kernel source; (b) no row slower | (a) five hashes equal; (b) no whole-frame, CPU or drawing row slower; one gap between GPU work is | **held** |
-| 4 | The image form of the drawing kernel, on frames without images, within 1.05 of the plain form | 0.955 to 1.034 on every drawing row judged | **held on the medians**; four rows timed again |
+| 4 | The image form of the drawing kernel, on frames without images, within 1.05 of the plain form | 0.955 to 1.034 on every drawing row judged | **held on the medians, twice**; some intervals reach past 1.05 |
 | 5 | Dispatches do not grow with images, items or uploads, beyond one for uploads and one for a growth copy | plain, plain + 1, plain + 2 | **held** |
 | 6 | One image made by a render, nothing in flight: no wait, nothing read back | 0 waits in 5 frames of 5; no pixel read | **held**, with a reading |
 | 7 | A steady stream waits once a frame at one image, once or twice at two | back to back at one image: 2 in the median frame, 5 runs of 5 | **wrong** |
@@ -132,12 +131,21 @@ program with itself (`spinext/PROGRESS.md`, 12:33).
 | Paris, `deep-move` and `deep-zoom` | 0.993 to 1.008 | 0.960, 1.041 |
 | Glyph pages and single tiles | 0.939 to 1.010 | 0.928, 1.029 |
 
-- Paris 1280 × 800's `zoom` (1.002) read "drift" and is not judged.
+- Paris 1280 × 800's `zoom` (1.002) read "drift" and is not judged; so did
+  the repeat (1.023).
 - **On the whole frame** one row is established slower: Paris 2048 × 2048,
   `move`, 1.021. Only a frame that holds an image pays this.
-- The rows whose interval reaches 1.05 are timed again before the verdict is
-  final: Paris 1280 × 800 `rotate`; Paris 2048 × 2048 `zoom`, `rotate` and
-  `fracpan`.
+- **The four rows whose interval reached 1.05 were timed again**
+  (`data/image-form-2`, Paris at both sizes, 16 runs a side, ended 03:17:11
+  PST on 2026-12-24): Paris 1280 × 800 `rotate` 1.014 (0.985 to 1.039);
+  Paris 2048 × 2048 `zoom` 1.021 (0.994 to 1.050), `rotate` 1.022 (0.994 to
+  1.060), and `fracpan` 1.039 (0.983 to 1.075), which read "drift". No median
+  of either run passes 1.039, so the kernels are not split by tile (D-134).
+  The noise of these three rows is wider than the distance to the limit.
+- `move` repeats: 1.023 and 1.033 on `composite`, 1.021 on the whole frame at
+  2048 × 2048 (7.64 to 7.80 ms), established both times.
+- A program of the system kept several cores busy during the last two runs of
+  each side; without them no median moves by more than 0.007.
 - Its pixels are right: `e_composite_plain` (`gpu_image_kernels.rs`) and
   `the_image_form_draws_plain_frames_as_the_plain_form` (`model_images.rs`).
 
@@ -158,7 +166,7 @@ program with itself (`spinext/PROGRESS.md`, 12:33).
   bytes are read: the 4-byte error word of each earlier render whose slot
   is taken again, as before images. Ruled so in `steps/i5.md`.
 
-### 7. Waits in a steady stream: wrong at one image, back to back
+### 7. Waits in a steady stream: wrong back to back
 
 - **Measured:** with one image a frame, issued as fast as the CPU can, the
   median frame waited twice in 5 runs of 5, without validation, on battery
@@ -171,14 +179,27 @@ program with itself (`spinext/PROGRESS.md`, 12:33).
   the last one's images, the median is at least 1 and at most k, at k = 1
   and k = 2. `prediction_7_streams` now asserts this, and k + 1 for the
   stream issued back to back.
-- **Not covered:** two images back to back. The prediction says at most 2,
-  the test allows 3, and the figure seen is not recorded. Also missing is
-  the report the prediction asks for: `waits_made` and `frame_wall` beside
-  the same stream with images made by a pass.
-- **To close it:** the test prints each frame's waits; record them at
-  k = 2 without validation. The times need the "image stream", a workload
-  that design/025's step f3 describes and nobody has built; it says about
-  10 minutes. It should gain a side whose images come from a pass.
+- **Two images back to back** (`prediction_7_streams`, 5 runs of 40 frames
+  a build, without validation, mains power, 2026-12-24): optimized, the
+  median frame waited twice in 4 runs and three times in 1; with debug
+  checks, once in 5 of 5. So the prediction's "at most 2" does not hold
+  every time, and the test's bound of k + 1 is the right one.
+- **Beside the same stream with images made by a pass**
+  (`prediction_7_passes`, optimized, 5 runs, medians of a frame's wall time):
+
+  | Images a frame | issued | by renders: waits, time | by passes: waits, time |
+  |---|---|---|---|
+  | 1 | after the last frame's images | 1, 20.1 to 21.8 ms | 0, 0.64 to 0.67 ms |
+  | 1 | back to back | 2, 20.6 to 21.9 ms | 1, 19.3 to 21.1 ms |
+  | 2 | after the last frame's images | 1, 12.1 to 13.0 ms | 0, 0.71 to 0.76 ms |
+  | 2 | back to back | 2, 12.5 ms | 1, 11.3 to 11.4 ms |
+
+  When the program keeps to a pace, an image made by a render still blocks
+  the CPU once a frame, for nearly the whole of the GPU's work, and one made
+  by a pass does not block. The stream's frames are made heavy on purpose,
+  so the times show the wait, not a real frame's cost. Slots for more than
+  one frame in flight (design/025) are the cure; its step f2 waits for Josh
+  (D-122), and this is evidence for it.
 
 ### 8. A group replaced by an image: held
 

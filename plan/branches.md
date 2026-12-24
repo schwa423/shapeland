@@ -2,7 +2,7 @@
 
 What every branch outside `spinext` is for and what will become of it.
 Updated whenever a branch is made, merged, parked or dropped. Last
-updated 2026-12-23. Only `spinext` and `master` are on GitHub; every
+updated 2026-12-24. Only `spinext` and `master` are on GitHub; every
 other branch is on Josh's machine alone.
 
 `spinext` is where checked work lands. `master` has not had it merged
@@ -15,17 +15,19 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 
 | Branch | What it is | Status | What happens next |
 |---|---|---|---|
-| `spinext-sl` | Straight-edged paths shared across zoom levels, sorted by the caller (design/027) | waiting | A timing run on mains power. This form is never merged: if it gains, an automatic form is designed and must be no slower (D-121) |
+| `spinext-sl` | Straight-edged paths shared across zoom levels: as built (design/027), then automatic (design/032) | waiting | Built and tested; the automatic form is timed against the one as built in the next quiet run (D-121, D-138), then Josh decides |
+| `spinext-sl-asked` | design/027 as first built, on today's `spinext`: the yardstick for design/032 | active experiment | Never: goes when `spinext-sl` is judged |
 | `spinext-pt0` | Per-tile rendering, panning and zooming (design/023) | experiment | Trimmed and timed: faster on all 12 zoom rows or level (`spinext/reports/per-tile-zoom-trimmed.md`). A memory count, a repeat of one row and a pan timing come before Josh decides |
 | `spinext-vk` | Whether independent GPU steps run faster side by side, on Metal (design/026, m1) | experiment | Measured and reported; the rest of the port waits for the per-tile decision (D-128) |
 | `probe-pad` | What one more dispatch costs in a real frame | throwaway measurement, never merged | `spinext/steps/pad.md` |
 | `spinext-i7` | Timing tools for images (design/024, i7) | merged | In `spinext` since 2026-12-23; can be cleaned up |
-| `spinext-direct` | The sort's steps get their size from the CPU (dispatch-cost report; D-83 item 1) | waiting | Built and reviewed; the judged timing, then a full check |
+| `spinext-direct` | The sort's steps get their size from the CPU (dispatch-cost report; D-83 item 1) | dropped | Tiger 2 to 3% faster, but Paris's deep zoom 2% slower in both runs (`spinext/reports/direct-sorts.md`) |
 | `probe-paced` | Two ways to keep steady-rate frames off the slow cores (`steps/paced2.md`) | active experiment, never merged | One short timing run |
 | `probe-backdrop` | What the second render of a blur-behind (backdrop) costs (`steps/e8m.md`) | active experiment, never merged | Compiling, then a short timing run |
 | `probe-ahead` | How short a level change gets when the next level is ready beforehand (`steps/ahead0.md`) | active experiment, never merged | Compiling, then a short timing run |
-| `spinext-cpu1` | Three small CPU savings that change no behaviour (`steps/cpu1.md`) | intend to merge what its timing keeps | Compiling, tests, a judged timing each |
-| `spinext-tr5` | Tracer slices for the fast CPU renderer (`steps/tr5.md`) | intend to merge when tested and timed | Full check passed (3,220 tests); waits for its judged timing in quiet run 7 |
+| `spinext-cpu1` | Three small CPU savings that change no behaviour (`steps/cpu1.md`) | merged | In `spinext` since 2026-12-24; can be cleaned up |
+| `spinext-int` | cpu1 and tr5 joined on `spinext` for one full check | merged | In `spinext` since 2026-12-24; can be cleaned up |
+| `spinext-tr5` | Tracer slices for the fast CPU renderer (`steps/tr5.md`) | merged | In `spinext` since 2026-12-24; can be cleaned up |
 | `spinext-e6` | Blur in the demo, and shadows made on the GPU (design/022, step e6) | merged | In `spinext` since 2026-12-23; can be cleaned up |
 | `spinext-dmg` | Counts damaged tiles whose pixels do not change (OQ-69) | experiment | Counted; its findings are on `spinext`, the program stays here |
 | `spinext-pt1` | The new coverage rule on the CPU renderers | waiting | Josh's decision on the coverage rule |
@@ -36,6 +38,18 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `probe-d2` | Per-tile coverage probe of 2026-12-21 | kept as a record | Holds uncommitted probe code; look before removing |
 | `probe-gscale` | GPU scaling probe of 2026-12-21 | kept as a record | Holds uncommitted probe code; look before removing |
 | `spinext-sort` | Its work is merged; one progress note is not | kept as a record | Can be removed |
+| `spinext-cpu2` | More small CPU savings (D-83 item 1, `steps/cpu2.md`) | waiting | Built; each part timed alone in the next quiet run |
+| `spinext-fc` | design/033's first item: shapes reach the GPU while the frame is still being laid out (`steps/fc.md`) | kept as a record | Replaced by `spinext-stream` |
+| `spinext-stream` | design/033's first item on the checked commits (`spinext`, cpu1, tr5, cpu2) | waiting | When Josh approves design/033 and its timing holds; replaces `spinext-fc` |
+| `probe-run` | Whether a whole moving scene handed over as one list would halve a zooming frame (`steps/run0.md`) | experiment | Never merged |
+| `probe-cover` | How cheap a tile covered by one opaque shape can be (`steps/cov0.md`) | experiment | Never merged |
+| `spinext-fr0` | Timing groups for windows at 4K and for the cards with shadows and blur (`steps/fr0.md`) | active | After review and a full check |
+| `spinext-gf` | Recovering when the GPU fails (design/030, steps g1 to g4) | active | When its checks pass; design approved (D-148) |
+| `spinext-im` | Images from outside: the bookkeeping (design/028, steps o1 and o2) | active | When its checks pass; design approved (D-148) |
+| `probe-paint` | Speed probe for gradients and placed images (design/029, step p0) | active experiment | Never: a probe |
+| `probe-chunks` | Count: working on only the part of a large outline in view (OQ-89) | active experiment | Never: a probe |
+| `spinext-e8` | Frosted glass, and the demo's scripted motions (design/022, step e8) | merging | Its tests are being completed; then a full check |
+| `probe-clk` | Whether the time of a frame's first commit sets the GPU's clock (`steps/clk.md`) | parked | Never merged |
 
 ## Folders without a branch
 

@@ -149,6 +149,51 @@ fn curve_n(r: f64) -> u64 {
     ceil_i64(r).max(1) as u64
 }
 
+/// Each curve's n, in path order, kept from the pass of [`flatten`] that
+/// sizes the output for the pass that fills it. A path of at most
+/// [`COUNTS_IN_PLACE`] curves allocates nothing here.
+struct Counts {
+    /// The first counts; those from `len` on are 0 and not yet given.
+    first: [u32; COUNTS_IN_PLACE],
+    /// The rest.
+    rest: Vec<u32>,
+    len: usize,
+}
+
+/// The counts [`Counts`] holds without allocating. Chosen, not measured.
+const COUNTS_IN_PLACE: usize = 32;
+
+impl Counts {
+    fn new() -> Self {
+        Self {
+            first: [0; COUNTS_IN_PLACE],
+            rest: Vec::new(),
+            len: 0,
+        }
+    }
+
+    /// Adds the next curve's n, at most 2^20 (F2), and returns it.
+    fn push(&mut self, n: u64) -> u64 {
+        debug_assert!(n <= R_LIMIT as u64, "{n}");
+        match self.first.get_mut(self.len) {
+            Some(slot) => *slot = n as u32,
+            None => self.rest.push(n as u32),
+        }
+        self.len += 1;
+        n
+    }
+
+    /// The n of the curve at `index` in path order.
+    fn get(&self, index: usize) -> usize {
+        debug_assert!(index < self.len, "{index} of {}", self.len);
+        let n = match self.first.get(index) {
+            Some(&n) => n,
+            None => self.rest[index - COUNTS_IN_PLACE],
+        };
+        n as usize
+    }
+}
+
 /// R19b: rnd(v), R20's rounding of v to the nearest integer, ties toward
 /// +∞, computed as r = floor(v), f = v − r, r + 1 if f ≥ 0.5 else r, for
 /// finite |v| < 2^62.
@@ -234,7 +279,8 @@ fn store(
 ///
 /// The two vectors are allocated once with exact capacity: F2's counts
 /// give the number of stored points and of subpaths before any point is
-/// evaluated.
+/// evaluated. Each curve's count is computed once, there, and kept for
+/// the pass that evaluates its points.
 pub fn flatten(path: &Path, rule: FillRule, level: f64) -> Result<FlatPath, Error> {
     flatten_noting_curves(path, rule, level).map(|(flat, _)| flat)
 }
@@ -288,6 +334,7 @@ fn flatten_noting_curves(
     let mut stored: u64 = 0;
     let mut subpaths: usize = 0;
     let mut curved = false;
+    let mut counts = Counts::new();
     let mut current = (0.0, 0.0);
     for cmd in &path.commands {
         let (count, pts) = command_points(cmd);
@@ -327,7 +374,7 @@ fn flatten_noting_curves(
                         count: MAX_SEGMENTS_PER_FILL + 1,
                     });
                 }
-                k += curve_n(r);
+                k += counts.push(curve_n(r));
                 current = (p.x, p.y);
             }
             PathCommand::CubicTo(c1, c2, p) => {
@@ -339,7 +386,7 @@ fn flatten_noting_curves(
                         count: MAX_SEGMENTS_PER_FILL + 1,
                     });
                 }
-                k += curve_n(r);
+                k += counts.push(curve_n(r));
                 current = (p.x, p.y);
             }
             // R9 allows only `MoveTo` after `Close`, which finishes the
@@ -405,6 +452,8 @@ fn flatten_noting_curves(
     let mut points = Vec::with_capacity(stored as usize);
     let mut subpath_ends: Vec<u32> = Vec::with_capacity(subpaths);
     let mut q_max = [0u32; 2];
+    // The index in `counts` of the next curve's count.
+    let mut curve = 0;
     for (index, cmd) in path.commands.iter().enumerate() {
         match *cmd {
             PathCommand::MoveTo(p) => {
@@ -420,16 +469,18 @@ fn flatten_noting_curves(
             }
             PathCommand::QuadTo(c, p) => {
                 let (c, p) = ((c.x, c.y), (p.x, p.y));
-                let n = curve_n(curve_r(quad_m(current, c, p), level, K2));
-                flatten_quad_n(current, c, p, n as usize, |v| {
+                let n = counts.get(curve);
+                curve += 1;
+                flatten_quad_n(current, c, p, n, |v| {
                     store(&mut points, &mut q_max, &grid, v)
                 })?;
                 current = p;
             }
             PathCommand::CubicTo(c1, c2, p) => {
                 let (c1, c2, p) = ((c1.x, c1.y), (c2.x, c2.y), (p.x, p.y));
-                let n = curve_n(curve_r(cubic_m(current, c1, c2, p), level, K3));
-                flatten_cubic_n(current, c1, c2, p, n as usize, |v| {
+                let n = counts.get(curve);
+                curve += 1;
+                flatten_cubic_n(current, c1, c2, p, n, |v| {
                     store(&mut points, &mut q_max, &grid, v)
                 })?;
                 current = p;
@@ -440,6 +491,7 @@ fn flatten_noting_curves(
     subpath_ends.push(points.len() as u32);
     debug_assert_eq!(points.len() as u64, stored);
     debug_assert_eq!(subpath_ends.len(), subpaths);
+    debug_assert_eq!(curve, counts.len);
 
     let flat = FlatPath {
         rule,
@@ -1154,6 +1206,255 @@ mod tests {
         assert_eq!(clamped(-5.5, -5, 7), -5);
         assert_eq!(clamped(-5.6, -5, 7), -5);
         assert_eq!(clamped(2.25, -5, 7), 2);
+    }
+
+    /// Stored points, subpath ends and Q.
+    type Stored = (Vec<[i32; 2]>, Vec<u32>, [u32; 2]);
+
+    /// The stored points, subpath ends and Q of `path` at `flat`'s level
+    /// and grid, each curve's n computed from its control points where
+    /// its points are evaluated.
+    fn stored_with_own_counts(path: &Path, flat: &FlatPath) -> Result<Stored, Error> {
+        let scale = pow2(-flat.exp);
+        let edge = |v: f64, axis: usize| rnd((v - flat.origin[axis]) * scale) as i32;
+        let grid = Grid {
+            origin: flat.origin,
+            scale,
+            edges: [
+                edge(flat.bbox[0], 0),
+                edge(flat.bbox[1], 0),
+                edge(flat.bbox[2], 1),
+                edge(flat.bbox[3], 1),
+            ],
+        };
+        let (mut points, mut ends, mut q_max) = (Vec::new(), Vec::new(), [0u32; 2]);
+        let mut current = (0.0, 0.0);
+        for (index, cmd) in path.commands.iter().enumerate() {
+            let mut put = |v| store(&mut points, &mut q_max, &grid, v);
+            match *cmd {
+                PathCommand::MoveTo(p) => {
+                    current = (p.x, p.y);
+                    put(current)?;
+                    if index > 0 {
+                        ends.push(points.len() as u32 - 1);
+                    }
+                }
+                PathCommand::LineTo(p) => {
+                    current = (p.x, p.y);
+                    put(current)?;
+                }
+                PathCommand::QuadTo(c, p) => {
+                    let (c, p) = ((c.x, c.y), (p.x, p.y));
+                    let n = curve_n(curve_r(quad_m(current, c, p), flat.level, K2));
+                    flatten_quad_n(current, c, p, n as usize, put)?;
+                    current = p;
+                }
+                PathCommand::CubicTo(c1, c2, p) => {
+                    let (c1, c2, p) = ((c1.x, c1.y), (c2.x, c2.y), (p.x, p.y));
+                    let n = curve_n(curve_r(cubic_m(current, c1, c2, p), flat.level, K3));
+                    flatten_cubic_n(current, c1, c2, p, n as usize, put)?;
+                    current = p;
+                }
+                PathCommand::Close => {}
+            }
+        }
+        ends.push(points.len() as u32);
+        Ok((points, ends, q_max))
+    }
+
+    /// The counts kept between `flatten`'s passes are each curve's own:
+    /// on seeded paths of 0 to 80 curves, quadratic and cubic, of sizes
+    /// that give n from 1 to hundreds, among lines and closed and open
+    /// subpaths, the output equals that of counts computed anew for each
+    /// curve. Some paths have more curves than `Counts` holds in place,
+    /// some exactly as many.
+    #[test]
+    fn kept_counts_are_each_curves_own() {
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut below = |n: u64| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 33) % n
+        };
+        let (mut longer, mut exact, mut many) = (0, 0, 0);
+        for case in 0..400 {
+            let curves = if case % 4 == 0 {
+                COUNTS_IN_PLACE
+            } else {
+                below(81) as usize
+            };
+            // Each point's distance from the origin varies by up to 2^14,
+            // so that neighbouring curves' counts differ.
+            let mut point = || {
+                let size = (1u64 << below(15)) as f64;
+                let mut axis = || (below(2001) as f64 / 1000.0 - 1.0) * size;
+                let x = axis();
+                Point::new(x, axis())
+            };
+            let mut p = Path::new();
+            let start = point();
+            p.move_to(start.x, start.y);
+            for i in 0..curves {
+                match (case + i * i) % 5 {
+                    0 => {
+                        let q = point();
+                        p.line_to(q.x, q.y);
+                    }
+                    1 => {
+                        let q = point();
+                        if i % 2 == 0 {
+                            p.close();
+                        }
+                        p.move_to(q.x, q.y);
+                    }
+                    _ => {}
+                }
+                if (case + i) % 3 == 0 {
+                    p.quad_to(point(), point());
+                } else {
+                    p.cubic_to(point(), point(), point());
+                }
+            }
+            let level = [0.25, 1.0, 3.7, 16.0][(case / 4) % 4];
+            let flat = flatten(&p, FillRule::NonZero, level).expect("flattens");
+            let (points, ends, q_max) = stored_with_own_counts(&p, &flat).expect("the same points");
+            assert!(flat.points == points, "case {case}: the points");
+            assert_eq!(flat.subpath_ends, ends, "case {case}: the subpaths");
+            assert_eq!(flat.q_max, q_max, "case {case}: Q");
+            longer += usize::from(curves > COUNTS_IN_PLACE);
+            exact += usize::from(curves == COUNTS_IN_PLACE);
+            many += usize::from(points.len() > 100 * (curves + 1));
+        }
+        assert!(
+            longer > 100 && exact >= 100 && many > 50,
+            "{longer} paths past the counts in place, {exact} at them, {many} of long curves"
+        );
+    }
+
+    /// The stored segment count of `path` at `level`, each curve's n
+    /// computed from its control points, with no limit applied.
+    fn full_count(path: &Path, level: f64) -> u64 {
+        let closed = |k: u64| if k >= 2 { k } else { 0 };
+        let (mut total, mut k, mut current) = (0u64, 0u64, (0.0, 0.0));
+        for cmd in &path.commands {
+            match *cmd {
+                PathCommand::MoveTo(p) => {
+                    total += closed(k);
+                    k = 1;
+                    current = (p.x, p.y);
+                }
+                PathCommand::LineTo(p) => {
+                    k += 1;
+                    current = (p.x, p.y);
+                }
+                PathCommand::QuadTo(c, p) => {
+                    let (c, p) = ((c.x, c.y), (p.x, p.y));
+                    k += curve_n(curve_r(quad_m(current, c, p), level, K2));
+                    current = p;
+                }
+                PathCommand::CubicTo(c1, c2, p) => {
+                    let (c1, c2, p) = ((c1.x, c1.y), (c2.x, c2.y), (p.x, p.y));
+                    k += curve_n(curve_r(cubic_m(current, c1, c2, p), level, K3));
+                    current = p;
+                }
+                PathCommand::Close => {}
+            }
+        }
+        total + closed(k)
+    }
+
+    /// Adds `n` curves to `p`, quadratic and cubic in turn, their counts
+    /// differing from one to the next and growing with `size`.
+    fn add_curves(p: &mut Path, n: usize, size: f64) {
+        for i in 0..n {
+            let v = (1 + i * i % 23) as f64 * size;
+            let end = Point::new(i as f64, 1.0);
+            if i % 2 == 0 {
+                p.quad_to(Point::new(v, -v), end);
+            } else {
+                p.cubic_to(Point::new(-v, v), Point::new(v, v), end);
+            }
+        }
+    }
+
+    /// Lines and moves after the last curve, and moves that follow a move,
+    /// a line or a curve with no close between, leave each curve its own
+    /// count, on both sides of the counts held in place.
+    #[test]
+    fn kept_counts_among_lines_and_moves() {
+        for curves in [1, COUNTS_IN_PLACE - 1, COUNTS_IN_PLACE, COUNTS_IN_PLACE + 9] {
+            let mut lines_last = Path::new();
+            lines_last.move_to(0.0, 0.0);
+            add_curves(&mut lines_last, curves, 50.0);
+            lines_last.line_to(7.0, 9.0).line_to(-3.0, 2.0);
+
+            let mut moves_last = lines_last.clone();
+            moves_last.move_to(5.0, 5.0).move_to(6.0, 6.0);
+
+            let mut moves_between = Path::new();
+            moves_between.move_to(1.0, 1.0).move_to(0.0, 0.0);
+            add_curves(&mut moves_between, curves, 50.0);
+            moves_between
+                .move_to(2.0, 3.0)
+                .move_to(4.0, 5.0)
+                .line_to(8.0, 1.0)
+                .move_to(9.0, 9.0);
+            add_curves(&mut moves_between, curves, 70.0);
+
+            for (what, path) in [
+                ("lines last", &lines_last),
+                ("moves last", &moves_last),
+                ("moves between", &moves_between),
+            ] {
+                let flat = flatten(path, FillRule::NonZero, 1.0).expect("flattens");
+                let (points, ends, q_max) =
+                    stored_with_own_counts(path, &flat).expect("the same points");
+                assert!(flat.points == points, "{curves} curves, {what}: the points");
+                assert_eq!(flat.subpath_ends, ends, "{curves} curves, {what}");
+                assert_eq!(flat.q_max, q_max, "{curves} curves, {what}");
+                assert_eq!(
+                    flat.segment_count() as u64,
+                    full_count(path, 1.0),
+                    "{curves} curves, {what}: the segments"
+                );
+            }
+        }
+    }
+
+    /// F2's two refusals after more curves than the counts held in place:
+    /// a total past 2^20 gives the full count, and one curve with r past
+    /// 2^20 gives 2^20 + 1 whatever follows it.
+    #[test]
+    fn refused_after_the_counts_in_place() {
+        const LIMIT: u64 = MAX_SEGMENTS_PER_FILL as u64;
+        let mut long = Path::new();
+        long.move_to(0.0, 0.0);
+        add_curves(&mut long, COUNTS_IN_PLACE, 1e6);
+        assert!(full_count(&long, 1.0) <= LIMIT, "the first 32 are allowed");
+        assert!(flatten(&long, FillRule::NonZero, 1.0).is_ok());
+        add_curves(&mut long, 8 * COUNTS_IN_PLACE, 1e8);
+        let count = full_count(&long, 1.0);
+        assert!(count > LIMIT, "{count}");
+        assert_eq!(
+            flatten(&long, FillRule::NonZero, 1.0).err(),
+            Some(Error::TooManySegments {
+                count: count as usize
+            })
+        );
+
+        let mut wide = Path::new();
+        wide.move_to(0.0, 0.0);
+        add_curves(&mut wide, COUNTS_IN_PLACE + 9, 50.0);
+        assert!(flatten(&wide, FillRule::NonZero, 1.0).is_ok());
+        wide.quad_to(Point::new(1e13, 0.0), Point::new(0.0, 0.0));
+        add_curves(&mut wide, 3, 50.0);
+        assert_eq!(
+            flatten(&wide, FillRule::NonZero, 1.0).err(),
+            Some(Error::TooManySegments {
+                count: MAX_SEGMENTS_PER_FILL + 1
+            })
+        );
     }
 
     /// The segments in the SPEC's order: subpaths in path order, the

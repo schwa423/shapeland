@@ -20,13 +20,14 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use rayon::prelude::*;
 use spinext_core::{
     Frame, ImageId, ImageKind, Instance, RasterId, Rect, Target, TileSize, grow_damage,
 };
+use spinext_trace::{scope, span};
 
 use crate::image::{Image, Painted};
 use crate::kernels::Kernels;
+use crate::ranges::for_each_range;
 use crate::raster::Raster;
 
 /// A surface rectangle [x0, x1) × [y0, y1), nonempty, inside the surface.
@@ -233,6 +234,7 @@ pub(crate) fn render_frame(
     pool: Option<&rayon::ThreadPool>,
     kernels: Kernels,
 ) {
+    let tables_slice = span!("tables", items = frame.instances.len());
     let t = tile.pixels();
     let grown = grow_damage(&frame.damage, tile, frame.size);
     let mut rows = damaged_rows(&grown, t);
@@ -240,7 +242,11 @@ pub(crate) fn render_frame(
         return;
     }
     let tables = Tables::new(rasters, images, frame, t, kernels);
-    bin_instances(&tables, &mut rows);
+    drop(tables_slice);
+    {
+        scope!("bin", items = frame.instances.len());
+        bin_instances(&tables, &mut rows);
+    }
 
     // Each damaged tile row's bytes: a disjoint slice of the target.
     let row_bytes = 4 * frame.size.width as usize * t as usize;
@@ -257,6 +263,7 @@ pub(crate) fn render_frame(
         consumed = start + len;
     }
 
+    scope!("composite", items = rows.len());
     if frame.paints.is_empty() {
         render_rows::<false>(&tables, jobs, pool);
     } else {
@@ -274,17 +281,9 @@ fn render_rows<const PAINTED: bool>(
     jobs: Vec<Job>,
     pool: Option<&rayon::ThreadPool>,
 ) {
-    match pool {
-        Some(pool) => pool.install(|| {
-            jobs.into_par_iter()
-                .for_each(|(chunk, row)| render_row::<PAINTED>(tables, row, chunk));
-        }),
-        None => {
-            for (chunk, row) in jobs {
-                render_row::<PAINTED>(tables, row, chunk);
-            }
-        }
-    }
+    for_each_range(jobs, pool, |(chunk, row)| {
+        render_row::<PAINTED>(tables, row, chunk);
+    });
 }
 
 /// The pixels of one stretch of consecutive damaged tiles of a tile row:

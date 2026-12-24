@@ -17,6 +17,7 @@ use spinext_core::{
 };
 
 use crate::WordBuild;
+use crate::flat_map::FlatMap;
 
 /// A request's result: the index of its key in the frame's list of
 /// distinct keys, resolved to a [`RasterId`] at [`Layer::commit`].
@@ -44,12 +45,9 @@ pub enum Make {
     PlacedChecked(FlatRef, CheckedPlaced),
 }
 
-/// The flat paths a layer holds, keyed by (path, the level's bits).
-type FlatMap = BTreeMap<(u64, u64), (FlatId, FlatFigures)>;
-
 /// design/027: the shared flats a layer holds, keyed by the path alone.
 /// The figures keep the level of the path's first flattening.
-type SharedMap = BTreeMap<u64, (FlatId, FlatFigures)>;
+type SharedMap = FlatMap<u64>;
 
 /// design/032 section 5: the default cap in bytes on the shared flats.
 const SHARED_CAP: u64 = 16_000_000;
@@ -64,6 +62,9 @@ struct SharedBits {
     words: Vec<u64>,
     /// 64 less the log2 of the number of bits.
     shift: u32,
+    /// The paths walked over in the shared map to make the table.
+    #[cfg(test)]
+    walked: usize,
 }
 
 impl SharedBits {
@@ -82,6 +83,8 @@ impl SharedBits {
         let mut table = Self {
             words: vec![0; bits / 64],
             shift: 64 - bits.trailing_zeros(),
+            #[cfg(test)]
+            walked: shared.len(),
         };
         for &path in shared.keys() {
             table.set(path);
@@ -125,7 +128,7 @@ impl SharedBits {
 pub struct Flats<'a> {
     /// The flats the layer holds at the frame's level: the kept level's
     /// map when the frame returns to it, else the current level's.
-    held: &'a FlatMap,
+    held: &'a mut FlatMap,
     /// The frame's pending uploads in request order: the caller's path
     /// and the validated path with its figures.
     uploads: &'a mut Vec<(u64, CheckedFlat)>,
@@ -139,7 +142,7 @@ pub struct Flats<'a> {
     /// Whether the setting is on ([`Layer::set_shared_levels`]).
     sharing: bool,
     /// design/027: the shared flats the layer holds, and their bits.
-    shared: &'a SharedMap,
+    shared: &'a mut SharedMap,
     shared_bits: &'a SharedBits,
 }
 
@@ -226,11 +229,11 @@ impl Flats<'_> {
     fn find(&mut self, path: u64) -> Option<(FlatRef, FlatFigures)> {
         let level = self.level();
         if self.shared_bits.may_hold(path)
-            && let Some(&(id, figures)) = self.shared.get(&path)
+            && let Some((id, figures)) = self.shared.find(path)
         {
             return Some(self.give(FlatRef::Held(id), figures));
         }
-        if let Some(&(id, figures)) = self.held.get(&(path, level.to_bits())) {
+        if let Some((id, figures)) = self.held.find((path, level.to_bits())) {
             return Some(self.give(FlatRef::Held(id), figures));
         }
         if let Some(&i) = self.upload_index.get(&path) {
@@ -438,8 +441,8 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
             upload_index: HashMap::with_hasher(WordBuild),
             pending_level: None,
             retirees: Vec::new(),
-            flats: BTreeMap::new(),
-            kept_flats: BTreeMap::new(),
+            flats: FlatMap::default(),
+            kept_flats: FlatMap::default(),
             flat_segments: BTreeMap::new(),
             flat_bytes: Ok(0),
             kept_bytes: Ok(0),
@@ -450,7 +453,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
             issued: TimelineValue::default(),
             preparer: Preparer::new(),
             shared_cap: Some(SHARED_CAP),
-            shared_flats: BTreeMap::new(),
+            shared_flats: SharedMap::default(),
             shared_bits: SharedBits::default(),
             shared_segments: BTreeMap::new(),
             shared_bytes: Ok(0),
@@ -582,11 +585,8 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
                 self.kept_bytes = mem::replace(&mut self.flat_bytes, Ok(0));
                 self.kept_level = self.level;
             } else {
-                self.flat_retirees.extend(
-                    mem::take(&mut self.flats)
-                        .into_values()
-                        .map(|(id, _)| (id, tag)),
-                );
+                self.flat_retirees
+                    .extend(mem::take(&mut self.flats).into_ids().map(|id| (id, tag)));
                 self.flat_segments.clear();
                 self.flat_bytes = Ok(0);
             }
@@ -601,6 +601,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
         }
         if let Some(level) = self.pending_level {
             let sharing = self.shared_cap.is_some();
+            self.flats.reserve(uploaded.len());
             for ((path, checked), &id) in self.uploads.iter().zip(uploaded) {
                 let (path, figures) = (*path, *checked.figures());
                 if sharing && checked.every_level() {
@@ -619,7 +620,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
     /// the last issued value, and leaves no kept level.
     fn retire_kept(&mut self) {
         let tag = self.issued;
-        for (id, _) in mem::take(&mut self.kept_flats).into_values() {
+        for id in mem::take(&mut self.kept_flats).into_ids() {
             self.flat_segments.remove(&id);
             self.flat_retirees.push((id, tag));
         }
@@ -638,6 +639,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
         if !self.shared_bits.fits(paths) {
             self.shared_bits = SharedBits::with_room(&self.shared_flats, paths);
         }
+        self.shared_flats.reserve(marked);
         for ((path, checked), &id) in self.uploads.iter().zip(uploaded) {
             if !checked.every_level() {
                 continue;
@@ -678,7 +680,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
         named.sort_unstable();
         let tag = self.issued;
         let mut gone = 0;
-        self.shared_flats.retain(|_, &mut (id, _)| {
+        self.shared_flats.retain(|id| {
             let keep = named.binary_search(&id).is_ok();
             if !keep {
                 let (_, bytes) = self
@@ -744,8 +746,8 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
             let tag = self.issued;
             self.flat_retirees.extend(
                 mem::take(&mut self.shared_flats)
-                    .into_values()
-                    .map(|(id, _)| (id, tag)),
+                    .into_ids()
+                    .map(|id| (id, tag)),
             );
             self.shared_bits = SharedBits::default();
             self.shared_segments.clear();
@@ -820,8 +822,8 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
                     Some(&(id, v)) => Source::Held(id, v),
                     None => {
                         let held = match self.kept_level {
-                            Some(k) if self.pending_level == Some(k) => &self.kept_flats,
-                            _ => &self.flats,
+                            Some(k) if self.pending_level == Some(k) => &mut self.kept_flats,
+                            _ => &mut self.flats,
                         };
                         let mut flats = Flats {
                             held,
@@ -830,7 +832,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
                             level: self.pending_level,
                             given: None,
                             sharing: self.shared_cap.is_some(),
-                            shared: &self.shared_flats,
+                            shared: &mut self.shared_flats,
                             shared_bits: &self.shared_bits,
                         };
                         let made = make(&mut self.preparer, &mut flats);
@@ -1053,20 +1055,9 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
     /// design/027: the shared flats come after the kept level's and before
     /// the retired ones, in their map's order; the setting stays.
     pub fn take_all_flats(&mut self) -> Vec<FlatId> {
-        let mut out: Vec<FlatId> = mem::take(&mut self.flats)
-            .into_values()
-            .map(|(id, _)| id)
-            .collect();
-        out.extend(
-            mem::take(&mut self.kept_flats)
-                .into_values()
-                .map(|(id, _)| id),
-        );
-        out.extend(
-            mem::take(&mut self.shared_flats)
-                .into_values()
-                .map(|(id, _)| id),
-        );
+        let mut out: Vec<FlatId> = mem::take(&mut self.flats).into_ids().collect();
+        out.extend(mem::take(&mut self.kept_flats).into_ids());
+        out.extend(mem::take(&mut self.shared_flats).into_ids());
         out.extend(self.flat_retirees.drain(..).map(|(id, _)| id));
         self.flat_segments.clear();
         self.flat_bytes = Ok(0);
@@ -1961,5 +1952,99 @@ mod kept_level_tests {
             }
         }
         assert!(swaps > 50, "{swaps} swaps");
+    }
+
+    /// Asks for `paths` in a frame at `norm`, each under a raster key not
+    /// held, and returns the searches of the flat maps that took. The
+    /// frame is left open.
+    fn searches_of(layer: &mut Layer<u32>, key: &mut u32, norm: f64, paths: &[u64]) -> usize {
+        let before = layer.flats.searches + layer.kept_flats.searches;
+        layer.begin_frame(norm);
+        for &path in paths {
+            *key += 1;
+            layer
+                .request_with(*key, |_, flats| {
+                    let (f, _) = flats.request_flat(path, |level| {
+                        flatten(&path_of(path), FillRule::NonZero, level)
+                    })?;
+                    Ok::<_, Error>((Make::Placed(f, UNIT), ()))
+                })
+                .expect("the request succeeds");
+        }
+        layer.flats.searches + layer.kept_flats.searches - before
+    }
+
+    /// design/032 section 3: a commit that outgrows the bit table walks
+    /// over the paths shared before it alone, not those it uploads. Mutation
+    /// (D-19): `hold_shared` not counting the marked uploads.
+    #[test]
+    fn an_outgrown_table_walks_over_the_old_paths_alone() {
+        let mut r = Stub::default();
+        let mut layer: Layer<u64> = Layer::new();
+        let mut held = 0;
+        // Paths uploaded, and the paths walked over to make the table the
+        // commit leaves: that of 1,110 paths has room for the last one.
+        for (uploads, walked) in [(10, 0), (100, 10), (1000, 110), (1, 110)] {
+            layer.begin_frame(1.0);
+            for path in held..held + uploads {
+                layer
+                    .request_with(path, |_, flats| {
+                        let (f, _) = flats.request_path(path, &Path::new(), FillRule::NonZero)?;
+                        Ok::<_, Error>((Make::Placed(f, UNIT), ()))
+                    })
+                    .expect("the request succeeds");
+            }
+            held += uploads;
+            layer.commit_flat(&mut r).expect("commits");
+            assert_eq!(layer.flats_shared() as u64, held);
+            assert_eq!(layer.shared_bits.walked, walked, "{held} paths held");
+            assert!((0..held).all(|path| layer.shared_bits.may_hold(path)));
+        }
+    }
+
+    /// The order a level's flats were last asked for in outlasts a time as
+    /// the kept level, frames whose requests all miss it included; and an
+    /// abandoned frame costs the next one two searches, where it began
+    /// and where the abandoned one stopped, and the one after none.
+    #[test]
+    fn the_order_outlasts_a_swap_and_an_abandoned_frame() {
+        const PATHS: [u64; 6] = [3, 0, 5, 1, 4, 2];
+        let mut r = Stub::default();
+        let mut layer: Layer<u32> = Layer::new();
+        layer.set_levels_kept(2);
+        let mut key = 0;
+        // (norm, searches): a cold level searches for every path; the
+        // next frame there for its first path, which follows nothing; the
+        // one after for its first path, which follows the last entry.
+        for (step, (norm, want)) in [
+            (1.0, 6),
+            (1.0, 1),
+            (1.0, 1),
+            (1.0, 0),
+            // A cold level, asked for in the map of the level left.
+            (8.0, 6),
+            (8.0, 1),
+            // Back to the first level, then to the second.
+            (1.0, 0),
+            (1.0, 0),
+            (8.0, 1),
+            (8.0, 0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let got = searches_of(&mut layer, &mut key, norm, &PATHS);
+            assert_eq!(got, want, "step {step}");
+            layer.commit_flat(&mut r).expect("commits");
+            assert_eq!(layer.level(), Some(norm), "step {step}");
+            check(&layer, &r, &format!("step {step}"));
+        }
+        assert_eq!(searches_of(&mut layer, &mut key, 8.0, &PATHS[..3]), 0);
+        layer.abandon();
+        check(&layer, &r, "abandoned");
+        for want in [2, 0] {
+            assert_eq!(searches_of(&mut layer, &mut key, 8.0, &PATHS), want);
+            layer.commit_flat(&mut r).expect("commits");
+        }
     }
 }

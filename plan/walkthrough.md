@@ -171,18 +171,18 @@ item when he has gone over it. He may undo any of them.
 
 ## Waiting for him
 
-- [ ] **design/028, images from outside** (`design/028-images-from-outside.md`,
+- [ ] **design/028, images from outside: questions 1, 2, 4 answered (D-145, D-147), 3 is open** (`design/028-images-from-outside.md`,
       reviewed twice): a producer hands over an image with a ready point
       and gets it back when Spinext is done; the queue never waits. Four
       questions, each with a pick. It asks for one exception to
       design/024's prediction that an image copy takes one dispatch.
 
-- [ ] **design/029, paints** (`design/029-paints.md`, reviewed twice):
+- [x] **design/029, paints: approved 2026-12-24 (D-146)** (`design/029-paints.md`, reviewed twice):
       linear and radial gradients, and images at any position, scale and
       rotation. Five questions, each with a pick, at its end. Nothing is
       built before he approves; speed is not measured.
 
-- [ ] **Per-tile's three open points** (`research/spinext-per-tile-open-points.md`).
+- [ ] **Per-tile's three open points** (`research/spinext-per-tile-open-points.md`). **Points 1 and 2 decided 2026-12-24 (D-139, D-140); 3 is open.**
       The new rule's 4% on Paris 2048 looks like the GPU lowering its own
       clock because the rule gives it less to do. **Confirmed on 2026-12-23
       in a second set of recordings, by a rule fixed beforehand** (the
@@ -237,7 +237,8 @@ item when he has gone over it. He may undo any of them.
       on it) **design/025**, frames that draw several images first: seven
       questions; the pick is to approve, build only the CPU model now,
       and wait for blur to show the need. Reviewed twice; ready for
-      him. Its CPU model is built ahead on a side branch (D-83 item 3).
+      him. Approved since (D-122), its CPU model is merged; what is
+      owed is the talk he asked for.
 - [x] (gone over 2026-12-23, D-126) **Three small openings for gradients in design/024** (approved):
       one word of its `SPEC.md` text (R37's footprint cut said of "a
       paint of R50's kind"), the paint kind as a switch with spare
@@ -291,3 +292,79 @@ item when he has gone over it. He may undo any of them.
   ceiling on their number (`research/spinext-backdrop-limit.md`). To decide
   once the judged figures are in: whether, and how many milliseconds a frame
   the panels may take.
+- [ ] **design/031, the next zoom level prepared ahead** (in review): eight
+  questions with picks. A frame's spare time flattens the level the zoom is
+  heading for, so crossing it costs less. Its first measurement passed both
+  rules (`spinext/reports/level-ahead-probe.md`): 74.1 ms today, 50.0 with the
+  shapes flattened ahead, 24.0 with them uploaded too. On top of shared levels
+  it would save 12 to 14 ms on one frame a level in a smooth zoom out, about
+  10 inward, nothing on a jump. Pick: wait until shared levels are merged.
+- [ ] **Frosted glass, small readings** (`steps/e8.md`): content past the
+  screen's edge is drawn for the blur, so a panel at the edge does not darken,
+  at some cost; the background counts as beneath; a panel inside a blur or
+  inside another panel is refused for now. Blurs and shadows
+  beneath a panel are cut at the edge, so a panel close to it is slightly off
+  where one of them crosses it.
+- [ ] **When our own change moves the GPU's clock** (`research/spinext-drift-guard.md`).
+  A timing is thrown out when the calibration job beside it changes speed. In
+  108 of 1,796 blocks only the GPU's job moved, which never happened when a
+  build was compared with itself (0 of 90). Proposed: from the next comparison
+  on, still judge CPU time, and a whole frame only where the GPU's clock could
+  not explain the difference; shown beside today's verdict at first. It was
+  thought of after seeing a row it would affect, so no past verdict changes.
+- [ ] **design/033, four questions** (`design/033-spinext-frame-cpu.md`): send
+  shapes to the GPU while the frame is still being laid out (19 ms to about 15
+  to 16.5 expected on one zoomed-in Paris frame); what a failed frame may leave
+  behind; then stop building a second table each frame, which changes an order
+  nothing visible depends on and edits a frozen test builder. The first is
+  written on a side branch meanwhile (D-83 item 3).
+- [ ] **Build the renderer's part of design/025 (step f2)?** D-122 waits for
+  evidence of the wait. There is some now (`spinext/reports/images.md`,
+  prediction 7): in a test stream that keeps to a pace, a frame that also draws
+  an image blocks the CPU once, for nearly the whole of the GPU's work (12 to
+  22 ms on frames made heavy for the test); the same image made by a pass
+  blocks nothing. No real scene has shown it yet: blur is the first candidate.
+  To be gone over with Josh first, as he asked.
+- [ ] **Accept shared levels (design/027, and 032 on top) with its main row
+  unjudged?** Zooming Paris out to a level seen before took 73 to 76 ms and now
+  takes 43 to 44, in three runs out of three (ratios 0.593, 0.578, 0.591), but
+  the GPU's clock probe moved each time, so our rule never judged it. The other
+  gains are each judged in at least one run (`spinext/reports/shared-levels.md`).
+- [ ] **A test helper's key** (2026-12-24, branch `spinext-sl`, design/032): in
+  the new test `two_entries_in_one_frame` one hand-made request used the same
+  key as the helper's next one, so it now uses 1000. No check changed.
+- [ ] **A test's count of uploads follows design/032** (2026-12-24, branch
+  `spinext-sl`): `counts_follow_the_model` still expected seven shapes to be
+  sent to the GPU again when sharing is switched back on in mid-level. The
+  design keeps them where they are, so the test now expects none. The check is
+  as exact as before.
+- [ ] **Two test edits for frosted glass** (2026-12-24, branch `spinext-e8`):
+  the older tests of the effects allowance counted on four frosted areas a
+  display, and the default is now one (your card 11 decides the final rule), so
+  they set four themselves. A new test read a counter one step too late.
+- [ ] **The third CPU saving kept though two part-of-frame rows read slower
+  twice** (`spinext/reports/cpu-savings-1.md`): whole frames are level or 3%
+  faster; my reading is that only whole frames decide.
+- [ ] **Rounding allowed in the picture check of the cards' timing blocks**
+  (`spinext/steps/fr0.md`): one level of 255 for each shadow lying over
+  another, two more under a blurred panel; at most five.
+- [ ] **To revisit with Josh (D-148):** design/028's give-back from the CPU;
+  design/033, less waiting for the GPU, with its test helper; design/027 and
+  032 merged on timing alone, one main row never officially judged.
+- [ ] **Images from outside: eight small choices while building (design/028,
+      steps o1 and o2, branch `spinext-im`).** The three to look at:
+      (a) if a producer names a changed rectangle that lies outside its image,
+      later copies of that image are refused too, until the caller says
+      "all changed"; the design's own rule, but a trap for callers.
+      (b) More than 256 changed rectangles count as "all changed" (the number
+      is ours). (c) Taking an image away acts at once, ahead of updates still
+      waiting. The rest: which error is returned when; copies go by colour
+      channel for images stored in another order; a refused content leaves the
+      other images of its update alone.
+- [ ] **When the GPU fails: small choices while building (design/030, steps g1
+      and g2, branch `spinext-gf`).** Once a failure is known, every later
+      question about a frame answers with the error, even for a frame that had
+      finished before it. A call looks for the failure before it checks its
+      own arguments. The one restated test was also renamed
+      (`keep_flush_drops_a_flush_that_ended_in_error`). The error itself
+      arrived one step earlier than the design says.

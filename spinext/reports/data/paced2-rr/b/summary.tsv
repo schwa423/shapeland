@@ -1,0 +1,54 @@
+# : spinext-timing run: per block row, over the runs in this directory (design/009)
+# runs: 4
+# single_run: a row with runs = 1 is one run's value, not a reported figure
+# units: microseconds; rows named *_share are fractions
+# slow_row_threshold: 1.25
+# slow_chain_threshold: 1.4
+# established_min_runs: 16
+# established_confidence: 0.95
+# established_resamples: 10000
+# established_seed: 1
+# established_band_lo: 0.98
+# established_band_hi: 1.02
+# samples_sha256: 36cd9843c80699f59cebb5ebe6f3e1707354f269f861b96b19b8a683d1392305
+# samples_bytes: 1948311
+block	row	runs	median_us	q1_us	q3_us	pooled_median_us	slow_share	e_start_share	p_cpu_share
+game/meadow-1920x1080/drawn; metal in place; b2b warm	frame_wall	4	2587.833	2578.334	2601.5	2583.791	0	-	-
+game/meadow-1920x1080/drawn; metal in place; b2b warm	frame_cpu	4	214.125	211.083	218.25	211.958	0	-	-
+game/meadow-1920x1080/drawn; metal in place; b2b warm	prepare_wall	4	105.375	104.459	107.625	104.583	0	-	-
+game/meadow-1920x1080/drawn; metal in place; b2b warm	gpu_flush	4	-0	-0	-0	-0	0	-	-
+game/meadow-1920x1080/drawn; metal in place; b2b warm	gpu_frame	4	2102.1245047450066	2099.6667444705963	2121.7502653598785	2099.6248349547386	0	-	-
+game/meadow-1920x1080/drawn; metal in place; b2b warm	probe_before_cpu_loop_us	4	100	99.083	112.334	100	0	-	-
+game/meadow-1920x1080/drawn; metal in place; b2b warm	probe_before_gpu_us	4	628.3335387706757	515.3743550181389	679.4994696974754	628.3335387706757	0	-	-
+game/meadow-1920x1080/drawn; metal in place; b2b warm	probe_before_wall_us	4	2058.291	1419.958	2224.875	2058.291	0	-	-
+game/meadow-1920x1080/drawn; metal in place; b2b warm	probe_after_cpu_loop_us	4	94.083	94.042	94.125	94.083	0	-	-
+game/meadow-1920x1080/drawn; metal in place; b2b warm	probe_after_gpu_us	4	255.25037199258804	255.24944067001343	255.37516921758652	255.25037199258804	0	-	-
+game/meadow-1920x1080/drawn; metal in place; b2b warm	probe_after_wall_us	4	629.875	591.791	640.375	629.875	0	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 16.7 ms	frame_wall	4	6428.583	6304	7755.25	6531.375	0	0.9263485477178424	0.036398875495230465
+game/meadow-1920x1080/drawn; metal in place; paced 16.7 ms	frame_cpu	4	1240.667	1225.292	1246.375	1230.791	0	0.9263485477178424	0.036398875495230465
+game/meadow-1920x1080/drawn; metal in place; paced 16.7 ms	prepare_wall	4	587.833	587.084	594.166	588.75	0	0.9263485477178424	0.036398875495230465
+game/meadow-1920x1080/drawn; metal in place; paced 16.7 ms	gpu_flush	4	-0	-0	-0	-0	0	0.9263485477178424	0.036398875495230465
+game/meadow-1920x1080/drawn; metal in place; paced 16.7 ms	gpu_frame	4	4655.124619603157	4385.500214993954	5947.6252645254135	4643.541760742664	0.25	0.9263485477178424	0.036398875495230465
+game/meadow-1920x1080/drawn; metal in place; paced 16.7 ms	probe_before_cpu_loop_us	4	96.042	96	99	96.042	0	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 16.7 ms	probe_before_gpu_us	4	511.3333463668823	342.24987030029297	668.2919338345528	511.3333463668823	0.25	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 16.7 ms	probe_before_wall_us	4	1383.083	1140.375	1540.666	1383.083	0	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 16.7 ms	probe_cadence_cpu_loop_us	4	289.042	289.042	289.042	289.042	0	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 16.7 ms	probe_cadence_gpu_us	4	681.4999505877495	680.5006414651871	846.4585989713669	679.12507802248	0	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 16.7 ms	probe_cadence_wall_us	4	1741.958	1691.625	1743.583	1691.625	0	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 16.7 ms	probe_after_cpu_loop_us	4	288.875	288.875	304.291	288.875	0	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 16.7 ms	probe_after_gpu_us	4	507.24949687719345	506.9999024271965	734.9168881773949	507.24949687719345	0.25	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 16.7 ms	probe_after_wall_us	4	1230.875	1180.291	1472.541	1230.875	0	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 8.33 ms	frame_wall	4	7528.709	7466.5	7590.375	7504.375	0	0.9688796680497925	0.013673623107525863
+game/meadow-1920x1080/drawn; metal in place; paced 8.33 ms	frame_cpu	4	1195.167	1189.042	1207	1191.75	0	0.9688796680497925	0.013673623107525863
+game/meadow-1920x1080/drawn; metal in place; paced 8.33 ms	prepare_wall	4	583.709	579.6669999999999	585.083	581.708	0	0.9688796680497925	0.013673623107525863
+game/meadow-1920x1080/drawn; metal in place; paced 8.33 ms	gpu_flush	4	-0	-0	-0	-0	0	0.9688796680497925	0.013673623107525863
+game/meadow-1920x1080/drawn; metal in place; paced 8.33 ms	gpu_frame	4	5881.12510740757	5873.874761164188	5949.958227574825	5887.624807655811	0	0.9688796680497925	0.013673623107525863
+game/meadow-1920x1080/drawn; metal in place; paced 8.33 ms	probe_before_cpu_loop_us	4	99.084	99.042	114.166	99.084	0	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 8.33 ms	probe_before_gpu_us	4	679.6661764383316	430.5839538574219	683.874823153019	679.6661764383316	0	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 8.33 ms	probe_before_wall_us	4	1907.041	1406.375	2256.416	1907.041	0	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 8.33 ms	probe_cadence_cpu_loop_us	4	289.041	289	289.042	289	0	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 8.33 ms	probe_cadence_gpu_us	4	844.3752303719521	844.1247045993805	844.3752303719521	844.1256359219551	0	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 8.33 ms	probe_cadence_wall_us	4	1628.791	1627.416	1635.125	1622.833	0	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 8.33 ms	probe_after_cpu_loop_us	4	288.875	288.834	288.875	288.875	0	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 8.33 ms	probe_after_gpu_us	4	843.7503129243851	813.0008354783058	844.3752303719521	843.7503129243851	0	-	-
+game/meadow-1920x1080/drawn; metal in place; paced 8.33 ms	probe_after_wall_us	4	1544.541	1468.625	1594.416	1544.541	0	-	-

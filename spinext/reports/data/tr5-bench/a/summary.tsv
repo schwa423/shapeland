@@ -1,0 +1,87 @@
+# : spinext-timing run: per block row, over the runs in this directory (design/009)
+# runs: 16
+# single_run: a row with runs = 1 is one run's value, not a reported figure
+# units: microseconds; rows named *_share are fractions
+# slow_row_threshold: 1.25
+# slow_chain_threshold: 1.4
+# established_min_runs: 16
+# established_confidence: 0.95
+# established_resamples: 10000
+# established_seed: 1
+# established_band_lo: 0.98
+# established_band_hi: 1.02
+# samples_sha256: f17d3334e2bf6372ed5d368852cc43603a45534b8722026f80179c0a7e18a33d
+# samples_bytes: 31631673
+block	row	runs	median_us	q1_us	q3_us	pooled_median_us	slow_share	e_start_share	p_cpu_share
+frame-flat/glyph/cpu; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	frame_wall	16	25475.75	25364.584	25699.290999999997	25578.25	0	-	-
+frame-flat/glyph/cpu; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	frame_cpu	16	25465.833	25356.75	25619.541	25510.208	0	-	-
+frame-flat/glyph/cpu; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	prepare_wall	16	49.167	48.917	49.833000000000006	49.333	0	-	-
+frame-flat/glyph/cpu; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	rasterize_wall	16	4098.542	4078.125	4109.5419999999995	4085.9579999999996	0	-	-
+frame-flat/glyph/cpu; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	render_wall	16	20969.042	20844.125	21170.75	21058.375	0	-	-
+frame-flat/glyph/cpu; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	release_wall	16	285.75	283.375	286.75	285	0	-	-
+frame-flat/glyph/cpu; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_before_cpu_loop_us	16	96.917	93.292	98.583	96.917	0	-	-
+frame-flat/glyph/cpu; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_before_gpu_us	16	847.124494612217	846.6243743896484	850.5005389451981	847.124494612217	0	-	-
+frame-flat/glyph/cpu; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_before_wall_us	16	2671.708	2508	3591.708	2671.708	0.4375	-	-
+frame-flat/glyph/cpu; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_after_cpu_loop_us	16	93.167	93.083	95.958	93.167	0	-	-
+frame-flat/glyph/cpu; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_after_gpu_us	16	847.3331108689308	847.0416069030762	848.749652504921	847.3331108689308	0	-	-
+frame-flat/glyph/cpu; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_after_wall_us	16	2962.166	2802.416	3041.5	2962.166	0	-	-
+frame-flat/glyph/simd 1 thread; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	frame_wall	16	4032.7920000000004	4026.542	4042.4170000000004	4030.583	0	-	-
+frame-flat/glyph/simd 1 thread; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	frame_cpu	16	4033.292	4026.708	4042.625	4030.833	0	-	-
+frame-flat/glyph/simd 1 thread; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	prepare_wall	16	47.791	47.459	48.667	47.792	0	-	-
+frame-flat/glyph/simd 1 thread; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	rasterize_wall	16	1053.292	1049.25	1058.666	1052.3329999999999	0	-	-
+frame-flat/glyph/simd 1 thread; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	render_wall	16	2887.0409999999997	2884.125	2891.417	2885.5	0	-	-
+frame-flat/glyph/simd 1 thread; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	release_wall	16	43.25	42.958	43.958999999999996	43.25	0	-	-
+frame-flat/glyph/simd 1 thread; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_before_cpu_loop_us	16	93.292	93.208	96.041	93.292	0	-	-
+frame-flat/glyph/simd 1 thread; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_before_gpu_us	16	846.7081934213638	846.49957716465	846.9996973872185	846.7081934213638	0	-	-
+frame-flat/glyph/simd 1 thread; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_before_wall_us	16	2505.25	2405.208	2579.541	2505.25	0	-	-
+frame-flat/glyph/simd 1 thread; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_after_cpu_loop_us	16	93.125	93.083	95.958	93.125	0	-	-
+frame-flat/glyph/simd 1 thread; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_after_gpu_us	16	847.3750203847885	847.25022315979	847.4169299006462	847.3750203847885	0	-	-
+frame-flat/glyph/simd 1 thread; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_after_wall_us	16	2801.166	2752.333	2880.333	2801.166	0	-	-
+frame-flat/glyph/simd default threads; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	frame_wall	16	2264.417	2222	2278.417	2246.875	0	-	-
+frame-flat/glyph/simd default threads; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	frame_cpu	16	1739.916	1698.541	1750.917	1715.542	0	-	-
+frame-flat/glyph/simd default threads; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	prepare_wall	16	52.041	51.666000000000004	52.709	52.166000000000004	0	-	-
+frame-flat/glyph/simd default threads; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	rasterize_wall	16	1321.791	1278.375	1335.7079999999999	1300.791	0	-	-
+frame-flat/glyph/simd default threads; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	render_wall	16	809.8330000000001	803.416	816.0409999999999	809.25	0	-	-
+frame-flat/glyph/simd default threads; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	release_wall	16	75.16699999999999	74.375	76.167	74.916	0	-	-
+frame-flat/glyph/simd default threads; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_before_cpu_loop_us	16	93.25	93.208	95.125	93.25	0	-	-
+frame-flat/glyph/simd default threads; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_before_gpu_us	16	846.87490016222	846.8339219689369	847.0835164189339	846.87490016222	0	-	-
+frame-flat/glyph/simd default threads; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_before_wall_us	16	2490.25	2417.583	2561.041	2490.25	0	-	-
+frame-flat/glyph/simd default threads; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_after_cpu_loop_us	16	95.542	93.125	99.333	95.542	0	-	-
+frame-flat/glyph/simd default threads; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_after_gpu_us	16	847.2492918372154	847.0835164189339	847.6246148347855	847.2492918372154	0	-	-
+frame-flat/glyph/simd default threads; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_after_wall_us	16	2512.916	2471.5	2571.75	2512.916	0	-	-
+frame-flat/paragraph/cpu; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	frame_wall	16	45063.75	45021.667	45121.541000000005	45059	0	-	-
+frame-flat/paragraph/cpu; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	frame_cpu	16	45059.417	45019.375	45125.5	45058.333	0	-	-
+frame-flat/paragraph/cpu; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	prepare_wall	16	226.375	225.542	226.792	226.25	0	-	-
+frame-flat/paragraph/cpu; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	rasterize_wall	16	22495.834	22463.166	22533.542	22483.583000000002	0	-	-
+frame-flat/paragraph/cpu; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	render_wall	16	21268.709	21238.166999999998	21547.125	21421.208000000002	0	-	-
+frame-flat/paragraph/cpu; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	release_wall	16	606.5	603.4159999999999	608.583	605.833	0	-	-
+frame-flat/paragraph/cpu; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_before_cpu_loop_us	16	96.917	93.292	96.959	96.917	0	-	-
+frame-flat/paragraph/cpu; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_before_gpu_us	16	847.9589596390724	847.2083136439323	850.9587496519089	847.9589596390724	0	-	-
+frame-flat/paragraph/cpu; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_before_wall_us	16	3504.208	2511.916	3660.125	3504.208	0	-	-
+frame-flat/paragraph/cpu; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_after_cpu_loop_us	16	93.084	93.083	93.125	93.084	0	-	-
+frame-flat/paragraph/cpu; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_after_gpu_us	16	847.7503433823586	847.25022315979	849.0001782774925	847.7503433823586	0	-	-
+frame-flat/paragraph/cpu; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_after_wall_us	16	2995.291	2886.166	3186.541	2995.291	0	-	-
+frame-flat/paragraph/simd 1 thread; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	frame_wall	16	6241.75	6218.583	6258.458	6236.666	0	-	-
+frame-flat/paragraph/simd 1 thread; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	frame_cpu	16	6242.083	6220.375	6260.917	6237.125	0	-	-
+frame-flat/paragraph/simd 1 thread; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	prepare_wall	16	224.583	224.292	225.083	224.541	0	-	-
+frame-flat/paragraph/simd 1 thread; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	rasterize_wall	16	3569.25	3537.208	3583.3340000000003	3558.834	0	-	-
+frame-flat/paragraph/simd 1 thread; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	render_wall	16	2425.917	2424.083	2426.542	2424.917	0	-	-
+frame-flat/paragraph/simd 1 thread; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	release_wall	16	26.583	26.375	26.791	26.5	0	-	-
+frame-flat/paragraph/simd 1 thread; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_before_cpu_loop_us	16	93.291	93.25	93.334	93.291	0	-	-
+frame-flat/paragraph/simd 1 thread; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_before_gpu_us	16	846.87490016222	846.7081934213638	847.124494612217	846.87490016222	0	-	-
+frame-flat/paragraph/simd 1 thread; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_before_wall_us	16	2508.375	2432.583	2590.958	2508.375	0	-	-
+frame-flat/paragraph/simd 1 thread; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_after_cpu_loop_us	16	93.125	93.042	95.916	93.125	0	-	-
+frame-flat/paragraph/simd 1 thread; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_after_gpu_us	16	847.3750203847885	847.1254259347916	847.6665243506432	847.3750203847885	0	-	-
+frame-flat/paragraph/simd 1 thread; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_after_wall_us	16	2858.625	2772.416	2963.75	2858.625	0	-	-
+frame-flat/paragraph/simd default threads; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	frame_wall	16	4726.625	4699.791	4744.875	4715.0830000000005	0	-	-
+frame-flat/paragraph/simd default threads; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	frame_cpu	16	2705.75	2700.875	2712.917	2701.667	0	-	-
+frame-flat/paragraph/simd default threads; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	prepare_wall	16	245.25000000000003	244.45800000000003	245.875	244.87499999999997	0	-	-
+frame-flat/paragraph/simd default threads; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	rasterize_wall	16	3888.292	3873.791	3908.7080000000005	3885.041	0	-	-
+frame-flat/paragraph/simd default threads; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	render_wall	16	539	533.666	542.375	538.167	0	-	-
+frame-flat/paragraph/simd default threads; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	release_wall	16	46.625	46.208999999999996	47	46.583	0	-	-
+frame-flat/paragraph/simd default threads; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_before_cpu_loop_us	16	96.042	93.25	99.041	96.042	0	-	-
+frame-flat/paragraph/simd default threads; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_before_gpu_us	16	846.8339219689369	846.6672152280807	847.25022315979	846.8339219689369	0	-	-
+frame-flat/paragraph/simd default threads; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_before_wall_us	16	2543.291	2490.791	2610.291	2543.291	0	-	-
+frame-flat/paragraph/simd default threads; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_after_cpu_loop_us	16	97.583	94.791	99.084	97.583	0	-	-
+frame-flat/paragraph/simd default threads; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_after_gpu_us	16	847.2912013530731	846.9996973872185	847.499817609787	847.2912013530731	0	-	-
+frame-flat/paragraph/simd default threads; crate place and transform_flat; scales 1.0 and 1.1 alternating; rasterize, render the whole surface, release; back to back	probe_after_wall_us	16	2808.166	2742.916	2832.333	2808.166	0	-	-
