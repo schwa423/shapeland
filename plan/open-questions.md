@@ -833,6 +833,11 @@ section.
   compositor of `research/app-damage-swapchain.md` idea D). A keep-alive
   load, its power cost and who drives it are not designed; OQ-35 covers
   how such figures are stated.
+  For measuring only: Instruments can hold the GPU at a chosen performance
+  state while it records (`research/metal-profiling.md`). To try, asked by
+  Josh on 2026-12-24: a template saved with that setting, given to
+  `xctrace` from a script. Whether the setting is kept in a template and
+  obeyed on a Mac is not known.
 - **OQ-46 — A judged comparison between two blocks of one build.**
   Raised by design/020. `compare` judges one row across two builds;
   design/020 reads Glyph against Line and Spinext against a baseline

@@ -2013,3 +2013,16 @@ He is told both results before the merge.
 He also confirmed the way of working of D-119 and D-137: picks that keep
 the work moving are made without asking, inside the same limits, and every
 one is entered in `plan/walkthrough.md` and gone over with him.
+
+## D-139 — Per-tile: the coverage rule is judged by GPU work at an equal clock (2026-12-24)
+
+One test (Paris, 50,620 shapes, 2048 x 2048, a zoom) ran 3.8% slower with
+the new coverage rule than per-tile with the old one, over the 2% agreed
+beforehand as the end of the new rule. Josh was told that this moves a line
+after it was crossed, that a slower GPU clock is the likely but unproven
+cause, and that the figure at an equal clock (0.79) is rough. He chose to
+compare the GPU's work at an equal clock rather than keep the line or time
+again with the GPU kept busy. The new rule stays a candidate; whether
+per-tile replaces the present path is still open, with the points on memory
+and on the slow frame in pans
+(`research/spinext-per-tile-open-points.md`, sections 2 and 3).
