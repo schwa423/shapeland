@@ -1317,3 +1317,4 @@ them are in the log below (search for "S2").
 - 2026-12-24 14:23 PST: r4's kernel read by a second agent before its first run: no must-fix; its walk agrees with the rule's text on 17,167 segments worked in a separate copy. Five should-fix points: stale tests, a missing write cap in the per-fill path, a check for real calls in the compiled archive, gaps in the new tests. The reviewer writes the tests.
 - 2026-12-24 14:24 PST: p3's second tests written (nothing in `cpu` departs from R51 or R52 as read); p4 (`simd` draws gradients) starts, writing only.
 - 2026-12-24 14:29 PST: design/036 (stroke outlines without overlaps at inner corners) drafted; its review starts.
+- 2026-12-24 14:32 PST: tests for r3 and r4 on the new rule written by the reviewer (15 files on `spinext-rule-metal`, two in `simd`), literals of 25 worked cases among them; nothing run yet. The builder adds the write cap.

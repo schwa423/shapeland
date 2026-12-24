@@ -450,3 +450,9 @@ item when he has gone over it. He may undo any of them.
   list does (the design's sentence would skip that clip); the parts of a shape
   split for size share one stretch of memory; and shapes are split by the tiles
   they touch as well as by their edges. A second reader checks all three.
+- [ ] **Old-rule numbers in the GPU path's tests** (design/034, r4; branch
+  `spinext-rule-metal`, 2026-12-24). Besides the files design/034 names, two
+  small edits: `piece_bound_bounds_the_pieces` in `spinext-metal/src/raster.rs`
+  wants the bound to be exact for over 3,800 of 5,000 segments, not 4,000
+  (the new rule leaves out empty pieces; 3,815 are exact), and
+  `model_narrow_coverage.rs` samples areas to 2,047, not 2,016.
