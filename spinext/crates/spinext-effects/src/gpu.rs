@@ -13,6 +13,7 @@
 //! again: Metal orders the passes that touch it.
 
 use std::f64::consts::FRAC_1_SQRT_2;
+use std::fmt;
 
 use objc2::Message;
 use objc2::rc::Retained;
@@ -56,12 +57,20 @@ pub struct MetalPasses {
 }
 
 /// What a frame asked for committed, kept for its time.
-#[derive(Debug)]
 enum Committed {
     /// A command buffer of [`MetalPasses`].
     Pass(Retained<CommandBuffer>),
     /// A fragment, or what is beneath a panel.
     Render(ImageRender),
+}
+
+impl fmt::Debug for Committed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Pass(_) => "Pass",
+            Self::Render(_) => "Render",
+        })
+    }
 }
 
 impl Timer for Committed {
