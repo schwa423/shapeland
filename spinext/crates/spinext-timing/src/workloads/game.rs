@@ -178,7 +178,7 @@ pub enum GamePace {
 
 impl GamePace {
     /// What a block's name says of it.
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             GamePace::B2b => "b2b warm",
             GamePace::Paced16 => "paced 16.7 ms",
@@ -187,7 +187,7 @@ impl GamePace {
     }
 
     /// [`GameBlock::plan`] of a block of this pace.
-    fn plan(self, p: &Params) -> (Pace, usize) {
+    pub(super) fn plan(self, p: &Params) -> (Pace, usize) {
         let period_ns = match self {
             GamePace::B2b => return (Pace::B2b, p.b2b_samples),
             GamePace::Paced16 => SLOW,

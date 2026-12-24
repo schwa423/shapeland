@@ -190,6 +190,8 @@ fn on_surface(card: &Card) -> Spot {
 struct Blurred {
     blurs: Blurs,
     placed: Vec<Placed>,
+    /// The rasters made for the last frame.
+    made: u64,
 }
 
 impl Blurred {
@@ -214,6 +216,7 @@ impl Blurred {
         let spots: Vec<Spot> = panel.shapes.iter().map(spot).collect();
         let bounds = spots.iter().map(Spot::area).reduce(join);
         let changed = place(r, &mut self.placed, spots, stale)?;
+        self.made = changed.made;
         let content = self.placed.iter().map(|p| p.instance(p.spot.area()));
         Ok(BlurNode {
             node: panel.node,
@@ -390,7 +393,12 @@ pub struct Player {
 impl Player {
     /// The scene for a surface of `size`, with design/022's limits.
     pub fn new(r: &mut dyn Renderer, size: SurfaceSize) -> Result<Self, String> {
-        let cards = Cards::new(size);
+        Self::of(r, Cards::new(size))
+    }
+
+    /// [`Self::new`] of `cards`.
+    fn of(r: &mut dyn Renderer, cards: Cards) -> Result<Self, String> {
+        let size = cards.size();
         let whole = [0.0, 0.0, f64::from(size.width), f64::from(size.height)];
         let [cover] = rasterize(r, &[fill(Outline::new().slab(whole, 0.0))])?[..] else {
             return Err("a raster for one fill".into());
@@ -417,10 +425,17 @@ impl Player {
     /// [`Self::close_on`] take the place of [`Self::build`],
     /// [`Self::drop_images`] and [`Self::close`].
     pub fn with_panel(on: &mut dyn Passes, size: SurfaceSize) -> Result<Self, String> {
-        let mut player = Self::new(on.renderer(), size)?;
+        Self::with_panel_of(on, Cards::new(size))
+    }
+
+    /// [`Self::with_panel`] of `cards`.
+    pub(crate) fn with_panel_of(on: &mut dyn Passes, cards: Cards) -> Result<Self, String> {
+        let size = cards.size();
+        let mut player = Self::of(on.renderer(), cards)?;
         player.panel = Some(Blurred {
             blurs: Blurs::new(size, Limits::DEFAULT),
             placed: Vec::new(),
+            made: 0,
         });
         Ok(player)
     }
@@ -478,7 +493,7 @@ impl Player {
 
     /// As [`Self::build_on`], the panel being `shown` and not that of frame
     /// `f`, its first corner `fraction` 256ths of a pixel beyond its origin.
-    pub(super) fn build_with(
+    pub(crate) fn build_with(
         &mut self,
         on: &mut dyn Passes,
         f: u64,
@@ -583,6 +598,12 @@ impl Player {
     /// The shadows.
     pub fn shadows(&self) -> &Shadows {
         &self.shadows
+    }
+
+    /// The rasters of the panel's shapes made for the last frame built;
+    /// [`Counts::rasters_made`] has the cards' alone.
+    pub fn panel_rasters_made(&self) -> u64 {
+        self.panel.as_ref().map_or(0, |panel| panel.made)
     }
 
     /// Composes frame `f`, which it gives: under each card its shadow. Its
