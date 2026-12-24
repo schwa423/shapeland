@@ -589,7 +589,9 @@ section.
   here: the Shapeland crates, wgpu-profiler, Tracy, os_signpost and
   Instruments, and the trace format on Android and Fuchsia (D-103).
   Update 2026-12-23: the tracer is on `spinext` and passed its replay
-  (design/021); its overhead report (t6) is still to run.
+  (design/021). Its report is `spinext/reports/tracing.md`: compiled in
+  and off it costs nothing we can measure; its cost when on is not yet
+  judged. Application blocks have no GPU tracks.
   Tried 2026-12-23 at Josh's suggestion: `xctrace` records Metal System
   Trace and GPU counters from the command line, and exports "Compute
   Occupancy" as text (`spinext/reports/independent-dispatches.md`). Not
@@ -855,14 +857,18 @@ section.
   times is from memory). One more `testing` hook would place GPU stage
   slices exactly on the host timeline and test the reading of one tick
   a nanosecond. On Vulkan the counterpart would be calibrated
-  timestamps (from memory). Status: **Being built**
-  (D-129): Josh approved the hook.
+  timestamps (from memory). Status: **Resolved on Metal** (D-129;
+  `spinext/reports/tracing.md`): on this Mac a GPU tick is one
+  nanosecond, and stages are placed by paired readings of both clocks,
+  to 42 ns. Open for Vulkan.
 
 - **OQ-49 — When a located difference is established.** Raised by
   design/021. `trace-diff` and two sampling profiles report which
   slices or functions differ between two builds, with no rule for when
   such a difference is established, as OQ-46 asks for two blocks of
-  one build. Status: **Open**.
+  one build. `trace-diff` even prints `reproduced` where the judged
+  difference is not established (Paris `move`,
+  `spinext/reports/tracing.md`). Status: **Open**.
 
 - **OQ-50 — A Vector API for Flatland, gated like the Effects API.**
   Raised by Josh (2026-12-22), who imagines vector content introduced as
