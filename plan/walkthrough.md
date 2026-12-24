@@ -163,6 +163,12 @@ item when he has gone over it. He may undo any of them.
 - [ ] **Frosted glass, how many a frame** (e8m, 2026-12-23): design/022's
       1 ms rule names no display; it is read at 4K, the strictest timed.
 
+- [ ] **How exactly a blur's strength is tested** (e6, 2026-12-23): the
+      first test wanted every edge within 1% of the strength asked for. An
+      edge's place on the smaller grid moves that by up to about 1.5% either
+      way, by the approved method itself. The test now holds the average to
+      1% and each place to 2%. The blur's code did not change.
+
 ## Waiting for him
 
 - [ ] **design/028, images from outside** (`design/028-images-from-outside.md`,
