@@ -1,0 +1,35 @@
+# fc: build design/033's first item, S (steps fc1-t to fc2), on a side branch
+
+design/033 is reviewed and not approved: under D-83 item 3 it may be built on
+`spinext-fc`, never merged before Josh approves it. M (fc4) is not built now.
+
+The branch starts from an **uncompiled** merge of `spinext`, `spinext-cpu1`,
+`spinext-tr5` and the three cpu2 patches; it is made again from the checked
+commits later, so hand over patches, not commits.
+
+**Phase 1, while a timing run holds the machine: write only.** No cargo,
+rustc, GPU, app or window; `rustfmt --edition 2024 --config skip_children=true
+--check` on single files is fine.
+
+- **Tests (one agent), worktree `../spinext-fc-t`:** fc1-t and fc2-t as the
+  design's testing plan and steps say, new files, every test ignored with the
+  step's name; the two edits of existing trace tests the design lists for fc2,
+  in a patch of their own. Name every existing test that pins a log or an id
+  on a frame with prepared misses (deep views), with file and line, or say
+  that there is none. For each test, the one mutation of the code it catches.
+  Patches: `fc-t/fc1-t.patch`, `fc-t/fc2-t.patch`, `fc-t/edits.patch`.
+- **Code (another agent), worktree `../spinext-fc`:** fc1 (core, metal,
+  retain) and fc2 (demo, `TRACE.md`). Patches: `fc/fc1.patch`, `fc/fc2.patch`,
+  each passing `git apply --check` after the one before it. Do not write or
+  edit tests except unit tests beside new private functions.
+
+Both work from the design's signatures, not from each other. Where the design
+leaves a detail open, choose the smallest thing that keeps today's behaviour,
+and list the choice in the report. Where it contradicts itself or the code,
+say so with the line; do not work around it silently.
+
+**Phase 2, when the main session says so:** compile, `fast` tier, GPU under
+the lock, mutations; then the judged timing by S's rule.
+
+Rules: `o1.md` ("Rules (also for steps o2 and o3)"), `night-rules.md`; the
+scratch directory is the session's, given in your prompt.
