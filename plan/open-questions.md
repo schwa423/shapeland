@@ -1137,3 +1137,13 @@ section.
   there need not be a colour. To settle with OQ-26: how a material names
   several such inputs, their formats, and that shading stays outside the
   renderer boundary. (2026-12-24)
+- **OQ-92 — The rare slow frame of a long pan.** When the view leaves the
+  prepared area, the demo looks at every shape again to find that nearly none
+  has changed: 16 ms on Paris at 1280 x 800 against 4, with any renderer; a
+  zoomed-in pan also prepares what comes into view, not measured
+  (`research/spinext-pan-hitch.md`). The study's pick, keep each shape's
+  result and test only what enters or leaves, is about 200 to 250 lines and
+  mends the demo's own scene code; the part any client would gain from, a
+  commit of the retained layer that keeps shapes not asked for again, is worth
+  2.5 to 2.9 ms of it. First a trace of that frame and a figure for the
+  zoomed-in pan, at a quiet gate. (Josh asked for the cause, 2026-12-24)
