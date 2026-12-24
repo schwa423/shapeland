@@ -194,8 +194,10 @@ If none holds and `F` is under a tenth of `d(quarter)`: `A0 = 0`, plain area.
 
 `spinext/reports/data/backdrop-image-split`, build `35cb41c`, 16 runs a side, power mode high.
 `d` is `frame_wall` of `split` less `image` where the content beneath moves: the second render
-alone, **without the blur** (e8m.md). All nine rows are established; every GPU probe beside them
-reads 255 µs or an equal level on both sides.
+alone, **without the blur** (e8m.md). All nine rows are established and none is `drift`. The GPU
+probe after each of the nine blocks reads 255 µs on both sides, the top clock. Before the six
+meadow blocks it wanders between clock levels (medians 256 to 679 µs, every interval includes no
+change); before the text page it reads 255.
 
 | `d`, ms | quarter | sixteenth | strip | `a`, ms a megapixel | `F`, ms | largest residual, of the limit |
 |---|---|---|---|---|---|---|
