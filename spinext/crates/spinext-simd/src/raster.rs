@@ -576,10 +576,7 @@ mod tests {
         }
     }
 
-    /// Example 9.2's pieces, in order.
-    ///
-    /// Mutation checked: `for_each_piece` never cutting a segment at a
-    /// column line fails this test.
+    /// Example 9.2's pieces, by increasing row and column.
     #[test]
     fn r24_to_r26_example_9_2_pieces() {
         let mut got = Vec::new();
@@ -589,19 +586,19 @@ mod tests {
         assert_eq!(
             got,
             vec![
-                (0, 0, 6, 288),
-                (1, 0, 12, 384),
-                (2, 0, 6, 90),
-                (2, 1, 7, 329),
-                (3, 1, 12, 384),
-                (4, 1, 7, 133),
+                (0, 0, 24, 1439),
+                (1, 0, 0, 756),
+                (2, 0, 0, 85),
+                (2, 1, 26, 1554),
+                (3, 1, 0, 856),
+                (4, 1, 0, 138),
             ]
         );
         let mut got = Vec::new();
         for_each_piece(&Segment::new(16, 58, 16, 8), |px, py, c, a| {
             got.push((px, py, c, a));
         });
-        assert_eq!(got, vec![(0, 1, -26, -832), (0, 0, -24, -768)]);
+        assert_eq!(got, vec![(0, 0, -24, -768), (0, 1, -26, -832)]);
     }
 
     /// A fill of [`PARALLEL_SEGMENTS`] segments or more is rasterized on

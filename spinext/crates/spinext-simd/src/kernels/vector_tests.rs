@@ -235,7 +235,7 @@ fn close_row_uniform_vector_equals_scalar() {
 const COVER_MAX: i64 = 1 << 25;
 
 /// Largest per-pixel area magnitude within R7 (R8).
-const AREA_MAX: i64 = 2016 << 20;
+const AREA_MAX: i64 = 2047 << 20;
 
 /// A raster row for [`coverage_row_vector_equals_scalar`]: random covers
 /// of every scale, and areas chosen so that V lands near a multiple of
@@ -276,7 +276,7 @@ fn coverage_case(rng: &mut Rng, carry: i64, len: usize) -> (Vec<i32>, Vec<i32>) 
 
 /// R31 to R33 under both fill rules: every length at every offset, with
 /// carries of both signs from 0 to the largest within R7, covers up to
-/// 2^25 and areas up to 2016·2^20 in magnitude, and values near the
+/// 2^25 and areas up to 2047·2^20 in magnitude, and values near the
 /// points where the fill rules turn.
 ///
 /// Mutation checked: the EvenOdd fold in `coverage_row_blocked()` taking
