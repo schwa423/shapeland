@@ -2181,3 +2181,7 @@ fixtures, `simd` 6 to 12% slower in a rough run, and one corpus image past its
 limit, which is asked of him separately (D-13). The build beyond the probes
 gets its own design document first (D-1), and he sees the rule text before
 any merge.
+
+Added the same day: Josh wants the sort-based path given one last piece of
+work, the new rule, before it is parked or removed. What becomes of it is
+decided after the side-by-side comparison.
