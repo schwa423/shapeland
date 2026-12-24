@@ -1,5 +1,5 @@
 # 034 — Spinext: building the per-tile path and its coverage rule
-Status: Draft
+Status: Approved (2026-12-24, D-156), each question as its option (a); Q3 is a leaning
 Answers: OQ-55. Bears on OQ-38, OQ-56, OQ-83, OQ-84, OQ-92.
 Basis: D-151, D-153, D-84, D-109, D-112, D-122, D-139, D-140, D-142, D-148; design/023 (the rule, the
 probe, section 5); the CPU study of the rule (branch `spinext-pt1`, "the study"); the probe (branch

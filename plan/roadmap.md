@@ -82,6 +82,9 @@ detail):
   merged; the committed runs and the report (a10) remain.
 - Kernel steps that change no behaviour (D-83 item 1): atomics in the
   count and emit stages, a 32-bit segment walk.
+- [ ] Per-tile rendering and its coverage rule (design/034, approved, D-156):
+  the rule in one merge (r0 to r5), then the path behind a setting (t1 to
+  t10), then one judged comparison (c1).
 - Research: GPU scaling and a per-tile probe (D-92, D-100;
   `research/spinext-gpu-scaling-findings.md`,
   `research/spinext-gpu-scaling-followup.md`); three application

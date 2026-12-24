@@ -886,7 +886,9 @@ section.
 - **OQ-54 — What an effect's owner may learn:** frame timing against
   kept targets; whether a fallback is reported.
 - **OQ-55 — What a per-tile raster's conformance is:** its coverage
-  bytes, or a raster value recomputed for the test.
+  bytes, or a raster value recomputed for the test. **Resolved: its coverage
+  bytes, against coverage made from `cpu`'s raster value (design/034 section
+  7, D-156).**
 - **OQ-56 — A coverage pool in pages under a 128 MiB binding:** page
   size, how the blend selects a binding, what it costs.
 - **OQ-57 — Slots when a frame issues several renders:** design/024
@@ -1147,6 +1149,8 @@ section.
   commit of the retained layer that keeps shapes not asked for again, is worth
   2.5 to 2.9 ms of it. First a trace of that frame and a figure for the
   zoomed-in pan, at a quiet gate. (Josh asked for the cause, 2026-12-24)
+- **OQ-93 — Per-tile's first frames:** what pool growth costs in time, and whether a first size taken
+  from the scene avoids it.
 - **OQ-95 — Measured time on Vulkan:** which devices give it, at what delay, and what is reported without it.
 - **OQ-96 — Which effect goes first under a limit:** the front-most served first, or an order the caller names.
 - **OQ-97 — The device refuses an allocation:** today a panic in the renderer; an error, and what is on screen then, is a renderer design.

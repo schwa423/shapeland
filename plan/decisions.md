@@ -2237,9 +2237,12 @@ finished image render's GPU time. The four questions:
   may change the number; what does not fit is drawn as its fallback and
   reported.
 
-## D-156 — Building per-tile: when it starts, and the comparison's rule (2026-12-24)
+## D-156 — design/034 approved: the new coverage rule, then per-tile, then one comparison (2026-12-24)
 
-Picks among design/034's six questions (the design itself is not approved yet):
+design/034 is approved within the limits it names. Three things come back to
+Josh: the final list of changed files, with the rule's text, before the rule
+is merged (r5); making per-tile the default; what becomes of the sort-based
+path. The six questions:
 
 - **Q1 (a):** per-tile's CPU model starts on a branch of its own as soon as
   `cpu` is on the new rule; its kernels wait until the rule is merged.
@@ -2254,3 +2257,6 @@ Picks among design/034's six questions (the design itself is not approved yet):
   pan still shows a bad frame. A row that still loses goes to Josh.
 - **Q6 (a):** the Vulkan port's table and planner start once per-tile's first
   GPU step exists (t2); per-tile shaders in GLSL wait for the comparison.
+- **Q3 (a), a leaning, decided after the comparison:** the sort-based path is
+  removed, with a tag. Suggested to Josh with it: not before per-tile has run
+  on a phone, which cannot be measured now.

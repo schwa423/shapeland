@@ -1296,3 +1296,4 @@ them are in the log below (search for "S2").
 - 2026-12-24 12:15 PST: D-154 (habits of design/025, false opaque). design/035 revised twice, ready for Josh (four questions); design/034 in revision. design/030 passed code review, two small fixes (`308562ae` on `spinext-gf`). Gradient forms probe: *lean* built (`b9c73cd5`). Quiet run 9 launched, waiting for the last GPU suite.
 - 2026-12-24 12:21 PST: **Josh approved design/035** (D-155, all four (a)); step c1's tests being written on `spinext-cost`. design/034 ready for him (six questions). `spinext-gf` 308562ae: metal's GPU tests 818 pass.
 - 2026-12-24 12:25 PST: rule I's text drafted (`spinext/reports/rule-i/`, nothing applied), second reader started. Quiet run 9 began 12:22:11. p2's second tests written, builder mending three faults (writing only).
+- 2026-12-24 12:31 PST: **Josh approved design/034** (D-156; Q3 a leaning). Rule I's text is with its second reader; r1 starts when that is settled.
