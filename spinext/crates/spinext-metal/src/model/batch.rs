@@ -43,7 +43,8 @@ fn lines_between(a: i32, b: i32) -> u64 {
 }
 
 /// design/006's bound on a segment's pieces: 1 plus the grid lines its
-/// y and x cross, or 0 for a horizontal segment (R23 to R25).
+/// y and x cross, or 0 for a horizontal segment (R23). `segment_pieces()`
+/// says why it holds.
 fn piece_bound(s: &Segment) -> u64 {
     if s.y0 == s.y1 {
         0
@@ -151,11 +152,10 @@ pub fn batch_tables(fills: &[FillSegments<'_>]) -> Batch {
 }
 
 /// Count, scan and emit: every piece of every segment of the batch,
-/// segments in batch order and each segment's pieces in order of
-/// parameter (as [`super::rasterize::emit_pieces`]), packed as
-/// `batch.key` with the fill's index, the row and column relative to the
-/// fill's bound, cover and area. Horizontal pieces of sloped segments are
-/// emitted too.
+/// segments in batch order and each segment's pieces in travel order (as
+/// [`super::rasterize::emit_pieces`]), packed as `batch.key` with the
+/// fill's index, the row and column relative to the fill's bound, cover
+/// and area.
 pub fn emit_batch(batch: &Batch) -> Vec<u64> {
     // Count: each segment's pieces.
     let counts: Vec<usize> = batch

@@ -162,7 +162,7 @@ fn lines_between(from: i64, to: i64) -> u64 {
 
 /// The bound on a segment's pieces: the pixel rows plus the pixel columns
 /// it crosses plus one, or 0 for a horizontal segment, which has none
-/// (R23 to R25).
+/// (R23). `model::rasterize::segment_pieces()` says why it holds.
 pub fn piece_bound(s: &Segment) -> u64 {
     if s.y0 == s.y1 {
         return 0;
