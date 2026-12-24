@@ -86,8 +86,10 @@ pub struct FlushLog {
     /// itself: what the thread's [`crate::metal::Tally`] counted from the
     /// start of the flush of the queue to its return, a wait for an
     /// earlier flush, a chunked fill's counts word and the pool read that
-    /// settles a due compaction, and the overflow words of earlier flushes'
-    /// chains included. The read of the pool that
+    /// settles a due compaction included; and the overflow words not yet
+    /// read of the prepared chains that last used the staging set taken (of
+    /// every complete set when a due compaction is settled) and of the flat
+    /// chains found complete. The read of the pool that
     /// [`MetalRenderer::flush()`], `raster_value()` and `release()` make
     /// (its headers, row words and state, to make the bounds exact;
     /// `release()` reads only what has completed) is not the flush's and

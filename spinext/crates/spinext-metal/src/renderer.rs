@@ -2097,8 +2097,10 @@ impl MetalRenderer {
         );
         if chained {
             // The set's last chains are complete, and their counts rows are
-            // about to be written over.
-            self.read_chain_words(self.timeline.completed());
+            // about to be written over. This set's alone: which others are
+            // complete depends on the GPU's speed, and the logs count the
+            // bytes read.
+            self.read_chain_words(set..set + 1, self.timeline.completed());
         }
         let mut log = FlushLog {
             fills: (self.queue.len() + self.flat.queue.len()) as u32,
@@ -2856,13 +2858,15 @@ impl MetalRenderer {
         }
     }
 
-    /// As [`Self::read_overflow_words`], for the prepared chains, 4 bytes
-    /// per chain: read with what else their flushes wrote for the CPU, the
-    /// pool's headers ([`Self::learn_complete`]), or, when no learn came
-    /// first, by the next flush with chains, before it writes over the rows.
-    /// So a render that does neither reads none of them.
-    fn read_chain_words(&mut self, completed: TimelineValue) {
-        let over = take_overflows(&mut self.chain_words, completed);
+    /// As [`Self::read_overflow_words`], for the prepared chains of the
+    /// staging sets `sets`, 4 bytes per chain: every set's with what else
+    /// their flushes wrote for the CPU, the pool's headers
+    /// ([`Self::learn_complete`]), and at the renderer's drop; else one
+    /// set's, by the flush with chains that takes the set next, before it
+    /// writes over the rows. So a render that neither learns nor carries a
+    /// flush with chains reads none of them.
+    fn read_chain_words(&mut self, sets: core::ops::Range<usize>, completed: TimelineValue) {
+        let over = take_overflows(&mut self.chain_words[sets], completed);
         self.flat.bound_overflows += over;
         if over > 0 && !std::thread::panicking() {
             panic!("{}", raster::PIECE_OVERFLOW);
@@ -2903,7 +2907,7 @@ impl MetalRenderer {
     /// bound becoming its header's; before that, the overflow words of the
     /// prepared chains that made it ([`Self::read_chain_words`]).
     fn learn_complete(&mut self, completed: TimelineValue) {
-        self.read_chain_words(completed);
+        self.read_chain_words(0..ALL_SETS, completed);
         for header in self.pool.learn(completed) {
             let bound = RasterBound::of_header(&self.pool.mirror[header as usize]);
             self.set_bound(header, bound);
@@ -4179,7 +4183,7 @@ impl Drop for MetalRenderer {
         }
         let completed = self.timeline.completed();
         self.read_overflow_words(completed);
-        self.read_chain_words(completed);
+        self.read_chain_words(0..ALL_SETS, completed);
     }
 }
 
@@ -4387,8 +4391,9 @@ pub mod testing {
         /// words, 4 bytes per flat chain, of each staging set the call
         /// finds complete with its flat counts rows unread, and 4 bytes per
         /// chunk of each chunked fill it finds complete and unread; and 4
-        /// bytes per prepared chain of each staging set complete and unread,
-        /// when the call learns the pool or carries a flush with chains. A
+        /// bytes per prepared chain whose word is unread, of every staging
+        /// set complete when the call learns the pool, and of the set that a
+        /// flush with chains it carries takes, no other. A
         /// steady `render_in_place()` reads only the error words of the
         /// frame slot it reuses when an in-place render last used it and
         /// has not been reclaimed: 4 bytes for that render's one pass, else
@@ -4600,8 +4605,9 @@ pub mod testing {
         /// reads the words, with the text of [`Self::force_fill_reserve`]'s
         /// panic: at `flush()`, `raster_value()`, a `release()` or a due
         /// compaction that learns the pool, a render below
-        /// [`Stages::Place`], a flush with chains once the chain is
-        /// complete, or the renderer's drop if it is complete by then.
+        /// [`Stages::Place`], the flush with chains that takes the chain's
+        /// staging set next (a flush that takes another set does not read
+        /// it), or the renderer's drop if the chain is complete by then.
         ///
         /// # Panics
         ///
