@@ -1320,3 +1320,4 @@ them are in the log below (search for "S2").
 - 2026-12-24 14:32 PST: tests for r3 and r4 on the new rule written by the reviewer (15 files on `spinext-rule-metal`, two in `simd`), literals of 25 worked cases among them; nothing run yet. The builder adds the write cap.
 - 2026-12-24 14:33 PST: p4 (`simd` draws gradients) written, not compiled; p5 (Metal: model, then kernel) starts, writing only.
 - 2026-12-24 14:33 PST: design/036 reviewed: the proof holds; four must-fix points in the text, the pick for where the code lives changes to the test kit; its writer revises.
+- 2026-12-24 14:35 PST: per-tile's CPU model read against the design: it matches but for a division by zero and two memory bounds that were too large (one refused a valid shape); 16 tests written from the design; the builder fixes them, writing only.

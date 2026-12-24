@@ -449,7 +449,10 @@ item when he has gone over it. He may undo any of them.
   list starts at the clip that belongs to the topmost covering shape, as a short
   list does (the design's sentence would skip that clip); the parts of a shape
   split for size share one stretch of memory; and shapes are split by the tiles
-  they touch as well as by their edges. A second reader checks all three.
+  they touch as well as by their edges. A second reader confirms all three. The
+  last one goes past design/034's sentence that only a shape over the edge limit
+  is split, and adds a second divisor to the count of GPU batches (D-84): the
+  number still follows from total size, never from the count of shapes.
 - [ ] **Old-rule numbers in the GPU path's tests** (design/034, r4; branch
   `spinext-rule-metal`, 2026-12-24). Besides the files design/034 names, two
   small edits: `piece_bound_bounds_the_pieces` in `spinext-metal/src/raster.rs`
