@@ -268,7 +268,7 @@ pub fn a_root_with_an_effect_is_refused(make: Make) {
     };
     let decisions = Decisions {
         nodes: vec![(NodeId(1000), Verdict::Drawn), (NodeId(5), Verdict::Drawn)],
-        sessions: Vec::new(),
+        ..Decisions::default()
     };
 
     let mut errors = BTreeSet::new();
@@ -324,7 +324,7 @@ pub fn a_root_with_an_effect_is_refused(make: Make) {
 fn verdict(node: u64, verdict: Verdict) -> Decisions {
     Decisions {
         nodes: vec![(NodeId(node), verdict)],
-        sessions: Vec::new(),
+        ..Decisions::default()
     }
 }
 

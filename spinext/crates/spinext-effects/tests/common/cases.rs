@@ -44,7 +44,7 @@ fn seen(
     };
     let decisions = Decisions {
         nodes: vec![(node.node, Verdict::Drawn)],
-        sessions: Vec::new(),
+        ..Decisions::default()
     };
     let mut blurs = Blurs::new(size, Limits::DEFAULT);
     let shown = rig

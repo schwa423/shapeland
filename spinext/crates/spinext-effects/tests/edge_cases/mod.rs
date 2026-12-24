@@ -390,7 +390,7 @@ impl Stage {
         };
         let decisions = Decisions {
             nodes: vec![(node.node, Verdict::Drawn)],
-            sessions: Vec::new(),
+            ..Decisions::default()
         };
         let blurs = &mut self.blurs;
         let shown = rig
