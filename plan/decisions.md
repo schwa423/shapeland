@@ -2269,6 +2269,26 @@ Of `research/spinext-graded-identity.md`'s questions:
   deferred, not refused.
 - **Q2:** differences are allowed first in coverage made from distance
   formulas (OQ-61), on paper and on the CPU only.
-- **Q4 to Q7 (how differences are controlled) are open.** Josh's idea: a
-  histogram of differences for each golden and device, or a compressed list
-  of the exact differences.
+- How differences are controlled (Q4 to Q7): D-158.
+
+## D-158 — How allowed pixel differences are controlled (2026-12-24)
+
+For a stage that may differ (D-157), each test scene keeps one record per
+device, from Josh's idea: a fingerprint of the exact result (the daily check,
+equality), the histogram of differences from the reference renderer, and a
+compressed list of the exact differences. **A record is stamped with the OS
+and driver version it was made on** (Josh). A device must give the same bytes
+on every run.
+
+Limits judge only a new record, as after a driver update: a few numbers per
+stage, never one per picture, raised only by Josh with the cause named.
+Differences are compared right after coverage; everything later stays exact.
+Next: a count on the CPU after quiet run 9, with the size of the lists of
+differences. Nothing is built before that.
+
+## D-159 — Test edits for design/035's step c1 beyond its Appendix A (2026-12-24)
+
+Four hand-made `Decisions` in `spinext-effects`' tests take the new fields'
+defaults (`common/cases.rs`, `glass/cases.rs` twice, `edge_cases/mod.rs`), and
+`the_hidden_make_room_for_the_glass` uses an area limit, with sigma 0.6 on its
+panel where the glass falls back.
