@@ -2260,3 +2260,15 @@ path. The six questions:
 - **Q3 (a), a leaning, decided after the comparison:** the sort-based path is
   removed, with a tag. Suggested to Josh with it: not before per-tile has run
   on a phone, which cannot be measured now.
+
+## D-157 — Where pixels may differ between renderers (2026-12-24)
+
+Of `research/spinext-graded-identity.md`'s questions:
+- **Q1:** coverage of ordinary shape edges stays exact for now, identical on
+  every backend. Josh expects that a float form will be wanted at some point;
+  deferred, not refused.
+- **Q2:** differences are allowed first in coverage made from distance
+  formulas (OQ-61), on paper and on the CPU only.
+- **Q4 to Q7 (how differences are controlled) are open.** Josh's idea: a
+  histogram of differences for each golden and device, or a compressed list
+  of the exact differences.
