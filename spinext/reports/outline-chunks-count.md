@@ -115,3 +115,109 @@ At 2048 x 2048 the medians at 4,096 are 1.67, 1.85, 2.62, 2.78. No view at
   rows: shapes kept, clipped, level, segments placed.
 - **Not covered**: group clips, blurs, rotated views; in the pixel check, runs
   of 16 and 32 and 2048 x 2048.
+
+# The simplest form: a box for each closed piece
+
+A shape of several closed pieces keeps one box a piece, in path units, and a
+piece whose placed box lies a pixel or more off G on any side is left out. No
+stand-in lines, no tree. Same program, parts `pieces`, `exact-pieces`, `walk`.
+
+- **It does all of the full form's work on the deep zoom, and passes the rule**:
+  1.20 ms less there at 19 ns a segment, box walk paid, against 1.21.
+- **Put in the clipper alone, it costs nothing elsewhere**: only shapes too
+  large for the grid reach it, so no other shape is tested, looked up or keyed
+  anew. It is about 45 lines and touches neither renderer nor retained layer.
+- **It does nothing for the coast**, which is one piece: 1,048,576 walked still.
+- **Exact, in one line**: in each pixel row a closed piece's covers sum to zero,
+  so a pixel outside its box gets 0 from it, right of it too (the piece on the
+  left side), and both fill rules read only the sum of the pieces.
+
+## The rule
+
+| Clause | Result |
+|---|---|
+| A frame held today falls by 0.8 ms or more | **passes**: Paris deep zoom, both sizes, 1.24 less 0.04 of box walk (0.01 by groups). At the clipper's own 26 to 33 ns a vertex, 1.7 to 2.1 |
+| No scene that gains nothing pays over 0.05 ms | **passes**: in the clipper alone 0 boxes are tested in every frame of Tiger, the windows, the page by glyph and the meadow |
+
+The 1.24 is a count times a rate: the clipper with pieces left out has not been
+timed.
+
+## Counts
+
+Boxes for shapes of 256 commands or more and at least two pieces. "Clipper":
+only shapes the demo clips. "Every shape": all that cross G. ms at 19 ns, before
+the box walk. `a / b`: 1280 x 800 / 2048 x 2048.
+
+| Frame | Pieces kept today | Clipper: pieces tested, segments less, ms | Every shape: pieces tested, segments less, ms |
+|---|---|---|---|
+| Paris deep zoom b | 15,176 / 15,176 | 15,166; 65,128 of 66,998 / 66,326; 1.24 | the same |
+| Paris crossing in | 52,965 / 42,234 | 0 / 6,380; 0 / 27,655; 0 / 0.53 | 22,014 / 20,531; 11.4 / 13.2%; 1.58 / 1.51 |
+| Paris steady zoom | 103,508 | 0 | 14,885 / 15,502; 3.1 / 3.7%; 0.75 / 1.01 |
+| Tiger crossing in | 338 / 291 | 0 | 4 / 8; 0 / 0.2%; 0 / 0.01 |
+| Windows, a fill a line, crossing in | 4,303 / 7,423 | 0 | 2,786 / 4,342; 37.6 / 32.2%; 0.99 / 1.45 |
+| Windows, a fill a paragraph, crossing in | 4,372 / 7,988 | 0 | 2,855 / 4,907; 38.5 / 37.0%; 1.03 / 1.79 |
+| Page, a fill a line, crossing in | 4,354 / 18,548 | 0 | 4,353 / 18,547; 46.5 / 48.3%; 1.81 / 7.97 |
+| Page, a fill a line, deep zoom | 1 / 349 | 0 / 348; 0 / 5,044; 0 / 0.10 | the same |
+| Windows and page, a fill a glyph, every frame | up to 33,188 | 0 | 0 |
+| Tiger, windows, page: steady zoom, crossing out | all | 0 | 0: nothing crosses G |
+| Meadow, 1080p and 4K, 128 frames | whole shapes | not clipped | 0 (no shape has 256 commands) |
+
+- **Groups of 16** test 1,082 boxes on the deep zoom instead of 15,166, but
+  9,449 of 14,885 on the steady zoom: pieces near in order are often far apart.
+- **The box walk alone**, one thread, median of 301, on battery, other work on
+  the machine: deep zoom 35 to 38 us flat and 4 us by groups (36 to 39 and 6 to
+  8 after reading 64 MB of other memory); Paris steady zoom, every shape, 34 to
+  40 and 22 to 27; crossing in 49 to 58 and 17 to 30. About 2.5 ns a box.
+  **The flat list is enough**: groups save 0.03 ms.
+
+| Boxes from | Paris: shapes, pieces, bytes flat (with groups) | Windows by paragraph, 1280 |
+|---|---|---|
+| 2 commands | 8,689; 61,577; 2.22 MB (2.56) | 72; 5,892; 0.21 MB |
+| 64 | 1,018; 42,109; 1.52 MB (1.62) | 56; 5,808; 0.21 MB |
+| 256 | 167; 32,029; 1.15 MB (1.22) | 18; 5,059; 0.18 MB |
+
+- **Which shapes**: 256 commands and two pieces. Lower thresholds save nothing
+  more on the deep or steady zoom, and 1.5 to 2.8 points more on Paris's
+  crossing in, every shape (on Tiger's, 4.9 and 6.9%). At 256 Tiger has 4 such
+  shapes; the text by glyph, the meadow and the hills none.
+- **When**: made the first time a shape is clipped, the boxes cost a scene that
+  never clips one nothing, in bytes or time; Paris's 21 shapes need 0.55 MB. The
+  making is one pass over those shapes' points, not timed.
+
+## Where it goes
+
+- **The clipper alone**: a type with its making and its filter, 45 lines of code
+  (54 with comments), written and used by the pixel check; in `demo/clip.rs`. A
+  map of boxes by fill in the demo's cache, dropped with the scene, and the
+  filter before `clip_fill` in `demo/frame.rs`: some 25 lines more [guess], and
+  tests. A clipped raster's key already names its place in G, so nothing is made
+  again that is not today. The clipper's walk of every point to decide that a
+  shape is too large stays, and is not in the saving.
+- **Every shape, in the retained layer**: a different size of change. A flattened
+  path is held once a level and shared by all views; cut to G it would be made
+  and uploaded for each choice, on every zoom frame. A pan that makes G again
+  makes 24 / 31 shapes again (27,270 / 22,842 segments, 0.5 / 0.4 ms), where
+  today it makes none. It would help text drawn a line a fill and zoomed in,
+  which text drawn by glyph does not need. Not advised on these counts.
+
+## Against the full form (runs of 16)
+
+| | Pieces, clipper alone | Pieces, every shape | Full form |
+|---|---|---|---|
+| Paris deep zoom, ms less, 1280 | 1.20 | 1.20 | 1.21 |
+| Paris crossing in, 1280 / 2048 | 0 / 0.51 | 1.52 / 1.45 | 1.39 / 1.34 |
+| Paris steady zoom | 0 | 0.72 / 0.97 | 0.51 / 0.68 |
+| Tiger crossing in | 0 | 0 / 0.01 | 0.22 / 0.35 |
+| Coast at 16 times and beyond | nothing | nothing | all but what is in view |
+| Boxes, bytes on Paris | 15,166, 0.55 MB | 32,029, 1.15 MB | 19,118, 0.61 MB |
+| Stand-in lines, tree | no | no | yes |
+
+Pieces drop more than runs on Paris because a run holds whatever pieces follow
+each other, and because 256 commands admit 167 shapes, 256 curves only 130.
+
+**Checks.** Pixels by `cpu`, G, both fill rules: 320 comparisons over Paris,
+Tiger, the windows and the page at each 1280 frame and at 1,000 times centred on
+outlines (44 of them white), 104,176 pieces dropped, 205 million covered pixels:
+**none differs**; a planted fault (a piece in G dropped) seen 266 of 266 times.
+Whole-shape counts equal the demo's frame builder on all 80 rows, windows and
+page included. Not covered: rotation, group clips, 2048 x 2048 pixels.
