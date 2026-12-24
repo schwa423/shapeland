@@ -935,7 +935,7 @@ pub fn compare_rows(
         let slow_a = ma.iter().filter(|&&m| m > limit).count() as u64;
         let slow_b = mb.iter().filter(|&&m| m > limit).count() as u64;
         let (na, nb) = (ma.len() as u64, mb.len() as u64);
-        let e_share = |d: &RowData| (d.with_core > 0).then(|| d.e as f64 / d.with_core as f64);
+        let e_share = |d: &RowData| (d.with_core > 0).then_some(d.e as f64 / d.with_core as f64);
         out.push(CompareRecord {
             block: key.0.clone(),
             row: key.1.clone(),
@@ -1491,7 +1491,7 @@ pub fn report_lines(file: &CompareFile) -> Vec<String> {
             .filter_map(|r| r.interval_hi_over_lo)
             .collect();
         let narrow = w.iter().filter(|&&x| x < NARROW_HI_OVER_LO).count();
-        let share = (!w.is_empty()).then(|| narrow as f64 / w.len() as f64);
+        let share = (!w.is_empty()).then_some(narrow as f64 / w.len() as f64);
         lines.push(format!(
             "interval hi/lo, {kind}: {} rows, median {}, under {NARROW_HI_OVER_LO} {}",
             w.len(),
