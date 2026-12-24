@@ -43,7 +43,7 @@ for the rule and 18,000 for the path [I]; 17 steps; about 12 hours of GPU time a
 | Q2. The comparison's rule | design/023's, with four named changes |
 | Q3. The sort-based path after the comparison (a leaning; decided after it) | removed, with a tag |
 | Q4. Long lists: over 2,048 shapes on a tile, over 4,096 segments in a slot | a fixed number of dispatches for both, D-84 kept |
-| Q5. Pans that leave the prepared area, which today would keep the old default | two fixes first; rows that still lose go to the owner |
+| Q5. Pans that leave the prepared area, which today would keep the old default | the cheap fix first, the second if a steady pan needs it; rows that still lose go to the owner |
 | Q6. When the Vulkan port may start | table and planner after step t2; per-tile kernels after the comparison |
 
 ## Terms
@@ -90,8 +90,8 @@ Counts are the study's, on a tree older than the image item and over 13 test tar
 | `corpus-exceptions.txt` | `M-C.svg` and `invalid-transform.svg` now pass and leave. `M-A-trimmed.svg` (83 pixels beyond tolerance against resvg, limit 80) enters on D-153's condition | two out, one in |
 | testkit: `conformance/accuracy.rs`, `clips.rs`, `fixtures/examples.rs` | the bound's constant (129 to 132 of 8192 a segment); example 9.2 | 3 files |
 | Tests whose text pins pieces or the walk | `spinext-cpu/tests/counters.rs`; `spinext-metal/tests/`: `model_items.rs`, `gpu_items.rs`, `stage_checks.rs`, `stage_check/mod.rs`, `model_batch.rs`, `model_anchor.rs`, `model_narrow_walk.rs`, `gpu_narrow_walk.rs`, `narrow_walk/mod.rs`; unit tests in `spinext-cpu/src/{rasterize,lib,coverage}.rs`, `spinext-simd/src/{raster,kernels}.rs`, `kernels/vector_tests.rs`, `spinext-core/src/raster.rs`, `spinext-metal/src/model/rasterize.rs` (example 9.2's six pieces), `spinext-metal/src/raster.rs` (the piece bound's exactness), `spinext-timing` (`flat_bounds.rs`, `flat_bench/counts.rs`) | 21 files |
-| Stored hashes outside `goldens/` | `spinext-metal/tests/image_sources/mod.rs`: the hash of `rasterize.metal`'s generated source. `spinext-timing/tests/demo_second_checked.rs`: 14 frame hashes of a scene with slanted strokes | 2 files |
-| Comments that state today's piece counts | `spinext-metal/tests/gpu_early.rs`, `gpu_flush_overlap_rows.rs` | comment only |
+| Stored hashes outside `goldens/` | `spinext-metal/tests/image_sources/mod.rs`: the hash of `rasterize.metal`'s generated source, or all five (below). `spinext-timing/tests/demo_second_checked.rs`: 14 frame hashes of a scene with slanted strokes | 2 files |
+| Comments that state today's piece counts | `spinext-metal/tests/gpu_early.rs`, `spinext-timing/tests/gpu_flush_overlap_rows.rs` | comment only |
 
 - **One hash, not five.** `image_sources/mod.rs` also stores the source hashes of `composite`,
   `place`, `flat` and `xform.metal`, whose shared header holds the piece key's area bias (2016, to be
@@ -185,28 +185,37 @@ the join and its tests.
 
 ### 6. Long lists
 
-**Conclusion: both limits of the probe are lifted with a fixed number of dispatches, so D-84 holds.
-Designed here, never run [I]; step t6.**
+**Conclusion: both limits of the probe are lifted with a fixed number of dispatches, so D-84 holds,
+and no input that R7 allows fails. Designed here, never run [I]; step t6.**
 
-- **Over 2,048 keys on a tile.** The sort handles 2,048 keys at a time in 16 KB of shared memory. A
-  longer list is sorted in runs of 2,048; **one further dispatch, in every frame**, gives each key of
-  such a tile its place by binary search in the tile's other runs and writes it to a second key
-  buffer (as large as the first, 8 bytes a key), from which the blend reads those tiles. The blend
-  loops to the list's end, as composite does; the probe's stopped at 2,048.
-- *Its cost*: one dispatch whose size the GPU supplies and which does nothing when no tile is long:
-  1.7 us inside a frame for a direct one, at most 5.9 for an indirect one [M, `dispatch-cost.md`];
-  under 1% of Tiger's fastest pan (636 us). A long tile's work grows with the square of its runs:
-  seconds at R7's limit of 2^20 shapes on one tile [C], where the system may stop it and the frame
-  returns an error. Deepest seen: 161 (Paris).
+- **Over 2,048 keys on a tile.** The sort handles 2,048 keys at a time in 16 KB of shared memory; a
+  longer list is sorted in runs of 2,048. **Three further dispatches, in a frame with more than 2,048
+  instances and clip keys, none otherwise**, each merge groups of 9 runs: a key finds its place by
+  binary search in the 8 other runs of its group and is written to the other of two key buffers (the
+  second as large as the first, 8 bytes a key). Three passes merge 729 runs; R7 allows 544. After the
+  third pass the long tiles are in the second buffer, from which the blend reads them. A thread finds
+  its tile by binary search in the tiles' starts; keys of short tiles are left where they are.
+- *Drawing a long tile.* The blend loops to the list's end, as composite does. In the last pass each
+  opaque key's place is folded into its tile's word by an atomic maximum; the blend starts there, as
+  it does for a short list. Without that, a tile with 50,000 shapes under one opaque panel would cost
+  nearly nothing today and 10 to 50 ms here [I], with equal pixels.
+- *D-84 and cost.* The count is none or three, whatever the scene holds beyond 2,048 shapes: it does
+  not grow with fills, paths or segments. The CPU knows the frame's instances and clip keys, and with
+  at most 2,048 no tile can be long. Idle cost: Tiger (182 shapes) nothing; Paris at most 18 us, three
+  indirect dispatches at 5.9 [M, `dispatch-cost.md`], 0.5% of its 3.6 ms pan. At R7's limit of 2^20
+  shapes on one tile the passes take 0.01 to 0.1 s, less than drawing that tile on either path [C].
 - **Over 4,096 records in a slot** (no thread loops over more). The list of slots gets one item for
-  each 4,096 records of a slot, all in the one coverage dispatch; an item of a crowded slot adds its
-  256 sums to scratch with atomic adds (sums do not depend on order, P1). **One further dispatch, in
-  every chain**, turns that scratch into bytes. Scratch: 1 KB for each 4,096 records of a chain's
-  capacity, 4 MB.
-- **A shape too large for one chain** is made in parts, as today's path makes large fills in chunks:
-  its slots are all taken as crowded, so sums and carries stand in scratch across the parts, and kinds
-  and bytes are made after the last. The number of parts is the fill's record bound over a chain's
-  capacity, which D-84 allows. Its scratch's bound is not worked out [N].
+  each 4,096 records of a slot, all in the one coverage dispatch; an item carries its block and its
+  first record, and an item of a crowded slot adds its 256 sums to scratch with atomic adds (sums do
+  not depend on order, P1). **One further dispatch, in every chain**, turns that scratch into bytes.
+  Scratch: 1 KB for each 4,096 records of a chain's capacity, 4 MB, cleared where used in each chain.
+- **A shape too large for one chain** is made as several rectangles of its slots, each a chain of
+  its own, the cover from the left carried in as trimming does. No sums cross chains. The rectangles
+  are sized so that segments × (width + height − 1) is within a chain's records, and only a shape
+  whose own bound passes a chain's capacity is split; one slot always fits (2^20 records of a
+  chain's 2^24). Each part walks all the shape's segments, so such a shape may take more chains than
+  its bound over a chain's capacity: a cost to be measured and stated, in D-84's words. Memory for
+  its slots and blocks is as for any shape, and running out is an `Error`.
 
 ### 7. What a retained raster is, and what is lost
 
@@ -252,12 +261,24 @@ with its interval wholly above 1.03, twice, and no capacity row is above 1.25.
 
 The cause is trimming: a trimmed shape is made again when the guard is (3 of Tiger's 182, 438 of
 Paris's 50,620), where the sort-based path makes 0 or 1 [C]. **If the two placed Tiger rows repeat as
-they read, the rule keeps today's default, over 0.05 and 0.18 ms.** The reports name two fixes. (i)
-Keep the prepared segments of the shapes on the guard's edge (1.5 MB on Paris): removes the 2.6 ms of
-preparation on the prepared rows [M], nothing on the placed ones. (ii) Keep a trimmed raster while
-the view is inside the rectangle it was cut to, and make the shapes near that edge again a few a
-frame ahead (OP section 3, b; 60 to 100 lines; not built or timed): reaches both ways. "Trim only
-shapes larger than the guard" makes no Tiger shape again, at 17 to 50% more slots on crossings [C].
+they read, the rule keeps today's default, over 0.05 and 0.18 ms.** The reports name two fixes.
+
+- (i) Keep the prepared segments of the shapes on the guard's edge (1.5 MB on Paris). The prepared
+  rows' preparation rises by 2.6 ms [M]; that this removes it is counted, not timed [I]. It does
+  nothing for placed shapes. Built first.
+- (ii) Keep a trimmed raster while the view is inside the rectangle it was cut to, and make the
+  shapes near that edge again ahead (OP section 3, b; 60 to 100 lines; not built or timed). It
+  reaches both ways, with limits: at most one extra chain a crossing on small scenes, a few a frame
+  only where many shapes cross (a chain is at least 10 dispatches, 17 to 59 us, so three frames with
+  a shape each can cost more in all than one frame with three); a pan fast enough to reach the edge
+  first makes what is left in that frame, so the slow frame is rarer, not gone; old and new rasters
+  of a shape are both held meanwhile. Built only if the steady pan below shows a frame worth it.
+- **How (ii) is judged.** The `remake` rows jump half a surface a frame, so there is no frame ahead
+  to spread work over: they are reported as the case it cannot help. Its row is a steady pan over
+  several surfaces at a twelfth of a surface a frame, judged on its worst frame and its total, since
+  a median hides one slow frame among many.
+- "Trim only shapes larger than the guard" makes no Tiger shape again, at 17 to 50% more slots on
+  the crossing rows [C].
 
 **After the comparison** (D-151 leaves this until then; Q3 is a leaning):
 
@@ -286,16 +307,17 @@ Removed, with a tag (leaning): no running cost; loses what section 8 names. (b) 
 feature: compiled in CI, GPU-tested only when asked; it drifts, and each later rule is done twice or
 refused. (c) Kept and fully tested: 2,700 lines, 20 test files, every later rule twice.
 
-**Q4. Long lists.** (a) Section 6 (pick): one more dispatch a frame and one more a chain, always;
-D-84 holds. It costs up to 6 us a frame, under 1% of the fastest frame measured, and a tile with a
-million shapes over it takes seconds and may fail. (b) Merge passes for keys, their number following
-the logarithm of the frame's shape count (none for Tiger, 5 for Paris, at most 10): fast at any depth,
-about 0.03 ms a Paris frame, and an exception to D-84's wording. (c) An error past either limit:
-free, and limits the specification does not have.
+**Q4. Long lists.** (a) Section 6 (pick): three merge dispatches in a frame with more than 2,048
+shapes, none otherwise, and one more dispatch a chain. D-84's sense holds: the count is none or
+three, whatever the scene. Tiger pays nothing, Paris at most 18 us a frame (0.5% of its fastest), and
+no depth that R7 allows fails. (b) Merge passes whose number follows the logarithm of the shape count
+(5 for Paris, at most 10): more dispatches, and an exception to D-84's wording, for no gain. (c) An
+error past either limit: free, and limits the specification does not have.
 
-**Q5. Pans that leave the guard.** (a) Both fixes of section 8 in step t9, then judged; a row that
-still loses goes to the owner with its milliseconds, and does not by itself keep the old default
-(pick). (b) The first fix only, and the two placed Tiger rows reported, not judged. (c) Nothing more:
+**Q5. Pans that leave the guard.** (a) The first fix of section 8 in step t9, the second if a steady
+pan shows a frame worth it, judged on that pan's worst frame and total; a row that still loses goes
+to the owner with its milliseconds, and does not by itself keep the old default (pick). (b) The
+first fix only, and the two placed Tiger rows reported, not judged. (c) Nothing more:
 if those rows repeat, the sort-based path stays the default. Beside all three: the frame takes 15 to
 20 ms on Paris on both paths, mostly the demo's own walk of every shape (OQ-92).
 
@@ -333,22 +355,22 @@ time under the lock [I], the step's own runs; full checks are counted below.
 | t1 | Per-tile's CPU model, long lists included | model frames equal `cpu` on fixtures, corpus, goldens at 4, 8, 16 | 0 | r2 |
 | t2 | Raster part, prepared, run in order and waited for; the setting; R47 item 2 | each stage equals the model; kernel rules; bounds hold on every fill; no 64-bit integer or subgroup operation in kernel source | 15 | t1, r5 |
 | t3 | Frame part: keys, lists, blend (plain), damage, clips, even-odd, open fills, tiles of 4 and 8 | render suites under both paths: 0 bytes from `cpu`; pans by amounts no multiple of 16 | 15 | t2 |
-| t4 | Pool and chains: growth, ranges, early commits, timeline values, errors | lifetime and timeline suites; the four `bench` rows' capacity and the replay of the probe's log within 0.02 of computed; a copy timed | 15 | t3 |
+| t4 | Pool and chains: growth, ranges, early commits, timeline values, errors | lifetime and timeline suites; the replay of the probe's log gives the computed capacities; a copy timed | 15 | t3 |
 | t5 | Placed shapes, trimming | placed suites; the block bound holds; all twelve rows' capacity within 0.02 of computed | 10 | t4 |
-| t6 | Long lists | 2^16 shapes over one tile and 2^20 equal segments in one slot equal `cpu`; a split fill; the idle dispatches under 1% of any pan | 10 | t3 |
+| t6 | Long lists | 2^20 shapes over one tile equal `cpu`, in at most twice the sort-based path's time; a long tile under one opaque shape draws only what is above it, by the skipped-key counter; 2^20 equal segments in one slot and a split shape equal `cpu`; idle dispatches under 1% of any pan | 10 | t4 |
 | t7 | Images, renders into images, the shared colour source | image and effect suites under both paths; composite's hash as r4 left it | 10 | t3 |
 | t8 | Two frames in flight, release order, images from outside, typing's copies | timeline and release suites under both paths | 10 | t4 |
-| t9 | Demo, retention layer, harness sides, markers, Q5's fixes, capacities of the added rows | demo suites under both paths; 0 pixels differ over the bench views | 10 | t5 |
+| t9 | Demo, retention layer, harness sides, markers, Q5's fixes with the steady pan's row, capacities of the added rows | demo suites under both paths; 0 pixels differ over the bench views | 10 | t5 |
 | t10 | Full check under both paths | 0 failures outside the named list | 90 | t6 to t9 |
 | c1 | The comparison, its repeat, the report | every row of section 8; the rule applied | 300 | t10 |
 
-- **At the same time, in worktrees of their own:** r3, r4 and t1; then t4, t6 and t7; then t5 and t8.
+- **At the same time, in worktrees of their own:** r3, r4 and t1; then t4 and t7; then t5, t6 and t8.
   Kernels are in three files (raster, frame, long lists) so that steps do not meet. Gates are one at
   a time.
 - **Landing.** `spinext` takes a commit only after a full check (37 to 51 minutes lately). t2 to t9
-  land in two batches, after t4 and after t8, each with a full check under both paths: about 150
-  minutes more. In all: 100 for the rule, 95 for the steps' own runs, 240 for three full checks, 300
-  for the comparison: 735 minutes.
+  land in two batches, after t4 and after t8, each with a full check under both paths, about 150
+  minutes more; t9 lands with t10's full check. In all: 100 for the rule, 95 for the steps' own
+  runs, 240 for three full checks, 300 for the comparison: 735 minutes.
 - **Stops.** r2: a golden outside check 4. r3: `simd` above 1.15 of today's on any of the study's five
   sets, twice (rough run: 1.06 to 1.12). r4: a sort-based `frame_wall` row above 1.03 of today's,
   twice (emit is under 10% of a flush [M]). t5: a capacity over its computed ratio by more than 0.02.
@@ -376,5 +398,3 @@ time under the lock [I], the step's own runs; full checks are counted below.
 
 - **OQ-93 — Per-tile's first frames:** what pool growth costs in time, and whether a first size taken
   from the scene avoids it.
-- **OQ-94 — Very long tiles:** whether the one-dispatch placing of section 6 needs merge passes, and
-  at what depth.
