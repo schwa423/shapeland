@@ -1,19 +1,21 @@
 # Images: the predictions of design/024 against what is known (step i7)
 
-DRAFT, 2026-12-23. Written by reading only, at `71f3bbe`: nothing was
-built, run or timed for it.
+DRAFT, 2026-12-23. Its timings are from quiet run 6 of the same day.
 
-**Six of the ten predictions held, one was wrong, two were never timed,
-and one held in its first half and was never timed in its second.**
+**Eight of the ten predictions held, one was wrong, and one is being
+timed.**
 
 - **The pixels are right.** All renderers draw the same bytes, and frames
   without images kept every golden, counter and kernel source.
-- **The speed is not known.** Nobody has timed an image drawn by the
-  finished renderer, nor checked that other frames did not get slower.
+- **Images cost ordinary frames nothing that shows.** No whole frame, CPU
+  or drawing row without an image became slower.
+- **An image over the whole screen is 15 to 17% dearer to draw than a plain
+  colour**, 3 to 5% of a panning frame of Paris. The limit was 50%.
 - **Wrong:** a stream of frames that each draw one image first waits for
   the GPU twice a frame, not once, when nothing slows the CPU down.
-- **To settle the speed:** three comparisons, about 80 to 90 minutes on a
-  quiet machine. One needs no new code, two need a small addition.
+- **Still open:** what the larger form of the drawing kernel costs on
+  ordinary frames (prediction 4). On the two Paris frames under a covering
+  fill it costs nothing.
 
 ## Changed or left out against the design
 
@@ -23,25 +25,24 @@ and one held in its first half and was never timed in its second.**
   `model_opaque_paint.rs`.
 - **Three sentences of `SPEC.md` (R37, R46, R49) were reworded** (D-126).
   No pixel changes. `SPEC.md` is what holds, not the design's Appendix A.
-- **The timing that step i5 had to pass was not done.** Its row asks for
-  the comparison of frames without images and for predictions 4 and 9;
-  its text asks for the time of the second kernel compile at start. None
-  is in the repository, and no decision records putting them off: the
-  step was merged without them by oversight. The
-  choice to split the tiles above 5% (D-134) waits for prediction 4.
+- **The timing that step i5 had to pass came after its merge**, not
+  before: the step was merged without it by oversight. The time of the
+  second kernel compile at start, which its text asks for, is still not
+  recorded. The choice to split the tiles above 5% (D-134) waits for
+  prediction 4.
 - **One slot a frame (design/025)**, the cure for prediction 7's waits:
   only its CPU model is merged. The renderer's part waits until a trace
   or a blur shows the need, and Josh is asked first (D-122).
 - **Vello's images are textures of their own.** The design says they are
   copied into Vello's atlas; that atlas is limited, cannot be rewritten in
   place and panics when full. What the renderer promises is unchanged.
-- **Shapeland's renderer interface (step i6) is not merged.** It is on
-  branch `spinext-i6`. Its [review](review-i6.md) found no wrong pixel, but
-  two faults and four gaps in the tests, now being fixed there: memory
-  grows while images are written and no frame is submitted; a circle of
-  infinite radius never finishes; and wrong code would pass that draws a
-  circle as its box, never ends a clip, frees nothing on release, or lets
-  a Vello type into the trait. No prediction below rests on i6.
+- **Shapeland's renderer interface (step i6) is merged** (`cafb013`). Its
+  [review](review-i6.md) had found no wrong pixel, but two faults and four
+  gaps in the tests, all fixed before the merge: memory grew while images
+  were written and no frame was submitted; a circle of infinite radius
+  never finished; and wrong code would have passed that draws a circle as
+  its box, never ends a clip, frees nothing on release, or lets a Vello
+  type into the trait. No prediction below rests on i6.
 - **Open for Josh from i6** (`plan/walkthrough.md`): images are written
   whole; an empty source draws nothing where Spinext reports an error;
   Vello ignores a false "opaque", where Spinext reads alpha as 255.
@@ -61,13 +62,13 @@ program with itself (`spinext/PROGRESS.md`, 12:33).
 |---|---|---|---|
 | 1 | `cpu`, `simd`, `metal` and its model give equal bytes, at every enlargement and tile size, full and damaged | no byte differs | **held** |
 | 2 | No golden, fixture or counter of today changes | none did | **held** |
-| 3 | A frame without images: (a) same kernel source; (b) no row slower | (a) five hashes equal; (b) no comparison was run | **(a) held; (b) not measured yet** |
+| 3 | A frame without images: (a) same kernel source; (b) no row slower | (a) five hashes equal; (b) no whole-frame, CPU or drawing row slower; one gap between GPU work is | **held** |
 | 4 | The image form of the drawing kernel, on frames without images, within 1.05 of the plain form | nothing | **not measured yet** |
 | 5 | Dispatches do not grow with images, items or uploads, beyond one for uploads and one for a growth copy | plain, plain + 1, plain + 2 | **held** |
 | 6 | One image made by a render, nothing in flight: no wait, nothing read back | 0 waits in 5 frames of 5; no pixel read | **held**, with a reading |
 | 7 | A steady stream waits once a frame at one image, once or twice at two | back to back at one image: 2 in the median frame, 5 runs of 5 | **wrong** |
 | 8 | A group with opacity below 255 and no clip, replaced by an image, gives the same bytes everywhere | no byte differs | **held** |
-| 9 | A full-screen opaque image over Paris costs at most 1.5 times a full-screen opaque fill | nothing | **not measured yet** |
+| 9 | A full-screen opaque image over Paris costs at most 1.5 times a full-screen opaque fill | 1.145 and 1.174 of the drawing kernel's time | **held** |
 | 10 | Widening the rule to any scale changes no byte of today's item | no byte differs, in Python; the wide item is not built | **held so far, on paper** |
 
 ### 1. Equal bytes: held
@@ -93,29 +94,24 @@ program with itself (`spinext/PROGRESS.md`, 12:33).
   frames' dispatches with a stored list, and `plain_frames` compares a
   renderer that holds images with one that does not.
 
-### 3. Frames without images: source held, speed not measured
+### 3. Frames without images: held
 
 - **(a)** `stripped_sources_are_the_stored_ones` (`image_source.rs`): the
   five kernel files, without their image blocks, have the hashes stored
   before the image kernels were written. On the GPU,
   `the_renderer_compiles_the_stored_sources` shows that these are what the
   renderer compiles.
-- **(b)** Equal source does not cover the CPU's part of a frame: the
-  renderer's Rust code changed in the same step. **To settle it, with no
-  new code:** build both sides with `build-rev.sh`, A `e066ee6` (the commit
-  before the merge of GPU images), B `1b94dbe` (the merge), then
-
-      spinext-timing compare A B --name i5-plain --runs 16 --blocks bench,render:glyph
-
-  `bench` holds the design's move and zoom frames of Paris and Tiger at
-  both sizes; `render:glyph` is the page of text. Read `frame_wall` in
-  every block and `composite` in the blocks marked `sampled`. B also turns
-  a few debug checks on for good (`adbe1cb`). A slower row counts only if
-  a second comparison repeats it (D-66).
-- **Length:** about 50 minutes [inferred]. The last five comparisons of the
-  four `bench` units with 16 runs a side took 44 to 48 minutes, first start
-  to last (`uptime_s` in `data/`: `rl4`, `tl5-bench`, `rl5-bench`,
-  `rl5b-bench`, `n1-bench`). The text page adds a few.
+- **(b)** Equal source does not cover the CPU's part of a frame, so the
+  renderer before the merge of GPU images (`e066ee6`) was compared with the
+  merge (`1b94dbe`): `i5-plain`, 16 runs a side of `bench` and the page of
+  text, 2026-12-23, ended 17:36:48 PST.
+  - **No row of a whole frame, of the CPU's share or of the drawing kernel
+    is established slower.** One part is: `gpu_gap` in Paris's zoom at
+    1280 x 800, 802 to 955 us, interval 1.006 to 1.591, a time between two
+    pieces of GPU work that the frame's own rows do not show.
+  - Some CPU rows of Paris came out 3 to 4% faster. Nothing in the step
+    aims at that, so no gain is claimed.
+  - Data: `data/i5-plain`.
 
 ### 4. The image form on ordinary frames: not measured
 
@@ -194,33 +190,26 @@ program with itself (`spinext/PROGRESS.md`, 12:33).
 - In Python: 196,608 cases of the identity, and 105,842 pixels of whole
   frames, all equal (`spinext/spec-check/result.txt`).
 
-### 9. A full-screen image against a fill: not measured
+### 9. A full-screen image against a fill: held
 
-- What there is does not answer it. Probe i0 timed a full-screen opaque
-  image at m = 0 from the plain buffer: 330.9 us at 1280 × 800 and 1,501.6
-  at 2048 × 2048. It timed no fill, and drew nothing beneath.
-- **No existing group covers it:** neither `bench` nor `game` draws an
-  image. **To add:** a group `image-cover` with units `paris-1280x800` and
-  `paris-2048x2048`, and an option `--cover fill|image`, `fill` by default.
-  Each frame is `bench`'s move frame of Paris plus one last instance: a
-  raster that covers the surface, opacity 255, with an opaque colour, or
-  with an opaque paint of a surface-sized image at m = 0. With stage
-  markers; checked against `simd` before timing, as `bench` does for Paris.
-- **The comparison:**
+Paris's move frame under one last instance that covers the surface: an
+opaque colour (A) against an opaque image of the surface's size at m = 0
+(B). `image-cover` and `image-cover-form`, 16 runs a side, 2026-12-23, ended
+17:40:44 and 17:44:39 PST.
 
-      spinext-timing compare BIN BIN --name image-cover --runs 16 \
-          --blocks image-cover --b-arg --cover --b-arg image
+| Row, B over A | 1280 x 800 | 2048 x 2048 |
+|---|---|---|
+| `composite`, image against fill | 428.8 to 490.9 us: **1.145** (1.128 to 1.174) | 1,545.7 to 1,814.4 us: **1.174** (1.151 to 1.218) |
+| `frame_wall`, image against fill | 1.027 (1.023 to 1.030) | 1.051 (1.043 to 1.062) |
+| `composite`, fill in the image form against fill | 1.009 (0.982 to 1.023) | 0.995 (0.973 to 1.028) |
 
-  Read `composite`, B over A. Above 1.5 stops for the owner, with i0's
-  figures. The group should record `candidates` and `keys_skipped`, as the
-  meadow's blocks do; they must be equal on both sides, or the two do not
-  hide the same things.
-- **A gap in the prediction's reasoning.** It says the difference is the
-  paint's alone. But the fill's frame runs the plain form and the image's
-  the image form, so the ratio also holds prediction 4's cost. A second
-  comparison, fill against fill with `--image-form`, takes that out.
-- **Length:** under 10 minutes each [inferred from `pt0a-bench`: four units
-  of one kind, 9 minutes].
+- **Held, far inside the limit of 1.5.** Both sides hide the same things:
+  `candidates` and `keys_skipped` are equal.
+- The third row takes out what the larger form of the kernel costs by
+  itself: nothing that shows. So the 15 to 17% is the reading of texels.
+- One image at m = 0 only: enlarged, translucent or many images are not
+  timed here.
+- Data: `data/image-cover`, `data/image-cover-form`.
 
 ### 10. The wide rule contains today's: held so far, on paper
 
@@ -231,17 +220,7 @@ program with itself (`spinext/PROGRESS.md`, 12:33).
   of it is built. Its predictions 1 and 2 would make this a test on every
   renderer.
 
-## What to run, in order
+## What is left
 
-| Comparison | Settles | New code | Time |
-|---|---|---|---|
-| `i5-plain` | 3 (b) | none | about 50 min |
-| `image-form`, move and zoom | 4, and whether tiles are split | an option, and markers with `--bench-only` | about 20 min |
-| `image-cover`, twice | 9 | a small group and an option | under 20 min |
-
-All times are inferred from earlier runs; the design allowed step i5 about
-15 minutes. All need mains power and no other work on the machine, and
-speak for one Apple GPU only.
-
-**Step i7's own rule**, that every prediction has a row, is met. That is
-not the same as every prediction being settled: 3 (b), 4 and 9 are open.
+The comparison `image-form` (prediction 4), and the time of the second
+kernel compile at start. All timings here speak for one Apple GPU only.

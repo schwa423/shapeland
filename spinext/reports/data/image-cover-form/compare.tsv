@@ -1,0 +1,79 @@
+# : spinext-timing compare: one row per block row present in both builds (design/009, A/B); A is the reference, ratios are B over A
+# units: medians and quartiles of run medians in the row's unit (microseconds; rows named *_share or *_ratio are fractions)
+# verdict: the first that applies of: probe on the calibration probes' rows (probe_*), which measure the machine, not the build; paced on the rows of paced blocks (a block with the runs.tsv item {block}::period_ns), reported and not judged (D-44); not enough runs when a build has fewer than established_min_runs runs; near zero when the median of run medians is under near_zero_floor_us in either build or is not positive (rows named *_share or *_ratio, fractions: only when not positive), its ratio meaningless (D-45); drift when a probe row of the block meets the rule below (the machine, not the build, differed over the block; the remedy is more runs; D-45); else established when the rule holds, not established when not. The rule: both builds have at least established_min_runs runs, the bootstrap interval of the ratio of medians of run medians excludes 1 and the ratio is outside established_band_lo to established_band_hi. Only established and not established are judgements
+# interval_hi_over_lo: ci_hi over ci_lo, - where there is no interval or ci_lo is not above 0: roughly the smallest ratio the comparison could have told from 1 on the row
+# slow_reference: build A's median of run medians: a run of either build is slow when its run median is above slow_row_threshold times it
+# fisher: one-sided Fisher exact p of the slow runs: fisher_p_b_slower that B is slow more often than A, fisher_p_a_slower the reverse
+# paced: rows of paced blocks (the runs.tsv item {block}::period_ns): missed_frames_* the upper median over runs of the block's missed frames, e_start_share_* the share of samples started on an E core
+# a_runs: 16
+# a_build: 7327b3a9d9e6e95a6550857c34c489f6ddc0f599
+# a_binary_sha256: 199886e90130ab1a512db3e8275c45b804722d19d7ff91aee0edb6865605fa39
+# a_profile: v1
+# a_params: size 1280x800 tile 16 period_ns 8333333 samples 31 paced_frames 241 warmup 120 probe_every 30 probe_factor 1 cover fill
+# a_flags: command-line
+# b_runs: 16
+# b_build: 7327b3a9d9e6e95a6550857c34c489f6ddc0f599
+# b_binary_sha256: 199886e90130ab1a512db3e8275c45b804722d19d7ff91aee0edb6865605fa39
+# b_profile: v1
+# b_params: size 1280x800 tile 16 period_ns 8333333 samples 31 paced_frames 241 warmup 120 probe_every 30 probe_factor 1 cover fill-image-form
+# b_flags: command-line
+# slow_row_threshold: 1.25
+# slow_chain_threshold: 1.4
+# established_min_runs: 16
+# established_confidence: 0.95
+# established_resamples: 10000
+# established_seed: 1
+# established_band_lo: 0.98
+# established_band_hi: 1.02
+# near_zero_floor_us: 1
+# a_samples_sha256: f6d1e8d9f15f4b108d7f7724f8c7ec21c537ab70f9e33a84d43516436626ccb5
+# a_samples_bytes: 3304454
+# b_samples_sha256: 34a857c3e23f56bce179caf8a8158fc160c03c39dd3b33957508b1258dd053f8
+# b_samples_bytes: 3305149
+block	row	runs_a	runs_b	median_a	q1_a	q3_a	median_b	q1_b	q3_b	ratio	ci_lo	ci_hi	interval_hi_over_lo	verdict	slow_share_a	slow_share_b	fisher_p_b_slower	fisher_p_a_slower	missed_frames_a	missed_frames_b	e_start_share_a	e_start_share_b
+image-cover/paris-1280x800/move; covered; metal in place; b2b warm; sampled	gpu_cb	16	16	1394.7505503892899	1388.7919485569	1412.4996960163116	1402.7087017893791	1391.2087306380272	1417.5418764352798	1.0057057883202614	0.9907458360240112	1.0148462950164219	1.0243255718228692	not established	0	0	1	1	-	-	-	-
+image-cover/paris-1280x800/move; covered; metal in place; b2b warm; sampled	place	16	16	737.959	731.875	741.583	742.584	737.958	747.583	1.006267285851924	0.997579346274988	1.017973390045906	1.0204435304791246	not established	0	0	1	1	-	-	-	-
+image-cover/paris-1280x800/move; covered; metal in place; b2b warm; sampled	sort	16	16	179.708	178.375	181	179.166	178.5	180.334	0.9969839962606005	0.9891598615916956	1.0084033613445378	1.019454388011536	not established	0	0	1	1	-	-	-	-
+image-cover/paris-1280x800/move; covered; metal in place; b2b warm; sampled	segment	16	16	39.041	38.166	39.416	38.916	38.75	39.792	0.9967982377500576	0.9862456461495437	1.0224837474625486	1.0367434841963399	not established	0	0	1	1	-	-	-	-
+image-cover/paris-1280x800/move; covered; metal in place; b2b warm; sampled	composite	16	16	421.125	416.875	429.292	424.833	418.583	432.375	1.0088049866429207	0.9817513487323315	1.023287556221889	1.042308276472643	not established	0	0	1	1	-	-	-	-
+image-cover/paris-1280x800/move; covered; metal in place; b2b warm; sampled	span	16	16	1394.75	1388.792	1412.5	1402.667	1391.167	1417.542	1.0056762860727728	0.9907454075864878	1.0148768749654262	1.0243568803793137	not established	0	0	1	1	-	-	-	-
+image-cover/paris-1280x800/move; covered; metal in place; b2b warm; sampled	cb_outside_span	16	16	-0.000034689903259277344	-0.00016844701758600422	0.00010716915130615234	0.00003093910208917805	-0.00009399652481079102	0.00016248226165771484	-0.8918762862477515	-90.43609104992093	141.10507904912322	-	near zero	0.5	0.5625	0.499999999999999	0.7602561198178482	-	-	-	-
+image-cover/paris-1280x800/move; covered; metal in place; b2b warm; sampled	tick_ratio	16	16	1.0000000406401266	0.9999999453556356	1.0000001375221879	0.9999999789727303	0.9999999068488916	1.0000001418027724	0.9999999383326063	0.9999998344652161	1.0000000859616103	1.0000002514964357	not established	0	0	1	1	-	-	-	-
+image-cover/paris-1280x800/move; covered; metal in place; b2b warm; sampled	frame_wall	16	16	2840.75	2832.542	2858	2847.875	2830.833	2863.75	1.0025081404558656	0.9957019731691514	1.0086585255464016	1.0130124803670033	not established	0	0	1	1	-	-	-	-
+image-cover/paris-1280x800/move; covered; metal in place; b2b warm; sampled	frame_cpu	16	16	1216.75	1214.625	1217.792	1218.5	1215.542	1219.834	1.0014382576535854	0.9987675035043984	1.0033947124781402	1.004632919030211	not established	0	0	1	1	-	-	-	-
+image-cover/paris-1280x800/move; covered; metal in place; b2b warm; sampled	prepare_wall	16	16	112.875	112.126	113.66600000000001	113.208	112.459	114.542	1.0029501661129567	0.9948426248650944	1.0147685492801772	1.0200292226298455	not established	0	0	1	1	-	-	-	-
+image-cover/paris-1280x800/move; covered; metal in place; b2b warm; sampled	early_cpu	16	16	0	0	0	0	0	0	-	-	-	-	near zero	0	0	1	1	-	-	-	-
+image-cover/paris-1280x800/move; covered; metal in place; b2b warm; sampled	gpu_flush	16	16	0	0	0	0	0	0	-	-	-	-	near zero	0	0	1	1	-	-	-	-
+image-cover/paris-1280x800/move; covered; metal in place; b2b warm; sampled	gpu_frame	16	16	1394.7505503892899	1388.7919485569	1412.4996960163116	1402.7087017893791	1391.2087306380272	1417.5418764352798	1.0057057883202614	0.9907458360240112	1.0148462950164219	1.0243255718228692	not established	0	0	1	1	-	-	-	-
+image-cover/paris-1280x800/move; covered; metal in place; b2b warm; sampled	early_bubble	16	16	0	0	0	0	0	0	-	-	-	-	near zero	0	0	1	1	-	-	-	-
+image-cover/paris-1280x800/move; covered; metal in place; b2b warm; sampled	early_window	16	16	0	0	0	0	0	0	-	-	-	-	near zero	0	0	1	1	-	-	-	-
+image-cover/paris-1280x800/move; covered; metal in place; b2b warm; sampled	gpu_gap	16	16	0	0	0	0	0	0	-	-	-	-	near zero	0	0	1	1	-	-	-	-
+image-cover/paris-1280x800/move; covered; metal in place; b2b warm; sampled	probe_before_cpu_loop_us	16	16	95.958	93.166	95.959	96	93.167	99	1.0004376914900268	0.9709143583651181	1.0316906178680478	1.062596931417585	probe	0	0	1	1	-	-	-	-
+image-cover/paris-1280x800/move; covered; metal in place; b2b warm; sampled	probe_before_gpu_us	16	16	339.374877512455	338.7080505490303	356.5829247236252	343.0834040045738	338.99955451488495	423.0411723256111	1.0109275221527931	0.9876167374824317	1.2450033986756128	1.2606139116772104	probe	0.0625	0.1875	0.2997775305895452	0.9493882091212512	-	-	-	-
+image-cover/paris-1280x800/move; covered; metal in place; b2b warm; sampled	probe_before_wall_us	16	16	1820.291	730.125	1931.75	1893.416	723.833	1980.083	1.0401721482993653	0.39699258099776724	2.617929806539976	6.59440486258029	probe	0	0	1	1	-	-	-	-
+image-cover/paris-1280x800/move; covered; metal in place; b2b warm; sampled	probe_after_cpu_loop_us	16	16	93.959	93.958	94	94	94	94.041	1.0004363605402355	1	1.000872721080471	1.000872721080471	probe	0	0	1	1	-	-	-	-
+image-cover/paris-1280x800/move; covered; metal in place; b2b warm; sampled	probe_after_gpu_us	16	16	254.8331394791603	254.75025177001953	254.99984622001648	254.9169585108757	254.7912299633026	254.99984622001648	1.0003289173138419	0.9996747908064457	1.0008187733021419	1.0011443546503491	probe	0	0	1	1	-	-	-	-
+image-cover/paris-1280x800/move; covered; metal in place; b2b warm; sampled	probe_after_wall_us	16	16	603.833	593.583	621.791	604.541	591.833	623.166	1.0011725096177255	0.9672391862673272	1.0320171305642456	1.0669720015655104	probe	0	0	1	1	-	-	-	-
+image-cover/paris-2048x2048/move; covered; metal in place; b2b warm; sampled	gpu_cb	16	16	3720.7910791039467	3692.416474223137	3738.4172901511192	3732.91689902544	3699.54202324152	3749.3743002414703	1.0032589359799298	0.9910499748194018	1.0109685418979788	1.0200984487005378	not established	0	0	1	1	-	-	-	-
+image-cover/paris-2048x2048/move; covered; metal in place; b2b warm; sampled	place	16	16	1885.25	1877.125	1888.583	1882.042	1876.375	1889.791	0.9982983689165893	0.9950795710313783	1.0032581225660495	1.0082189925034781	not established	0	0	1	1	-	-	-	-
+image-cover/paris-2048x2048/move; covered; metal in place; b2b warm; sampled	sort	16	16	247.125	244.583	248.25	246.459	245.458	249.167	0.9973050075872534	0.9897517355931656	1.0115242603165309	1.0219979656921914	not established	0	0	1	1	-	-	-	-
+image-cover/paris-2048x2048/move; covered; metal in place; b2b warm; sampled	segment	16	16	45.833	45.208	46.417	45.791	45.167	46.709	0.999083629699125	0.9810937972115508	1.0279329608938548	1.0477417794459913	not established	0	0	1	1	-	-	-	-
+image-cover/paris-2048x2048/move; covered; metal in place; b2b warm; sampled	composite	16	16	1534.042	1490.333	1551.416	1526.083	1500.375	1565.667	0.9948117457018779	0.9727133148040242	1.0284347536617844	1.0572845441814338	not established	0	0	1	1	-	-	-	-
+image-cover/paris-2048x2048/move; covered; metal in place; b2b warm; sampled	span	16	16	3720.833	3692.417	3738.417	3732.958	3699.583	3749.334	1.003258678903353	0.9910501838922593	1.0109795291268566	1.0201093199502034	not established	0	0	1	1	-	-	-	-
+image-cover/paris-2048x2048/move; covered; metal in place; b2b warm; sampled	cb_outside_span	16	16	0.00004071426383234211	-0.00016355514526367188	0.00009680223456598469	-0.00009131860724664875	-0.00017148685446954914	0.00006573963173650554	-2.2429143659011257	-52.412102528107475	4.32216318874903	-	near zero	0.4375	0.25	0.9324740855378724	0.228896841901629	-	-	-	-
+image-cover/paris-2048x2048/move; covered; metal in place; b2b warm; sampled	tick_ratio	16	16	0.9999999993737025	0.9999999757979556	1.0000000602198658	1.0000000287746569	0.9999999974897481	1.0000000495544217	1.0000000294009543	0.9999999714812485	1.000000061127326	1.0000000896460801	not established	0	0	1	1	-	-	-	-
+image-cover/paris-2048x2048/move; covered; metal in place; b2b warm; sampled	frame_wall	16	16	5229.125	5205.625	5244.083	5234.2919999999995	5214.125	5262.375	1.0009881194272463	0.9956439081391742	1.0086977426505772	1.0131109470009214	not established	0	0	1	1	-	-	-	-
+image-cover/paris-2048x2048/move; covered; metal in place; b2b warm; sampled	frame_cpu	16	16	1273.459	1271.292	1277.583	1274.334	1271.542	1279.75	1.0006871049637247	0.9967025173866196	1.0037341534320408	1.007054899453709	not established	0	0	1	1	-	-	-	-
+image-cover/paris-2048x2048/move; covered; metal in place; b2b warm; sampled	prepare_wall	16	16	116	113.459	118.83300000000001	118.25	113.375	119.417	1.019396551724138	0.9734502745058046	1.0502168615341305	1.0788603065187878	not established	0	0	1	1	-	-	-	-
+image-cover/paris-2048x2048/move; covered; metal in place; b2b warm; sampled	early_cpu	16	16	0	0	0	0	0	0	-	-	-	-	near zero	0	0	1	1	-	-	-	-
+image-cover/paris-2048x2048/move; covered; metal in place; b2b warm; sampled	gpu_flush	16	16	0	0	0	0	0	0	-	-	-	-	near zero	0	0	1	1	-	-	-	-
+image-cover/paris-2048x2048/move; covered; metal in place; b2b warm; sampled	gpu_frame	16	16	3720.7910791039467	3692.416474223137	3738.4172901511192	3732.91689902544	3699.54202324152	3749.3743002414703	1.0032589359799298	0.9910499748194018	1.0109685418979788	1.0200984487005378	not established	0	0	1	1	-	-	-	-
+image-cover/paris-2048x2048/move; covered; metal in place; b2b warm; sampled	early_bubble	16	16	0	0	0	0	0	0	-	-	-	-	near zero	0	0	1	1	-	-	-	-
+image-cover/paris-2048x2048/move; covered; metal in place; b2b warm; sampled	early_window	16	16	0	0	0	0	0	0	-	-	-	-	near zero	0	0	1	1	-	-	-	-
+image-cover/paris-2048x2048/move; covered; metal in place; b2b warm; sampled	gpu_gap	16	16	0	0	0	0	0	0	-	-	-	-	near zero	0	0	1	1	-	-	-	-
+image-cover/paris-2048x2048/move; covered; metal in place; b2b warm; sampled	probe_before_cpu_loop_us	16	16	98.958	93.25	99.041	96	93.292	96.083	0.9701085308918935	0.9427433860829847	1.029490616621984	1.092015740252951	probe	0	0	1	1	-	-	-	-
+image-cover/paris-2048x2048/move; covered; metal in place; b2b warm; sampled	probe_before_gpu_us	16	16	255.79240173101425	255.25037199258804	259.12560522556305	255.75049221515656	255.25037199258804	259.2084929347038	0.9998361580892392	0.9853636965025311	1.0148537068591215	1.0299280463256997	probe	0	0.125	0.24193548387096933	1	-	-	-	-
+image-cover/paris-2048x2048/move; covered; metal in place; b2b warm; sampled	probe_before_wall_us	16	16	1820.625	696.083	1851.583	1758.833	690.541	1848.75	0.9660600068657742	0.3781841786801719	2.558948045260172	6.766406924241691	probe	0	0	1	1	-	-	-	-
+image-cover/paris-2048x2048/move; covered; metal in place; b2b warm; sampled	probe_after_cpu_loop_us	16	16	94	93.958	94	94	93.958	94	1	0.9995531914893617	1.0004470082377233	1.000894216291811	probe	0	0	1	1	-	-	-	-
+image-cover/paris-2048x2048/move; covered; metal in place; b2b warm; sampled	probe_after_gpu_us	16	16	254.875048995018	254.7912299633026	254.9169585108757	254.8331394791603	254.8331394791603	254.875048995018	0.9998355683852815	0.9996748430843874	1.0003253149889795	1.0006506834788251	probe	0	0	1	1	-	-	-	-
+image-cover/paris-2048x2048/move; covered; metal in place; b2b warm; sampled	probe_after_wall_us	16	16	613.458	608	626.458	607.166	600.291	621.583	0.9897433891154734	0.9637971692441858	1.004308576118178	1.0420331249839232	probe	0	0	1	1	-	-	-	-
