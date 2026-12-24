@@ -2304,3 +2304,15 @@ panel where the glass falls back.
   A scene with an infinite or undefined number is refused, and the error names
   the item and the reason. The class of such refusals is documented, with the
   two gaps, in `crates/render`.
+
+## D-161 — An image's use is stated by the caller, later; shadows and blur as built (2026-12-24)
+
+- **Images (OQ-102):** the caller will say whether an image is fixed or
+  changeable, and the renderer picks the place. Built when something draws
+  many small images; until then every image is changeable, and each Vello
+  image is a texture of its own. Every renderer that draws images cuts them
+  to a shape.
+- **Soft shadows:** the CPU form and the GPU form both stay.
+- **Blur:** the first pass is counted at its real size; its working memory
+  counts towards the effects' memory limit; its strength is held to 1% on
+  average and 2% at any edge.
