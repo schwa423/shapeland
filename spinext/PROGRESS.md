@@ -1249,3 +1249,4 @@ them are in the log below (search for "S2").
 - 2026-12-23 22:37 PST: Demo motions for the blurred panel written, uncompiled (`steps/e7d.md`). Tests for the backdrop blur (design/022 e8) being written, its limit left open until the judged figures (`steps/e8-t.md`).
 - 2026-12-23 22:49 PST: Tests and interface for the backdrop blur written, uncompiled; its builder writes against them (`steps/e8.md`).
 - 2026-12-23 22:59 PST: Backdrop blur's code written, uncompiled; no new kernel. A reviewer reads it with the demo motions.
+- 2026-12-23 23:08 PST: Review of the backdrop blur and the demo motions: no stale picture found; four small fixes and one joined tree before the first compile (`steps/e8.md`, round two).
