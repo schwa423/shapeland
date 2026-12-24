@@ -176,6 +176,7 @@ fn compare_cmd(args: &[String]) -> ExitCode {
     let (written, result) = match &cmd {
         CompareCmd::Run(a) => (a.out.join("compare.tsv"), compare::execute(a)),
         CompareCmd::Summarize(d) | CompareCmd::Rejudge(d) => {
+            let first = !d.join("compare.tsv").exists();
             match compare::check_samples(d) {
                 Ok(line) => println!("compare: {line}"),
                 Err(e) => {
@@ -183,9 +184,22 @@ fn compare_cmd(args: &[String]) -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             }
-            match &cmd {
-                CompareCmd::Rejudge(_) => (d.join(compare::REJUDGED), compare::rejudge_dir(d)),
-                _ => (d.join("compare.tsv"), compare::summarize_dir(d)),
+            if matches!(cmd, CompareCmd::Rejudge(_)) {
+                println!(
+                    "compare: of a comparison started before D-166 (2026-12-24 15:22 PST) the \
+                     verdicts of compare.tsv count, and those written now are for information"
+                );
+                (d.join(compare::REJUDGED), compare::rejudge_dir(d))
+            } else {
+                // A stopped comparison's first table: nothing else tells the
+                // reader that the rule may be younger than the runs.
+                if first {
+                    println!(
+                        "compare: judged by the rule of D-166 (2026-12-24 15:22 PST); of a \
+                         comparison started before it the verdicts in the column verdict_d45 count"
+                    );
+                }
+                (d.join("compare.tsv"), compare::summarize_dir(d))
             }
         }
         CompareCmd::Export { dir, dest } => {

@@ -19,7 +19,7 @@ use std::process::Command;
 
 use spinext_timing::compare::{
     BuildData, CompareCmd, CompareFile, CompareRecord, REJUDGED, ROW_CLOCKS, Verdict, compare_file,
-    parse_compare_args, rejudge_dir, report_lines, summarize_dir,
+    export, parse_compare_args, rejudge_dir, report_lines, summarize_dir,
 };
 use spinext_timing::tsv::{RunRecord, RunsFile, SampleRecord, SamplesFile};
 
@@ -296,13 +296,84 @@ fn the_printed_section() {
     assert!(
         lines
             .iter()
-            .any(|l| l == "  b: 6 rows withheld, 5 of them meeting the rule"),
+            .any(|l| l
+                == "    withheld ratio 1.0400 [1.0400, 1.0400] widened by 0.0300  prepare_wall"),
         "{lines:?}"
     );
 
     let whole = compared(&[("b", &[CPU_MOVED, ("frame_cpu", 500.0, 550.0)])], None);
     let lines = report_lines(&whole);
     assert!(lines.iter().all(|l| !l.contains("judged by parts")));
+}
+
+/// Why each block is withheld, and what kept each wall row that meets the
+/// rule: the CPU loop, no GPU row, a GPU row of one build or of too few
+/// runs. The table keeps the third, which its rows cannot tell, so that a
+/// table read back prints the same.
+#[test]
+fn the_printed_reasons() {
+    let wall: Row = ("frame_wall", 1000.0, 1100.0);
+    let blocks: [(&str, &[Row]); 4] = [
+        ("cpu", &[CPU_MOVED, wall]),
+        ("none", &[GPU_MOVED, wall]),
+        (
+            "one",
+            &[
+                GPU_MOVED,
+                wall,
+                ("gpu_cb", 100.0, 100.0),
+                ("gpu_frame", 130.0, 130.0),
+            ],
+        ),
+        ("few", &[GPU_MOVED, wall, ("gpu_frame", 100.0, 100.0)]),
+    ];
+    let [(ra, mut sa), (rb, sb)] = builds(&blocks, Some(("few", "gpu_frame")));
+    sa.retain(|s| (s.block.as_str(), s.row.as_str()) != ("one", "gpu_frame"));
+    let file = compare_file(
+        BuildData {
+            runs: &ra,
+            samples: &sa,
+        },
+        BuildData {
+            runs: &rb,
+            samples: &sb,
+        },
+    );
+    let lines = report_lines(&file);
+    let parts = "by parts (only GPU-side probes moved)";
+    for (block, withheld, meeting, why, kept) in [
+        (
+            "cpu",
+            1,
+            1,
+            "whole block (probe_after_cpu_loop_us moved; the remedy is more runs)",
+            "",
+        ),
+        ("none", 1, 1, parts, " no bound: no GPU row a frame"),
+        ("one", 2, 1, parts, " no bound: gpu_frame in build B only"),
+        (
+            "few",
+            1,
+            1,
+            parts,
+            " no bound: gpu_frame has not enough runs",
+        ),
+    ] {
+        let head = format!(
+            "  {block}: {withheld} rows withheld, {meeting} of them meeting the rule; {why}"
+        );
+        let at = lines
+            .iter()
+            .position(|l| *l == head)
+            .unwrap_or_else(|| panic!("no line {head:?} in {lines:?}"));
+        assert!(lines[at + 1].starts_with("    probe ratio "));
+        assert_eq!(
+            lines[at + 2],
+            format!("    withheld ratio 1.1000 [1.1000, 1.1000]{kept}  frame_wall")
+        );
+    }
+    let back = CompareFile::read(text(&file).as_bytes()).unwrap();
+    assert_eq!(report_lines(&back), lines);
 }
 
 /// `table` as a binary from before D-166 wrote it: without its last column.
@@ -388,6 +459,50 @@ fn write_runs(dir: &Path) {
     }
 }
 
+/// The export takes the table judged again when there is one, and refuses
+/// when that one alone is at its destination already.
+#[test]
+fn the_export_takes_the_rejudged_table() {
+    let t = TempDir::new("export");
+    let dir = t.0.join("cmp");
+    write_runs(&dir);
+    for side in ["a", "b"] {
+        fs::write(dir.join(side).join("summary.tsv"), "summary\n").unwrap();
+    }
+    summarize_dir(&dir).unwrap();
+    let without = export(&dir, &t.0.join("without")).unwrap();
+    assert_eq!(without.len(), 5);
+    rejudge_dir(&dir).unwrap();
+    let to = t.0.join("with");
+    assert_eq!(export(&dir, &to).unwrap().len(), 6);
+    assert_eq!(
+        fs::read(to.join(REJUDGED)).unwrap(),
+        fs::read(dir.join(REJUDGED)).unwrap()
+    );
+    let taken = t.0.join("taken");
+    fs::create_dir_all(&taken).unwrap();
+    fs::write(taken.join(REJUDGED), "here\n").unwrap();
+    assert!(export(&dir, &taken).is_err());
+    assert!(!taken.join("compare.tsv").exists());
+}
+
+/// Samples that are not the ones `compare.tsv` records are not judged again:
+/// a byte appended to B's.
+#[test]
+fn other_samples_are_not_judged_again() {
+    let t = TempDir::new("differ");
+    let dir = t.0.as_path();
+    write_runs(dir);
+    summarize_dir(dir).unwrap();
+    let samples = dir.join("b").join("samples.tsv");
+    let mut bytes = fs::read(&samples).unwrap();
+    bytes.push(b'\n');
+    fs::write(&samples, bytes).unwrap();
+    let e = rejudge_dir(dir).unwrap_err();
+    assert!(e.contains("samples differ: b/samples.tsv"), "{e}");
+    assert!(!dir.join(REJUDGED).exists());
+}
+
 /// Judging a directory again: refused before the comparison has a
 /// `compare.tsv`; with one from before D-166, `--summarize` refuses and
 /// `--rejudge` writes the new file with this rule's rows, `compare.tsv` the
@@ -404,6 +519,18 @@ fn an_existing_directory_judged_again() {
     assert!(rejudge_dir(dir).unwrap_err().contains("not finished"));
     assert!(!again.exists());
 
+    // The first table, through the binary: it says which rule judged.
+    let o = Command::new(env!("CARGO_BIN_EXE_spinext-timing"))
+        .args(["compare", "--summarize"])
+        .arg(dir)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        out.contains("compare: judged by the rule of D-166"),
+        "{out}"
+    );
     let file = summarize_dir(dir).unwrap();
     let old = before_d166(&fs::read_to_string(&table).unwrap());
     fs::write(&table, &old).unwrap();
@@ -423,6 +550,7 @@ fn an_existing_directory_judged_again() {
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert!(out.starts_with("compare: samples match\n"), "{out}");
     assert!(out.contains("judged by parts"), "{out}");
+    assert!(out.contains("started before D-166"), "{out}");
     assert_eq!(fs::read_to_string(&table).unwrap(), old);
     let written = fs::read_to_string(&again).unwrap();
     let back = CompareFile::read(written.as_bytes()).unwrap();
