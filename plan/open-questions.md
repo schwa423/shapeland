@@ -1068,3 +1068,8 @@ section.
   the worst test row reaches 1.31 of today's memory at best
   (`research/spinext-per-tile-open-points.md`, section 2). Later, if the
   exception of D-140 proves to hurt.
+- **OQ-84 — Coverage in fewer bytes (per-tile).** Raised by D-140, studied in
+  `research/spinext-coverage-storage-findings.md`: keep only the 4 x 4 cells
+  of a tile that an edge can touch. Exact, perhaps a quarter to half fewer
+  bytes on Paris (not counted), no time gained on the M1 Max; it matters on a
+  phone. Later: a CPU-only count decides whether a probe is worth it.
