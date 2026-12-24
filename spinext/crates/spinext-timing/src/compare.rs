@@ -1477,15 +1477,15 @@ fn by_parts_text() -> String {
             .join(" ")
     };
     format!(
-        "D-166, amending D-45: when the probe rows of a block that meet the rule are all GPU- \
-         time or wall rows (probe_*_gpu_us, probe_*_wall_us), its GPU-time rows stay drift; its \
+        "D-166, amending D-45: when the probe rows of a block that meet the rule are all \
+         GPU-time or wall rows (probe_*_gpu_us, probe_*_wall_us), its GPU-time rows stay drift; its \
          rows of thread CPU time are judged by the rule; a wall row is established only if its \
          interval, widened on both sides by the absolute change of the medians of the block's \
          GPU time a frame (the first it has of {}) over median_a, lies wholly outside \
          established_band_lo to established_band_hi, and is drift otherwise, also when the \
          block has no such GPU row or only one build has the first of them (then named by \
-         gpu_row_in_one_build::BLOCK); a row in none of these classes stays drift. When a CPU- \
-         loop probe row meets the rule every row of the block stays drift. A slower verdict \
+         gpu_row_in_one_build::BLOCK); a row in none of these classes stays drift. When a \
+         CPU-loop probe row meets the rule every row of the block stays drift. A slower verdict \
          must repeat before a step is reverted for it (D-66). \
          Thread CPU time: {}. Wall time: {}. GPU time: {}",
         FRAME_GPU_ROWS.join(", "),
