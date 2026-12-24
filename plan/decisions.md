@@ -2163,3 +2163,21 @@ Paris's 7.6 ms deep zoom; scenes without such shapes test no box). Cutting
 long outlines with straight lines standing in stays parked (OQ-89). His
 approval includes the merge, without asking again, if a judged timing shows
 Paris's deep zoom at least 0.8 ms faster and nothing else slower.
+
+## D-151 — Per-tile rendering is adopted, with the new coverage rule (2026-12-24)
+
+"Yes, adopt per-tile." The new coverage rule (rule I of design/023) goes
+into `SPEC.md` and the reference images it changes are made anew; per-tile is
+built behind a setting; the sort-based path stays the default until one
+judged side-by-side comparison (design/023, section 5). It settles which path
+the Vulkan port follows (design/026, D-128).
+
+Josh asked whether both paths can follow the new rule once the goldens
+change: they can (design/023, section 2), so both draw the same pixels and
+share the goldens. He was told the cost only in outline before his yes (most
+images change; more memory on one Tiger row; measured on one Mac), and in
+figures after it: 292 of 729 goldens by up to 7 levels, 128 of 171 raster
+fixtures, `simd` 6 to 12% slower in a rough run, and one corpus image past its
+limit, which is asked of him separately (D-13). The build beyond the probes
+gets its own design document first (D-1), and he sees the rule text before
+any merge.
