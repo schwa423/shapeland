@@ -1107,3 +1107,20 @@ section.
   at 16 and 256 times walks at most 1.2 times what is in view. At 4,096 times
   the rule's wording leaves the verdict open (about 50 segments are in view).
   Open: whether to write the design, first step the demo's clipper.
+  Josh (2026-12-24): a made-up coastline is contrived, since a map
+  application would load tiles for its level of detail already; whether it is
+  worth it depends on the added complexity and the fixed cost for scenes that
+  do not use it, though the saving on Paris's deep zoom is not nothing. The
+  count says that saving (computed, about 1.2 of 7.6 ms) comes from dropping
+  whole small closed pieces out of view, not from cutting long outlines. So
+  the smaller candidate is a box for each closed piece of a large shape, with
+  no straight lines standing in: a closed piece wholly out of view adds
+  nothing to any pixel in view. Not designed; the fixed cost is to be stated.
+- **OQ-90 — The side-scroller with gradients.** Once gradients exist, a
+  version of the `meadow` scene that uses them, beside the plain one: for the
+  look, and because covered tiles then no longer hold one plain colour, so the
+  shortcut for those (probe `cov0`) misses them. A gradient that runs straight
+  down the screen keeps its pixels under a sideways pan; its map then has
+  A = 0 and D = 0, so comparing the map's integers would show it. That matters
+  once something downstream can redraw part of the screen (OQ on damage).
+  (Josh, 2026-12-24)
