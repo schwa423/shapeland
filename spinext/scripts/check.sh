@@ -13,8 +13,8 @@
 #
 #   fast  for the work inside a step. The crates named (at least one):
 #         fmt, clippy and android clippy of them, then their tests. The
-#         tests of a GPU crate (spinext-metal, spinext-retain,
-#         spinext-timing) run once, with Metal required, under the lock.
+#         tests of a GPU crate (spinext-effects, spinext-metal,
+#         spinext-retain, spinext-sort, spinext-timing) run once, with Metal required, under the lock.
 #         Three things are left to the full tier: the 200-repeat soak
 #         (gpu_render's two_hundred_under_api_validation_in_release);
 #         gpu_compare's compare_against_itself_with_busy_loop, which
@@ -81,7 +81,7 @@ for d in $SPINEXT_CORPUS $SPINEXT_BENCH_SCENES; do
     fi
 done
 
-GPU_CRATES=(spinext-effects spinext-metal spinext-retain spinext-timing)
+GPU_CRATES=(spinext-effects spinext-metal spinext-retain spinext-sort spinext-timing)
 ANDROID_DEFAULT=(spinext-core spinext-cpu spinext-simd spinext-effects spinext-metal spinext-retain spinext-timing spinext-trace)
 NAMED=($@)
 if [[ $TIER == fast && ${#NAMED} -eq 0 ]]; then
@@ -97,6 +97,8 @@ locked() {
     rmdir $GPU_LOCK
 }
 metal() { SPINEXT_REQUIRE_METAL=1 "$@"; }
+# Outside the lock no test may reach the GPU, whatever the caller's setting.
+no_metal() { env -u SPINEXT_REQUIRE_METAL "$@"; }
 # Optimized code with the checks of a debug build (D-123).
 checked() { CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true "$@"; }
 # Whether the renderer crate differs from what is on $CHECKED_BASE, in a
@@ -118,7 +120,7 @@ if [[ $TIER == fast ]]; then
     step clippy cargo clippy --offline $(pkgs $NAMED) --all-targets -- -D warnings
     step android cargo clippy --offline --target aarch64-linux-android $(pkgs $NAMED) --all-targets -- -D warnings
     if (( ${#CPU} )); then
-        step test cargo test --offline --release $(pkgs $CPU) ${=TESTS:-} --no-fail-fast
+        step test no_metal cargo test --offline --release $(pkgs $CPU) ${=TESTS:-} --no-fail-fast
     fi
     if [[ -n "${FEATURES:-}" && -z "${TIMING_DEFAULT:-}" ]]; then
         GPU=(${GPU:#spinext-timing})
@@ -131,7 +133,7 @@ else
     step clippy cargo clippy --offline --workspace --all-targets -- -D warnings
     step android cargo clippy --offline --target aarch64-linux-android $(pkgs $ANDROID) --all-targets -- -D warnings
     EXCLUDE=(); for c in $GPU_CRATES; do EXCLUDE+=(--exclude $c); done
-    step test cargo test --offline --release --workspace $EXCLUDE --no-fail-fast
+    step test no_metal cargo test --offline --release --workspace $EXCLUDE --no-fail-fast
     locked step gpu metal cargo test --offline --release $(pkgs $GPU_CRATES) --no-fail-fast
     if renderer_changed; then
         step build-checked checked cargo test --offline --release -p spinext-metal --no-run
