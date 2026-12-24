@@ -43,7 +43,8 @@ pub struct MetalPasses {
     halve: Retained<Pipeline>,
     blur: Retained<Pipeline>,
     shadow: Retained<Pipeline>,
-    /// Of `log.scratch_bytes` bytes, or of the least a buffer has.
+    /// Of `log.scratch_bytes` bytes, or of one texel: a kernel's argument is
+    /// at least that long, also in a pass that reads none of it.
     scratch: Retained<Buffer>,
     /// The command buffers since the last [`Self::take_times`], if they are
     /// timed.
@@ -226,7 +227,7 @@ impl MetalPasses {
             halve: pipeline(&device, &library, "effect_halve")?,
             blur: pipeline(&device, &library, "effect_blur")?,
             shadow: pipeline(&device, &library, "effect_shadow")?,
-            scratch: private_buffer(&device, 0),
+            scratch: private_buffer(&device, SCRATCH_TEXEL as usize),
             timed: None,
             device,
         })
@@ -262,7 +263,8 @@ impl MetalPasses {
     /// lives as long as that one.
     fn hold_scratch(&mut self, bytes: u64) {
         if bytes != self.log.scratch_bytes {
-            self.scratch = private_buffer(&self.device, bytes as usize);
+            let length = bytes.max(SCRATCH_TEXEL) as usize;
+            self.scratch = private_buffer(&self.device, length);
             self.log.scratch_bytes = bytes;
         }
     }
