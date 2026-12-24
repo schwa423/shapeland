@@ -312,6 +312,10 @@ pub(crate) struct Plan<'a> {
 }
 
 impl Plan<'_> {
+    pub(crate) fn node(&self) -> NodeId {
+        self.node.node
+    }
+
     /// How it is drawn: not at all if nothing of it is seen, whatever its
     /// record is told.
     pub(crate) fn shown(&self) -> Draw {
@@ -483,6 +487,7 @@ impl Blurs {
 
         let works = self.advance(&mut plans);
         let made = self.make_all(on, &plans, &works, decisions);
+        on.end_node();
         // One blur after the other uses the scratch.
         let effects = plans.iter().filter(|p| p.is_drawn());
         let scratch = effects.map(|p| p.scratch()).max().unwrap_or(0);
@@ -739,7 +744,7 @@ impl Blurs {
         let mut remade = Vec::new();
         for (i, work) in works.iter().enumerate().rev() {
             if plans[i].is_drawn() {
-                on.start_node(plans[i].node.node, false, decisions);
+                on.start_node(plans[i].node(), false, decisions);
                 remade.push(self.make(on, plans, i, work, None)?);
             }
         }

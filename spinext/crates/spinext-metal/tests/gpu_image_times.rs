@@ -52,10 +52,12 @@ fn no_time_and_no_wait_while_it_runs() {
     run_in_child("image_times/no_time_and_no_wait_while_it_runs", TIMEOUT);
 }
 
-/// A render without a damaged tile took no time, and says so at once.
+/// A render without a damaged tile took no time. It says so at once, also
+/// while a render before it still runs: it has nothing to wait for.
 ///
-/// Catches: a render that never has a time, for which its frame would stay
-/// pending.
+/// Catches: `None` for ever, which would leave a frame's cost pending; the
+/// time of the last command buffer; an answer that waits for the renders
+/// before it.
 #[test]
 fn nothing_to_render_took_no_time() {
     run_in_child("image_times/nothing_to_render_took_no_time", TIMEOUT);
@@ -123,8 +125,14 @@ mod cases {
         let all = [Rect::of_surface(SIZE)];
         let tokens = [&long, &short].map(|frame| render(&mut r, frame, &all, image));
         tokens.iter().for_each(ImageRender::wait);
-        let times: Vec<f64> = tokens.iter().map(|t| t.gpu_seconds().unwrap()).collect();
-        let again: Vec<f64> = tokens.iter().map(|t| t.gpu_seconds().unwrap()).collect();
+        let times: Vec<f64> = tokens
+            .iter()
+            .map(|t| t.gpu_seconds().unwrap().unwrap())
+            .collect();
+        let again: Vec<f64> = tokens
+            .iter()
+            .map(|t| t.gpu_seconds().unwrap().unwrap())
+            .collect();
         assert_eq!(times, again);
         let probed = r.take_render_times();
         let probed: Vec<f64> = probed.iter().map(|t| t.gpu_seconds).collect();
@@ -143,18 +151,25 @@ mod cases {
             let used = tally().since(start);
             assert_eq!(used, Tally::default(), "asking");
             if !token.is_complete() {
-                assert_eq!(asked, None, "it still runs");
+                assert_eq!(asked, Ok(None), "it still runs");
                 seen_running += 1;
             }
             token.wait();
-            assert!(token.gpu_seconds().is_some_and(|s| s > 0.0));
+            assert!(token.gpu_seconds().unwrap().is_some_and(|s| s > 0.0));
         }
         assert!(seen_running > 0, "never seen running in {REPS}");
     }
 
     fn nothing() {
-        let (mut r, image, frame) = scene(1);
-        let token = render(&mut r, &frame, &[], image);
-        assert_eq!(token.gpu_seconds(), Some(0.0));
+        let (mut r, image, frame) = scene(300);
+        let mut seen_running = 0;
+        for _ in 0..REPS {
+            let before = render(&mut r, &frame, &[Rect::of_surface(SIZE)], image);
+            let token = render(&mut r, &frame, &[], image);
+            assert_eq!(token.gpu_seconds(), Ok(Some(0.0)));
+            seen_running += usize::from(before.gpu_seconds() == Ok(None));
+            before.wait();
+        }
+        assert!(seen_running > 0, "never seen running in {REPS}");
     }
 }

@@ -24,7 +24,10 @@ use core::ops::Range;
 use std::collections::BTreeMap;
 
 use objc2::rc::Retained;
-use objc2_metal::{MTLBuffer, MTLCommandBuffer, MTLCommandEncoder, MTLDevice, MTLResourceOptions};
+use objc2_metal::{
+    MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder, MTLDevice,
+    MTLResourceOptions,
+};
 use spinext_core::{
     Error, Frame, ImageDesc, ImageId, Rect, SurfaceSize, TexelRect, TileSize, TimelineValue,
     validate_frame_with_images,
@@ -33,7 +36,9 @@ use spinext_core::{
 use crate::batch::{Arg, Grown, run, write_at, zero_at};
 use crate::image_hooks::ImageLog;
 use crate::kernels::{Kernels, bytes_of};
-use crate::metal::{Buffer, CommandBuffer, Device, compute_encoder, shared_buffer};
+use crate::metal::{
+    Buffer, CommandBuffer, Device, compute_encoder, is_finished, shared_buffer, wait,
+};
 use crate::model::image::{
     self, ImageRow, Ranges, Uploads, align_of, copy_table, grown_words, write_rows,
 };
@@ -426,25 +431,41 @@ impl ImageRender {
     }
 
     /// The render's GPU time in seconds: from the start to the end of its
-    /// command buffer, as the driver records them. `None` until
-    /// [`Self::is_complete`]; 0 when there was nothing to render. Polls,
-    /// never blocks, and reads nothing of the GPU's: a render whose time
-    /// nobody asks for costs what it would without this call.
+    /// command buffer, as the driver records them. `None` until the GPU has
+    /// finished it; 0 at once when there was nothing to render. Never blocks,
+    /// and reads nothing of the GPU's: a render whose time nobody asks for
+    /// costs what it would without this call.
     ///
-    /// The command buffer also rasterizes the fills that were queued when
-    /// the render was issued, whether or not the frame draws them. What was
-    /// committed apart is not in the time: fills flushed before the render,
-    /// and a fill over the piece capacity.
+    /// It is the time of the command buffer, which also holds what waited
+    /// for the next one when the render was issued, whoever asked for it: the
+    /// fills that were queued, whether or not the frame draws them, the copy
+    /// of all images into a pool that has grown, and the uploads into the
+    /// images that this render draws or writes. What was committed apart is
+    /// not in the time: fills flushed before the render, and a fill over the
+    /// piece capacity.
     ///
-    /// # Panics
+    /// It asks this command buffer alone. A poll of the timeline, as
+    /// [`Self::is_complete`] makes, panics at whichever command buffer failed,
+    /// also one committed after this render, and a time that is good would be
+    /// lost with it.
     ///
-    /// As [`Self::is_complete`].
-    pub fn gpu_seconds(&self) -> Option<f64> {
-        if !self.is_complete() {
-            return None;
+    /// # Errors
+    ///
+    /// The driver's text if this command buffer ended in error, at every
+    /// call. The error words that [`Self::wait`] checks are not read.
+    pub fn gpu_seconds(&self) -> Result<Option<f64>, String> {
+        let Some(commands) = &self.command_buffer else {
+            return Ok(Some(0.0));
+        };
+        if !is_finished(commands) {
+            return Ok(None);
         }
-        let commands = self.command_buffer.as_ref();
-        Some(commands.map_or(0.0, |c| c.GPUEndTime() - c.GPUStartTime()))
+        if commands.status() == MTLCommandBufferStatus::Error {
+            // It has finished, so this returns at once, with the text. It
+            // counts as a wait, which is why the good ones do not come here.
+            wait(commands)?;
+        }
+        Ok(Some(commands.GPUEndTime() - commands.GPUStartTime()))
     }
 
     /// Waits until the render has completed.

@@ -134,14 +134,21 @@ pub trait Passes {
     /// The renderer: for rasters, for new images, and for the frame.
     fn renderer(&mut self) -> &mut dyn Renderer;
 
-    /// The renders and the blurs asked for from here to the next such call
-    /// are for `node`, which is a `BackdropBlur` or a `Blur` and is drawn by
+    /// The renders and the blurs asked for from here to the next such call,
+    /// or to [`Self::end_node`], are for `node`, which is a `BackdropBlur` or a `Blur` and is drawn by
     /// `decisions`. Passes that time what a frame asks for name the times by
     /// it; for others it is nothing. Passes that wrap others hand it on, or
-    /// those have times without a name.
+    /// those have times without a name. (It has a body, so that wrappers that
+    /// nobody asks for times need not.)
     fn start_node(&mut self, node: NodeId, is_backdrop: bool, decisions: &Decisions) {
         let _ = (node, is_backdrop, decisions);
     }
+
+    /// The renders and the blurs from here on are for no node, until the next
+    /// [`Self::start_node`]. [`crate::Blurs::frame`] and
+    /// [`crate::Backdrops::frame`] end theirs, also on an error: what a
+    /// caller asks for next by itself would else be told as the last node's.
+    fn end_node(&mut self) {}
 
     /// Renders `frame` by its own damage into `input`, a colour image of the
     /// frame's size, with [`FRAGMENT_TILE`] (design/022, call A). The image

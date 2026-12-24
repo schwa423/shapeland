@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 
 use cost_scene::{BLUR, BLURS, PANEL, PANELS, Scene};
 use shapeland_effects::{FrameCost, Kernel, TexelRect as Texels, Timed, Times};
-use spinext_core::{ImageDesc, ImageId, ImageKind, Rect, Renderer};
-use spinext_effects::{BlurJob, MetalPasses, PassKind, Passes, ShadowJob};
+use spinext_core::{Color, Frame, ImageDesc, ImageId, ImageKind, Rect, Renderer, SurfaceSize};
+use spinext_effects::{BlurJob, CostError, MetalPasses, PassKind, Passes, ShadowJob};
 use spinext_metal::metal::tally;
 use spinext_metal::renderer::MetalRenderer;
 
@@ -33,7 +33,7 @@ fn metal(test: &str) -> Option<(MetalRenderer, MetalPasses)> {
 }
 
 /// Asks until something is told, for at most 20 s.
-fn told(passes: &mut MetalPasses) -> Result<Vec<FrameCost>, String> {
+fn told(passes: &mut MetalPasses) -> Result<Vec<FrameCost>, CostError> {
     let start = Instant::now();
     loop {
         let told = passes.take_costs();
@@ -177,10 +177,11 @@ fn asking_makes_no_pass_and_no_wait() {
 
 /// All shadows of a call have one time, for the kind. A blur that nobody
 /// said the node of is an error and no time without a name, and the frame
-/// after it is told as ever.
+/// after it is told as ever. A render that damages nothing has no time: its
+/// frame has nothing to wait for.
 ///
 /// Catches: a time for each shadow, by a division; a time left out in
-/// silence.
+/// silence; a time of 0 for what was not done.
 #[test]
 fn one_time_for_all_shadows_and_none_without_a_name() {
     let test = "one_time_for_all_shadows_and_none_without_a_name";
@@ -227,11 +228,54 @@ fn one_time_for_all_shadows_and_none_without_a_name() {
     passes.end_frame(Vec::new()).unwrap();
 
     let error = told(&mut passes).expect_err("a blur of nobody's");
-    assert!(error.contains("frame 1"), "{error}");
+    assert_eq!(error.frame, 1, "{error}");
     let known = told(&mut passes).unwrap();
     assert_eq!((known.len(), known[0].frame), (1, 2));
     assert_eq!(times(&known[0]).0, [Timed::Shadows]);
+
+    passes.start_frame(3);
+    let mut nothing = Frame::new(SurfaceSize::new(64, 64), Color::TRANSPARENT);
+    nothing.damage.clear();
+    let on = &mut passes.on(&mut r);
+    on.render_fragment(&nothing, input).unwrap();
+    let cost = passes.end_frame(Vec::new()).unwrap();
+    assert_eq!(cost.times, Times::Known(Vec::new()));
     for image in shadows.into_iter().chain([input, output]) {
         r.release_image(image).unwrap();
     }
+}
+
+/// A frame that ends in an error after a part of it was committed is given
+/// up: it is never told of, no more than the frames behind it that nobody
+/// asked for, and the next frame asked for has its own times alone.
+///
+/// Catches: a frame given up that still records; what it had committed told
+/// with the next one.
+#[test]
+fn a_frame_given_up_is_never_told_of() {
+    let Some((mut r, mut passes)) = metal("a_frame_given_up_is_never_told_of") else {
+        return;
+    };
+    let mut scene = Scene::new(&mut passes.on(&mut r));
+    passes.start_frame(1);
+    let made = scene.step(&mut passes.on(&mut r));
+    assert!(made.log.passes() > 0);
+    passes.give_up_frame();
+    scene.blur.sigma = [9.0; 2];
+    let unasked = scene.step(&mut passes.on(&mut r));
+    assert!(unasked.log.passes() > 0);
+    assert_eq!(passes.end_frame(unasked.work), None);
+    drain(&mut r);
+    assert_eq!(passes.take_costs(), Ok(Vec::new()));
+
+    // Another scene has nothing kept: a first frame.
+    let mut other = Scene::new(&mut passes.on(&mut r));
+    passes.start_frame(3);
+    let step = other.step(&mut passes.on(&mut r));
+    passes.end_frame(step.work).expect("a frame started");
+    let known = told(&mut passes).unwrap();
+    assert_eq!((known.len(), known[0].frame), (1, 3));
+    assert_eq!(times(&known[0]).0, FIRST);
+    scene.close(&mut passes.on(&mut r));
+    other.close(&mut passes.on(&mut r));
 }

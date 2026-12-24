@@ -22,8 +22,9 @@
 //! [`Backdrops`] hold each node's charge, and `decide` lists what is not
 //! drawn. When it is made: [`BlurFrame::work`] and [`BackdropFrame::work`].
 //! Once the GPU has finished it: `MetalPasses::take_costs`, for a frame that
-//! was asked for by `MetalPasses::start_frame`; on the CPU there are no
-//! times (`Times::Unavailable`). Work and times are for the root session,
+//! was asked for by `MetalPasses::start_frame` and ended by
+//! `MetalPasses::end_frame`, or given up on an error; on the CPU there are
+//! no times (`Times::Unavailable`). Work and times are for the root session,
 //! which `shapeland_effects::tell` sees to.
 
 mod backdrop;
@@ -38,6 +39,8 @@ mod passes;
 
 pub use backdrop::{BackdropFrame, BackdropNode, BackdropRegion, Backdrops, Beneath};
 pub use blurs::{BlurFrame, BlurNode, Blurs, Content, Held, HeldImage, Made};
+#[cfg(target_os = "macos")]
+pub use costs::CostError;
 pub use cpu::{CpuPasses, OnCpu};
 pub use geometry::MOST_REACH;
 #[cfg(target_os = "macos")]

@@ -304,8 +304,9 @@ impl Backdrops {
             self.hidden.push(node.node);
         }
 
-        on.start_node(node.node, true, decisions);
-        let remade = match self.make(on, &plans, &work, beneath.frame) {
+        let made = self.make(on, &plans, &work, beneath.frame, decisions);
+        on.end_node();
+        let remade = match made {
             Ok(remade) => remade,
             Err(e) => {
                 // The records say that the levels are made. The error to tell
@@ -343,12 +344,14 @@ impl Backdrops {
         plans: &[Plan],
         work: &Work,
         beneath: &Frame,
+        decisions: &Decisions,
     ) -> Result<Option<Remade>, Error> {
         let mut remade = None;
         if plans[0].is_drawn() {
             // Always of one size: the panels before this one are drawn
             // through it too.
             self.blurs.hold_cover(on, [0, 0])?;
+            on.start_node(plans[0].node(), true, decisions);
             remade = Some(self.blurs.make(on, plans, 0, work, Some(beneath))?);
         }
         self.blurs.release_unused(on)?;

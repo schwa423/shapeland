@@ -28,7 +28,7 @@ use spinext_metal::metal::{
 };
 use spinext_metal::renderer::MetalRenderer;
 
-use crate::costs::{FrameTimers, Timer};
+use crate::costs::{CostError, FrameTimers, Timer};
 use crate::coverage::Outline;
 use crate::cpu::tiles;
 use crate::geometry::{BlurStages, MOST_REACH, SCRATCH_TEXEL, Stage, grown_scratch};
@@ -50,7 +50,12 @@ pub struct MetalPasses {
     /// at least that long, also in a pass that reads none of it.
     scratch: Retained<Buffer>,
     /// The command buffers since the last [`Self::take_times`], if they are
-    /// timed.
+    /// timed. A record of its own beside `frames`, because it answers another
+    /// question: a benchmark's, for the sum of all the passes, now, for which
+    /// it waits, and which it adds to the renders of the renderer's own
+    /// probe. `frames` is a running display's: it never waits, it holds the
+    /// renders itself, and it knows whose each time is. One record for both
+    /// would count the renders twice in the benchmark's sum.
     timed: Option<Vec<(PassKind, Retained<CommandBuffer>)>>,
     /// Of the frames asked for by [`Self::start_frame`].
     frames: FrameTimers<Committed>,
@@ -76,12 +81,17 @@ impl fmt::Debug for Committed {
 impl Timer for Committed {
     fn seconds(&self) -> Result<Option<f64>, String> {
         match self {
-            Self::Render(render) => Ok(render.gpu_seconds()),
+            Self::Render(render) => render.gpu_seconds(),
             Self::Pass(commands) if !is_finished(commands) => Ok(None),
-            Self::Pass(commands) if commands.status() == MTLCommandBufferStatus::Completed => {
+            Self::Pass(commands) => {
+                if commands.status() == MTLCommandBufferStatus::Error {
+                    // It has finished, so this returns at once, with the
+                    // driver's text. It counts as a wait, which is why the
+                    // good ones do not come here.
+                    wait(commands)?;
+                }
                 Ok(Some(commands.GPUEndTime() - commands.GPUStartTime()))
             }
-            Self::Pass(_) => Err("an effect's command buffer ended in an error".into()),
         }
     }
 }
@@ -296,14 +306,32 @@ impl MetalPasses {
     }
 
     /// Asks for the cost of `frame`, a number of the caller's: whatever is
-    /// asked of the passes from here to [`Self::end_frame`] belongs to it.
-    /// A frame started and not ended, as one that ended in an error, is
-    /// forgotten by the next start.
+    /// asked of the passes from here on belongs to it, up to
+    /// [`Self::end_frame`] if the frame was made, or to
+    /// [`Self::give_up_frame`] if anything of it ended in an error. One of
+    /// the two follows every start: until then the command buffers are kept,
+    /// also those of later frames that nobody asked for. A start gives up
+    /// what an earlier one left.
     ///
     /// Asking adds no pass and no wait. Of a frame not asked for nothing is
     /// recorded or kept.
+    ///
+    /// There is no guard that would give the frame up when dropped: it would
+    /// borrow the passes for the length of the frame, and since a caller asks
+    /// for some frames and not for others, it would draw each frame in two
+    /// ways, through the guard and without it. With two calls the frame is
+    /// drawn in one way, and its one `Result` picks the call that follows.
     pub fn start_frame(&mut self, frame: u64) {
         self.frames.start(frame);
+    }
+
+    /// Gives up the frame started, as after an error of
+    /// [`crate::Blurs::frame`] or of [`crate::Backdrops::frame`]: its command
+    /// buffers are let go of, it is never told of, and nothing is recorded
+    /// until the next start. Nothing if no frame was started. Frames that
+    /// were ended are not touched.
+    pub fn give_up_frame(&mut self) {
+        self.frames.give_up();
     }
 
     /// Ends the frame started, and tells of it: with the `work` it made, as
@@ -311,6 +339,11 @@ impl MetalPasses {
     /// and the caller adds for its shadows, and with its times pending. If it
     /// asked for nothing on the GPU, its times are known: none. `None` if no
     /// frame was started.
+    ///
+    /// Every frame told as pending is to be taken by [`Self::take_costs`],
+    /// also after the last one asked for: until then its command buffers are
+    /// kept, without a bound on how many. None is dropped to make one,
+    /// because its owner would wait for its times for ever.
     pub fn end_frame(&mut self, work: Vec<NodeWork>) -> Option<FrameCost> {
         self.frames.end(work)
     }
@@ -318,25 +351,31 @@ impl MetalPasses {
     /// The frames ended whose times have become known since the last call,
     /// oldest first, each once and with its work again. Never waits: a frame
     /// that the GPU has not finished comes with a later call, and those
-    /// behind it as well. Until then it keeps its command buffers.
+    /// behind it as well.
     ///
     /// The times are in commit order: one for each second render, each
     /// fragment's render and each node's blur, by node and session. All
     /// shadows of a call of [`Passes::shadows`] share one time, and so do the
     /// copies of a call of [`Passes::copy`]: it is told as it is, for the
-    /// kind, and divided among no nodes. The time of a render holds that of
-    /// rasterizing the fills that were waiting, whosever they are.
+    /// kind, and divided among no nodes. What had nothing to do has no time.
+    ///
+    /// Each is the time of a whole command buffer, and that also holds what
+    /// waited for the next one, whoever asked for it: the copy of all images
+    /// into a pool that has grown, the uploads into the images it uses and,
+    /// for a render, the fills that were queued. So the first pass after a
+    /// growth, whatever node it is of, is charged for moving everybody's
+    /// images. The GPU gives one time a command buffer, so the parts cannot
+    /// be told apart here.
     ///
     /// # Errors
     ///
-    /// For a frame of which a command buffer failed, or that has a render or
-    /// a blur without [`Passes::start_node`]. That frame is told no more; the
-    /// others come with the next calls.
-    ///
-    /// # Panics
-    ///
-    /// As [`ImageRender::gpu_seconds`].
-    pub fn take_costs(&mut self) -> Result<Vec<FrameCost>, String> {
+    /// For the oldest frame that waits, if one of its command buffers failed
+    /// or it has a render or a blur of no known node
+    /// ([`Passes::start_node`]). The error has the frame's number and, of a
+    /// command buffer, the driver's text. That frame is told no more; the
+    /// others come with the next calls, those with good times as ever. (The
+    /// renderer's own calls still panic at a command buffer that failed.)
+    pub fn take_costs(&mut self) -> Result<Vec<FrameCost>, CostError> {
         self.frames.take()
     }
 
@@ -425,12 +464,21 @@ impl Passes for OnMetal<'_> {
         }
     }
 
+    fn end_node(&mut self) {
+        if let Some(frame) = self.passes.frames.open() {
+            frame.end_node();
+        }
+    }
+
     fn render_fragment(&mut self, frame: &Frame, input: ImageId) -> Result<(), Error> {
         let tiles = tiles(frame);
         // Never waited for: the passes that read it run after it.
         let render = self
             .r
             .render_to_image(frame, FRAGMENT_TILE, &frame.damage, input)?;
+        // Without a damaged tile nothing was committed. A time of 0 for it
+        // would make a frame that asked for nothing on the GPU wait for its
+        // times, and name a render that the log and the work do not count.
         if tiles > 0
             && let Some(asked) = self.passes.frames.open()
         {

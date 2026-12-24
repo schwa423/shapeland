@@ -123,7 +123,8 @@ pub struct Log {
     pub calls: Vec<Call>,
     /// The bytes of each image created, and for which node.
     pub created: Vec<(Option<NodeId>, u64)>,
-    named: Option<(NodeId, bool)>,
+    /// The node that is current.
+    pub named: Option<(NodeId, bool)>,
     /// The call after this many more fails, once.
     pub fail_after: Option<usize>,
 }
@@ -184,6 +185,11 @@ impl Passes for Recorder<'_> {
     fn start_node(&mut self, node: NodeId, is_backdrop: bool, decisions: &Decisions) {
         self.log.borrow_mut().named = Some((node, is_backdrop));
         self.inner.start_node(node, is_backdrop, decisions);
+    }
+
+    fn end_node(&mut self) {
+        self.log.borrow_mut().named = None;
+        self.inner.end_node();
     }
 
     fn render_fragment(&mut self, frame: &Frame, input: ImageId) -> Result<(), Error> {

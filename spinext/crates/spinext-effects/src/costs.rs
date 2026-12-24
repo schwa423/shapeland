@@ -44,11 +44,14 @@ pub(crate) fn work_of(remade: &[Remade], decisions: &Decisions) -> Vec<NodeWork>
 
 // Only passes on a GPU are timed.
 #[cfg(any(target_os = "macos", test))]
+pub use timed::CostError;
+#[cfg(any(target_os = "macos", test))]
 pub(crate) use timed::{FrameTimers, Timer};
 
 #[cfg(any(target_os = "macos", test))]
 mod timed {
     use std::collections::VecDeque;
+    use std::fmt;
 
     use shapeland_effects::{
         Decisions, FrameCost, NodeId, NodeWork, PassSeconds, SessionId, Timed, Times,
@@ -61,9 +64,33 @@ mod timed {
         fn seconds(&self) -> Result<Option<f64>, String>;
     }
 
+    /// A frame that was told as pending and gets no times.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct CostError {
+        /// Its number, so that whoever waits for its times can stop: nothing
+        /// more is told of it. Its work, told when it ended, stands.
+        pub frame: u64,
+        /// Why: the driver's text if the GPU failed it.
+        pub reason: String,
+    }
+
+    impl fmt::Display for CostError {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "no times of frame {}: {}", self.frame, self.reason)
+        }
+    }
+
+    impl std::error::Error for CostError {}
+
     /// The timers of the frames asked for, oldest first: of the one being
     /// made, and of those that are made and wait for the GPU. Without a frame
     /// asked for it holds nothing.
+    ///
+    /// Those that wait are not bounded: they go when [`Self::take`] tells of
+    /// them. To let go of the oldest beyond some number would leave a frame
+    /// that was told as pending without an end, unless that were told too,
+    /// which nobody hears who does not take. A caller that takes now and then
+    /// has but the few that the GPU has not finished.
     #[derive(Debug)]
     pub(crate) struct FrameTimers<T> {
         open: Option<OpenFrame<T>>,
@@ -89,7 +116,9 @@ mod timed {
 
     impl<T> OpenFrame<T> {
         /// The renders and the blurs from here on are for `node`; for nobody
-        /// if `decisions` do not say whose it is.
+        /// if `decisions` do not say whose it is. That is no error here but
+        /// when the times are taken: a frame is drawn no worse for it, and
+        /// asking what it costs must not make it fail.
         pub fn start_node(&mut self, node: NodeId, is_backdrop: bool, decisions: &Decisions) {
             let charge = decisions.charges.iter().find(|c| c.node == node);
             self.effect = charge.map(|charge| Effect {
@@ -97,6 +126,11 @@ mod timed {
                 session: charge.session,
                 is_backdrop,
             });
+        }
+
+        /// The renders and the blurs from here on are for nobody.
+        pub fn end_node(&mut self) {
+            self.effect = None;
         }
 
         /// What a render is of.
@@ -134,13 +168,19 @@ mod timed {
 
     impl<T: Timer> FrameTimers<T> {
         /// What is committed from here on belongs to `frame`. One that was
-        /// started and not ended is forgotten.
+        /// started and not ended is given up.
         pub fn start(&mut self, frame: u64) {
             self.open = Some(OpenFrame {
                 frame,
                 effect: None,
                 timers: Vec::new(),
             });
+        }
+
+        /// Forgets the frame being made, if there is one, and lets go of
+        /// what it holds.
+        pub fn give_up(&mut self) {
+            self.open = None;
         }
 
         /// The frame being made, if it was asked for.
@@ -167,17 +207,28 @@ mod timed {
         /// The frames whose times have become known since the last call,
         /// oldest first, up to the first that has not finished. An error
         /// comes alone, and its frame is told no more.
-        pub fn take(&mut self) -> Result<Vec<FrameCost>, String> {
+        ///
+        /// A frame does not overtake an unfinished one: the GPU finishes them
+        /// in the order they were committed or nearly so, so there is hardly
+        /// anything to gain, the caller would have to sort them, and each
+        /// call would ask of every frame in flight. An error comes alone
+        /// because a `Result` holds it or the frames: with it, those told in
+        /// the same call would be lost, and they are told once only.
+        pub fn take(&mut self) -> Result<Vec<FrameCost>, CostError> {
             let mut known = Vec::new();
             while let Some((cost, timers)) = self.waiting.front() {
-                let times = times(cost.frame, timers);
+                let times = times(timers);
                 match times {
                     Ok(None) => break,
                     Err(_) if !known.is_empty() => break,
                     Ok(Some(_)) | Err(_) => {}
                 }
                 let (cost, _) = self.waiting.pop_front().expect("the front one");
-                known.extend(times?.map(|times| FrameCost {
+                let times = times.map_err(|reason| CostError {
+                    frame: cost.frame,
+                    reason,
+                })?;
+                known.extend(times.map(|times| FrameCost {
                     times: Times::Known(times),
                     ..cost
                 }));
@@ -186,19 +237,16 @@ mod timed {
         }
     }
 
-    /// The times of a frame; `None` until all of it has finished.
-    fn times<T: Timer>(
-        frame: u64,
-        timers: &[(Option<Timed>, T)],
-    ) -> Result<Option<Vec<PassSeconds>>, String> {
+    /// The times of a frame; `None` until all of it has finished. A time
+    /// without a name is an error and not left out: the sum of the others
+    /// would pass for the frame's.
+    fn times<T: Timer>(timers: &[(Option<Timed>, T)]) -> Result<Option<Vec<PassSeconds>>, String> {
         let mut times = Vec::new();
         for (of, timer) in timers {
             let Some(seconds) = timer.seconds()? else {
                 return Ok(None);
             };
-            let of = of.ok_or_else(|| {
-                format!("frame {frame} has a render or a blur of no known node (start_node)")
-            })?;
+            let of = of.ok_or("a render or a blur of no known node (Passes::start_node)")?;
             times.push(PassSeconds { of, seconds });
         }
         Ok(Some(times))
@@ -348,12 +396,68 @@ mod tests {
         assert_eq!(timers.end(some_work()), None);
 
         timers.start(1);
-        timers.open().unwrap().add(None, Hand::new());
+        let first = Hand::new();
+        timers.open().unwrap().add(None, first.clone());
         timers.start(2);
+        assert_eq!(Rc::strong_count(&first.0), 1, "given up by the next");
         let cost = timers.end(Vec::new()).unwrap();
         assert_eq!((cost.frame, cost.times), (2, Times::Known(Vec::new())));
         assert!(timers.open().is_none(), "ended");
         assert_eq!(timers.take(), Ok(vec![]));
+    }
+
+    /// A frame that is given up is let go of and never told of, and nothing
+    /// is recorded after it, as before any was started. Those that wait stay,
+    /// and the next one is recorded as ever.
+    ///
+    /// Catches: a frame that ended in an error and still collects the
+    /// command buffers of those behind it; frames that wait lost with it.
+    #[test]
+    fn a_frame_given_up_keeps_nothing() {
+        let mut timers = FrameTimers::default();
+        let [waits, dropped, next] = [(); 3].map(|()| Hand::new());
+        timers.give_up();
+        timers.start(1);
+        timers
+            .open()
+            .unwrap()
+            .add(Some(Timed::Copies), waits.clone());
+        timers.end(Vec::new()).unwrap();
+
+        timers.start(2);
+        timers
+            .open()
+            .unwrap()
+            .add(Some(Timed::Copies), dropped.clone());
+        assert_eq!(Rc::strong_count(&dropped.0), 2);
+        timers.give_up();
+        assert_eq!(Rc::strong_count(&dropped.0), 1);
+        assert!(timers.open().is_none(), "nothing is recorded");
+        assert_eq!(timers.end(Vec::new()), None);
+
+        timers.start(3);
+        timers
+            .open()
+            .unwrap()
+            .add(Some(Timed::Shadows), next.clone());
+        timers.end(Vec::new()).unwrap();
+        [waits, next].iter().for_each(|hand| hand.set(1.0));
+        let told: Vec<u64> = timers.take().unwrap().iter().map(|c| c.frame).collect();
+        assert_eq!(told, [1, 3]);
+    }
+
+    /// What is asked for after a node was ended is nobody's.
+    ///
+    /// Catches: the node named last charged for what follows it.
+    #[test]
+    fn an_ended_node_names_nothing() {
+        let mut timers: FrameTimers<Hand> = FrameTimers::default();
+        timers.start(1);
+        let open = timers.open().unwrap();
+        open.start_node(BLUR, false, &decisions());
+        assert!(open.render().is_some() && open.blur().is_some());
+        open.end_node();
+        assert_eq!((open.render(), open.blur()), (None, None));
     }
 
     /// Frames come in order. An error comes after the frames before it and
@@ -375,7 +479,7 @@ mod tests {
             open.add(open.blur(), hand.clone());
             timers.end(Vec::new()).unwrap();
         }
-        let frames = |told: Result<Vec<FrameCost>, String>| -> Vec<u64> {
+        let frames = |told: Result<Vec<FrameCost>, CostError>| -> Vec<u64> {
             told.unwrap().iter().map(|cost| cost.frame).collect()
         };
         hands[1].0.set(Some(Err(())));
@@ -383,10 +487,14 @@ mod tests {
             hands[i].set(1.0);
         }
         assert_eq!(frames(timers.take()), [0]);
-        assert_eq!(timers.take(), Err("failed".into()));
+        let failed = CostError {
+            frame: 1,
+            reason: "failed".into(),
+        };
+        assert_eq!(timers.take(), Err(failed));
         assert_eq!(frames(timers.take()), [2]);
         let nameless = timers.take().expect_err("nobody named it");
-        assert!(nameless.contains("frame 3"), "{nameless}");
+        assert_eq!(nameless.frame, 3, "{nameless}");
         assert_eq!(frames(timers.take()), Vec::<u64>::new(), "4 runs");
         hands[4].set(1.0);
         assert_eq!(frames(timers.take()), [4]);

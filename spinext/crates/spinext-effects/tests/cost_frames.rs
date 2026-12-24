@@ -46,6 +46,7 @@ fn with_world(f: impl FnOnce(&mut World, &mut dyn Passes, &Shared)) {
 fn check(step: &Step, world: &World, log: &Shared, what: &str) {
     let (calls, created) = {
         let mut log = log.borrow_mut();
+        assert_eq!(log.named, None, "{what}: a node is left current");
         (
             std::mem::take(&mut log.calls),
             std::mem::take(&mut log.created),
@@ -100,8 +101,10 @@ fn check(step: &Step, world: &World, log: &Shared, what: &str) {
         }
     }
     for call in &calls {
-        let is_named = call.named.is_some() || call.what == What::Shadows;
-        assert!(is_named, "{what}: {call:?} is nobody's");
+        // The shadows are asked for after the blurs' frame, which ends its
+        // last node; all else is some node's.
+        let is_named = call.named.is_some();
+        assert_eq!(is_named, call.what != What::Shadows, "{what}: {call:?}");
     }
 
     // Never quiet: what has a charge is drawn or listed.
