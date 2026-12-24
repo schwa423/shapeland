@@ -157,7 +157,7 @@ Goal: make "near-optimal" quantitative.
   and e2 are done. The image item (e3): design/024 (approved, D-116);
   steps i0 to i5 are merged: images on all renderers, the GPU's
   included. Opaque is said per use (D-130). Next: Shapeland's
-  own renderer interface (i6, built on its branch), soft shadows in the
+  own renderer interface (i6), soft shadows in the
   demo (e5) and the report (i7). The effects crate (e4) is merged.
 - Integration with an image-based Flatland-like layer model.
 - Alternative picture front-ends (e.g. kaleidoscope API).

@@ -122,13 +122,26 @@ item when he has gone over it. He may undo any of them.
       the screen; many tiny images made and released without a frame hold
       their memory until 4 MB of updates wait.
 
-- [ ] **Soft shadows in the demo are computed on the CPU** (e5,
-      2026-12-23; `spinext/steps/e5.md`, "Rulings"), where design/022 has
-      a GPU pass: the approval covers no change to a renderer, and only a
-      renderer can write into its images. Its cost will be reported. Also:
-      a position's fraction is kept to 1/256 pixel; a blur under 0.3 pixel
-      counts as 0.3; only rounded rectangles cast them so far.
+- [ ] **Blur's memory budget counts a little more** (e6, 2026-12-23):
+      design/022 took the first of the two blur passes to be as large as
+      the result; it must also cover the rows above and below. The budget
+      now counts what is really used. Prediction P4 was wrong there.
 
+- [ ] **The test `sizes_per_d61` follows the larger demo window**
+      (2026-12-23): it held the old limit of 2048 a side; it now checks
+      4096, which he asked for. The main session missed it at first.
+
+- [ ] **Soft shadows in the demo are computed on the CPU** (e5,
+      2026-12-23), where design/022 has a GPU pass. **The reason given at
+      first was wrong:** the main session said that nothing outside a
+      renderer can write into its images on the GPU, but design/024's
+      `image_pass`, merged since, is made for that. The pixels are within
+      the bound either way. A 400 x 300 shadow takes 4 to 90 microseconds
+      of CPU when it is remade (rough). The GPU form is added with step e6
+      and the two are compared; the CPU form stays for the renderers that
+      run on the CPU. Also: a position's fraction is kept to 1/256 pixel; a
+      blur under 0.3 pixel counts as 0.3; only rounded rectangles cast them
+      so far.
 - [ ] **Steps side by side on the GPU are dropped** (2026-12-23;
       `spinext/reports/dispatch-cost.md`): the test saved 99.5
       microseconds a round where the line, set before, was 100. A real
@@ -138,6 +151,14 @@ item when he has gone over it. He may undo any of them.
       step asked for** (2026-12-23): that frames without images did not
       get slower. The comparison is queued (`i5-plain`, about 50
       minutes); two more, for images themselves, need small additions.
+
+- [ ] **What counts towards the effects' memory limit** (e6, 2026-12-23):
+      working memory of the blur and the rounding of images count; hidden
+      things give theirs up first. Follows design/022's text; the first
+      ruling had left working memory out.
+- [ ] **Tracer, fast CPU renderer** (tr5, 2026-12-23): the parts of one very
+      large fill that threads share get no slice each, only a count, to stay
+      within 300 slices a frame.
 
 ## Waiting for him
 
@@ -154,10 +175,12 @@ item when he has gone over it. He may undo any of them.
 
 - [ ] **Per-tile's three open points** (`research/spinext-per-tile-open-points.md`).
       The new rule's 4% on Paris 2048 looks like the GPU lowering its own
-      clock because the rule gives it less to do; to be checked with
-      Apple's recorder, no root needed. (2026-12-23: two of three pairs of
-      recordings showed it, so not confirmed; three more pairs, their rule
-      fixed beforehand, follow. Ordinary pans were judged 9 to 20% faster;
+      clock because the rule gives it less to do. **Confirmed on 2026-12-23
+      in a second set of recordings, by a rule fixed beforehand** (the
+      first set had not confirmed it): in all three pairs the GPU spent 15
+      to 19 points more of its time below its top clock under the new
+      rule. That it makes up all of the 4% stays an inference. (Ordinary
+      pans were judged 9 to 20% faster;
       the frame that rebuilds the margin up to 24% slower:
       `spinext/reports/per-tile-pan-trimmed.md`.) Then: whether the line that ends
       the rule is judged at an equal clock; growth 1.25 for the pool

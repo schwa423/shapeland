@@ -25,8 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use shapeland_damage::PixelRect;
 use shapeland_effects::{
     Decisions, Draw, EffectEntry, EffectFrame, Entry, Kernel, Level, Limits, NodeId, Reads, Region,
-    Regions, Retention, Slot, Surface, TexelRect as Texels, Verdict, Work, blur_charge,
-    draws_input, working_level,
+    Regions, Retention, Slot, Surface, Verdict, Work, blur_charge, draws_input, working_level,
 };
 use spinext_core::limits::MAX_PAINT_ENLARGEMENT;
 use spinext_core::{

@@ -151,9 +151,9 @@ pub trait Passes {
     /// for none.
     fn shadows(&mut self, jobs: &[ShadowJob]) -> Result<(), Error>;
 
-    /// Lets go of the scratch; the next blur makes its own. A form that
-    /// cannot does nothing: what is held is what [`Self::log`] says.
-    fn release_scratch(&mut self) {}
+    /// Lets go of the scratch; the next blur makes its own. [`Self::log`]
+    /// tells what is held.
+    fn release_scratch(&mut self);
 
     /// Releases an image on the renderer and forgets what is held for it
     /// here. Every image a job named is released through this.

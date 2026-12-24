@@ -321,7 +321,13 @@ fn the_reference_shadow_is_the_one_there_was() -> Result<(), Error> {
         });
         let mut target = Target::new(surface);
         r.render(&frame, TileSize::T16, &mut target)?;
-        let got: Vec<u8> = target.as_bytes().chunks_exact(4).map(|p| p[0]).collect();
+        let got: Vec<u8> = target
+            .as_bytes()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| p[0])
+            .collect();
         assert!(got == key.coverage(), "{key:?}");
         passes.on(&mut r).release_image(image)?;
         r.release(raster)?;

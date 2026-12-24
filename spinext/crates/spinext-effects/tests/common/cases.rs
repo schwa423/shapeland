@@ -134,45 +134,64 @@ pub fn against_the_gaussian(make: Make) {
 /// far it is off is fitted: the edge less the one meant, against how that
 /// one changes with sigma.
 ///
-/// Catches: what halving and enlarging add not taken off sigma (about 1.6%
-/// at every m from 1 up), which the bound of 4 levels lets through.
+/// How far it is off depends on where in a texel the edge is: by the f64 sum
+/// from -1.5% on a texel's border to 1.5% in its middle, since what a halving
+/// adds to an edge is a mean over its places. So the mean is held to 1%,
+/// over up to 8 places of the edge spread over a texel, and each place to
+/// 2%.
+///
+/// Catches: what halving and enlarging add not taken off sigma (1.9% at
+/// every m from 1 up), which the bound of 4 levels lets through.
 pub fn sigma_is_what_was_asked(make: Make) {
     let mut rig = make();
     for sigma in [5.0, 10.0, 20.0, 40.0] {
         let far = 12 * sigma as i32;
-        let raster = rig.raster(&super::slab([0.0, 0.0, f64::from(far), f64::from(2 * far)]));
-        let content = vec![Content::Instance(spinext_core::Instance {
-            raster,
-            dx: 0,
-            dy: 0,
-            color: Color::WHITE,
-            opacity: 255,
-            clip: ALL,
-            group: 0,
-        })];
-        // The edge x = 0 in the middle of a low surface.
         let half = reach(sigma) as i32;
-        let size = SurfaceSize::new(2 * half as u32, 4);
-        let bounds = Rect::new(0, 0, far, 2 * far);
-        let got = seen(&mut rig, content, bounds, [sigma; 2], [half, -far], size);
-        rig.release(raster);
-        let edge = |x: i32, sigma: f64| -> f64 {
-            let inside = weights(x, sigma, half, far as usize);
-            inside.iter().sum()
-        };
-        let (mut along, mut whole) = (0.0, 0.0);
-        for x in 0..2 * half {
-            let seen = f64::from(got[4 * x as usize]) / 255.0;
-            let (more, less) = (edge(x, 1.001 * sigma), edge(x, 0.999 * sigma));
-            // For one whole sigma more, as a share of it.
-            let change = (more - less) / 0.002;
-            along += (seen - edge(x, sigma)) * change;
-            whole += change * change;
-        }
-        let off = along / whole;
-        eprintln!("sigma {sigma}: {:.3}% of it off", 100.0 * off);
+        let texel = 1usize << working_level(sigma);
+        let places = (0..texel as i32).step_by(texel.div_ceil(8));
+        let offs: Vec<f64> = places
+            .map(|at| off_at(&mut rig, sigma, far, half, at))
+            .collect();
+        let off = offs.iter().sum::<f64>() / offs.len() as f64;
+        eprintln!("sigma {sigma}: {off:.4} of it off, by the edge's place {offs:.4?}");
         assert!(off.abs() < 0.01, "sigma {sigma}: {off} of it off");
+        let most = offs.iter().fold(0.0, |m: f64, o| m.max(o.abs()));
+        assert!(most < 0.02, "sigma {sigma}: {most} of it off at one place");
     }
+}
+
+/// How far off sigma an edge is, as a share of it, that lies `at` pixels
+/// from the blur's origin, of a box of `far` pixels.
+fn off_at(rig: &mut Rig, sigma: f64, far: i32, half: i32, at: i32) -> f64 {
+    let raster = rig.raster(&super::slab([0.0, 0.0, f64::from(far), f64::from(2 * far)]));
+    let content = vec![Content::Instance(spinext_core::Instance {
+        raster,
+        dx: at,
+        dy: 0,
+        color: Color::WHITE,
+        opacity: 255,
+        clip: ALL,
+        group: 0,
+    })];
+    // The edge is in the middle of a low surface.
+    let size = SurfaceSize::new(2 * half as u32, 4);
+    let bounds = Rect::new(at, 0, at + far, 2 * far);
+    let got = seen(rig, content, bounds, [sigma; 2], [half - at, -far], size);
+    rig.release(raster);
+    let edge = |x: i32, sigma: f64| -> f64 {
+        let inside = weights(x, sigma, half, far as usize);
+        inside.iter().sum()
+    };
+    let (mut along, mut whole) = (0.0, 0.0);
+    for x in 0..2 * half {
+        let seen = f64::from(got[4 * x as usize]) / 255.0;
+        let (more, less) = (edge(x, 1.001 * sigma), edge(x, 0.999 * sigma));
+        // For one whole sigma more, as a share of it.
+        let change = (more - less) / 0.002;
+        along += (seen - edge(x, sigma)) * change;
+        whole += change * change;
+    }
+    along / whole
 }
 
 /// A blur of a picture by the passes alone: the texels `region`, computed

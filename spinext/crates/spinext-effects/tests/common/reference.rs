@@ -173,7 +173,7 @@ pub fn gaussian(
         let weights = weights(*x, sigma[0], area.x0, w);
         for (y, row) in pixels.chunks_exact(4 * w).enumerate() {
             let sum = &mut across[y * columns.len() + i];
-            for (pixel, weight) in row.chunks_exact(4).zip(&weights) {
+            for (pixel, weight) in row.as_chunks::<4>().0.iter().zip(&weights) {
                 for c in 0..4 {
                     sum[c] += weight * f64::from(pixel[c]);
                 }

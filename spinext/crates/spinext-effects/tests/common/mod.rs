@@ -326,8 +326,12 @@ impl Rig {
             target.into_bytes()
         });
         self.release(cover);
-        let texel = |(b, w): (&[u8], &[u8])| [b[0], b[1], b[2], 255 - (w[0] - b[0])];
-        let pixels = black.chunks_exact(4).zip(white.chunks_exact(4));
+        let texel = |(b, w): (&[u8; 4], &[u8; 4])| [b[0], b[1], b[2], 255 - (w[0] - b[0])];
+        let pixels = black
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(white.as_chunks::<4>().0);
         pixels.map(texel).collect()
     }
 }
