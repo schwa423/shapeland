@@ -323,7 +323,8 @@ fn near(got: &[u8], want: &[u8], allowed: u8) -> Result<Off, String> {
     }
     let mut all = Off::default();
     let mut far = 0u64;
-    for (a, b) in got.chunks_exact(4).zip(want.chunks_exact(4)) {
+    let [got, want] = [got, want].map(|bytes| bytes.as_chunks::<4>().0);
+    for (a, b) in got.iter().zip(want) {
         if a != b {
             let off = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max();
             let off = off.unwrap_or(0);
