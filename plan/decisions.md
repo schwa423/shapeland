@@ -2249,3 +2249,8 @@ Picks among design/034's six questions (the design itself is not approved yet):
   first frames; pans that leave the guard judged with their fix in).
 - **Q4 (a):** a frame with more than 2,048 shapes gets three merge dispatches,
   others none; one more dispatch a chain finishes slots crowded with edges.
+- **Q5 (a):** the slow frame in long pans is mended in two stages: keep the
+  prepared outlines at the edge; remake those shapes ahead only if a steady
+  pan still shows a bad frame. A row that still loses goes to Josh.
+- **Q6 (a):** the Vulkan port's table and planner start once per-tile's first
+  GPU step exists (t2); per-tile shaders in GLSL wait for the comparison.
