@@ -342,3 +342,9 @@ item when he has gone over it. He may undo any of them.
   the older tests of the effects allowance counted on four frosted areas a
   display, and the default is now one (your card 11 decides the final rule), so
   they set four themselves. A new test read a counter one step too late.
+- [ ] **The third CPU saving kept though two part-of-frame rows read slower
+  twice** (`spinext/reports/cpu-savings-1.md`): whole frames are level or 3%
+  faster; my reading is that only whole frames decide.
+- [ ] **Rounding allowed in the picture check of the cards' timing blocks**
+  (`spinext/steps/fr0.md`): one level of 255 for each shadow lying over
+  another, two more under a blurred panel; at most five.
