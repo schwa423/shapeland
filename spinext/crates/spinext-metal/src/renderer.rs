@@ -56,6 +56,13 @@
 //! raster's entries and the `PoolState` assert I3 (completed at least
 //! their ready-at and the layout value); I1 is the timeline's own.
 //!
+//! A command buffer that ends in error (design/030) is latched by the
+//! first poll or wait that sees it: the calls that return a `Result` give
+//! [`Error::GpuFailed`] from then on, commit nothing and read nothing the
+//! GPU wrote; those that return none and would wait or read panic, each
+//! with a `try_` twin that does not; `release` and drop go on from the
+//! CPU's own record. A call the failure met half way is not undone.
+//!
 //! Two staging sets hold the CPU-written tables of a flush's chains
 //! (design/014, "The second staging set", Q3 (a)): a flush takes the
 //! first set by index whose busy-until is complete, so set 0 whenever the
@@ -145,10 +152,13 @@ use crate::model::place::{self, Damage, FrameTables};
 use crate::model::pool::PoolView;
 use crate::model::rasterize;
 use crate::model::solid;
+/// The first failed command buffer a renderer saw (design/030): see
+/// [`MetalRenderer::failure`].
+pub use crate::model::timeline::Failure;
 /// A value on the renderer's timeline (design/014, "The public surface"):
 /// see [`MetalRenderer::completed`].
 pub use crate::model::timeline::TimelineValue;
-use crate::model::timeline::{EARLY_SETS, STAGING_SETS, Timeline};
+use crate::model::timeline::{Completion, EARLY_SETS, STAGING_SETS, Timeline, WAIT_FAILED};
 use crate::msl::ImageHead;
 use crate::raster::{self, PIECE_CAPACITY, PieceKeys, TAIL_FLOOR};
 use spinext_sort::metal::{Count, IndirectCount, MetalSorter, Path, ResultBuffer, WriteOut};
@@ -527,29 +537,30 @@ impl FrameSlot {
     }
 
     /// Waits until the frame slot's busy-until (`timeline`'s
-    /// [`SharedTimeline::wait_until`], one wait in the thread's `Tally`;
+    /// [`SharedTimeline::try_wait_until`], one wait in the thread's `Tally`;
     /// one in `log` if it blocked), and frees the frame slot for the CPU
     /// to write. With `probe`, completes its entry of that render, frame
     /// slot `index`'s, if the render was in place and the entry is still
-    /// open ([`testing::Probe`]).
+    /// open ([`testing::Probe`]). When a command buffer up to that render's
+    /// did not complete, nothing is read and the frame slot stays busy.
     ///
     /// # Panics
     ///
-    /// If a command buffer up to that render's did not complete, or it
-    /// was rendered in place and set its error word.
+    /// If the render was in place and set its error word.
     fn reclaim(
         &mut self,
         index: usize,
         timeline: &SharedTimeline,
         log: &mut FrameLog,
         probe: Option<&testing::Probe>,
-    ) {
-        let Some(busy_until) = self.busy_until.take() else {
-            return;
+    ) -> Result<(), Error> {
+        let Some(busy_until) = self.busy_until else {
+            return Ok(());
         };
-        if timeline.wait_until(busy_until) {
+        if timeline.try_wait_until(busy_until)? {
             log.waits += 1;
         }
+        self.busy_until = None;
         self.reclaimed = busy_until;
         if let Some(probe) = probe {
             probe.complete(index);
@@ -565,6 +576,7 @@ impl FrameSlot {
             self.unread = false;
         }
         self.generation.fetch_add(1, Ordering::AcqRel);
+        Ok(())
     }
 }
 
@@ -1011,17 +1023,20 @@ struct PassPlan {
 /// public surface" says, so that a token needs no renderer). Neither the
 /// renderer nor a token is `Send`, so one thread uses it.
 ///
-/// Every valued commit goes through [`Self::commit`]; the status
-/// classifier and the failure panic are the timeline's, over
-/// [`Statuses`] (design/014 Q4 (a): the first poll or wait that sees a
-/// command buffer ended in error panics). Completion is polled on the
-/// calling thread (pick (A)): no thread, no completion handler.
+/// Every valued commit goes through [`Self::commit`], and every commit
+/// without a value but the test hooks' own through
+/// [`Self::commit_and_wait`]; the status classifier and the latch of the
+/// first failure are the timeline's, over [`Statuses`] (design/030,
+/// section 1: the first poll or wait that sees a command buffer ended in
+/// error latches it, for the renderer and its tokens alike). Completion is
+/// polled on the calling thread (pick (A)): no thread, no completion
+/// handler.
 #[derive(Clone)]
 pub(crate) struct SharedTimeline(Rc<RefCell<Timeline<Statuses>>>);
 
 impl SharedTimeline {
     fn new() -> Self {
-        Self(Rc::new(RefCell::new(Timeline::new(Statuses))))
+        Self(Rc::new(RefCell::new(Timeline::new(Statuses::default()))))
     }
 
     /// The timeline, borrowed for one call of it: no call of it calls
@@ -1032,16 +1047,87 @@ impl SharedTimeline {
 
     /// Gives `command_buffer`, just committed, the next value.
     pub(crate) fn commit(&self, command_buffer: Retained<CommandBuffer>) -> TimelineValue {
-        self.lock().commit(command_buffer)
+        let mut timeline = self.lock();
+        timeline.source_mut().committed(&command_buffer);
+        timeline.commit(command_buffer)
     }
 
-    /// Polls and returns completed. Never blocks.
+    /// Commits `command_buffer`, which gets no value, and waits for it
+    /// (one wait in the thread's [`crate::metal::Tally`]).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::GpuFailed`] if it did not complete, which is latched, or
+    /// while a failure is latched, without a commit.
+    pub(crate) fn commit_and_wait(
+        &self,
+        command_buffer: &Retained<CommandBuffer>,
+    ) -> Result<(), Error> {
+        let mut timeline = self.lock();
+        timeline.check()?;
+        command_buffer.commit();
+        timeline.source_mut().committed(command_buffer);
+        crate::metal::count_wait();
+        let waited = timeline.source_mut().wait(command_buffer);
+        waited.map_err(|e| timeline.latch(None, e))
+    }
+
+    /// [`Error::GpuFailed`] while a failure is latched. Never polls.
+    pub(crate) fn check(&self) -> Result<(), Error> {
+        self.lock().check()
+    }
+
+    /// As [`Self::check`], and if the work of one of `values` is lost.
+    pub(crate) fn check_kept(&self, values: &[TimelineValue]) -> Result<(), Error> {
+        self.check()?;
+        if values.iter().any(|&v| self.is_lost(v)) {
+            return Err(Error::GpuFailed);
+        }
+        Ok(())
+    }
+
+    /// The failure latched, if any.
+    fn failure(&self) -> Option<Failure> {
+        self.lock().failure().cloned()
+    }
+
+    /// Whether the work of `value` is lost ([`Timeline::is_lost`]).
+    fn is_lost(&self, value: TimelineValue) -> bool {
+        self.lock().is_lost(value)
+    }
+
+    /// The value of a call that panics where its `try_` twin fails.
     ///
     /// # Panics
     ///
-    /// At a command buffer that ended in error.
-    pub(crate) fn poll(&self) -> TimelineValue {
-        self.lock().poll()
+    /// If `result` is an error, with the text of the failure latched.
+    #[track_caller]
+    pub(crate) fn or_panic<T>(&self, result: Result<T, Error>) -> T {
+        match (result, self.failure()) {
+            (Ok(value), _) => value,
+            (Err(_), Some(failure)) => panic!("{WAIT_FAILED}: {}", failure.error),
+            (Err(_), None) => panic!("{WAIT_FAILED}: lost to an earlier failure"),
+        }
+    }
+
+    /// Polls and returns completed ([`Timeline::try_poll`]). Never
+    /// blocks.
+    pub(crate) fn try_poll(&self) -> Result<TimelineValue, Error> {
+        self.lock().try_poll()
+    }
+
+    /// Polls; whether the work of `value` has completed, and is not lost.
+    /// Never blocks.
+    pub(crate) fn poll_for(&self, value: TimelineValue) -> bool {
+        // Completed, which a failure freezes, answers either way.
+        let _ = self.try_poll();
+        value <= self.completed() && !self.is_lost(value)
+    }
+
+    /// Asks for the `n`-th command buffer committed from now to be
+    /// reported failed ([`Statuses::fail_commit`]).
+    fn fail_commit(&self, n: u64) {
+        self.lock().source_mut().fail_commit(n);
     }
 
     /// Completed as last seen, without polling.
@@ -1057,25 +1143,28 @@ impl SharedTimeline {
     /// Returns once `value` is complete, counting one wait in the
     /// thread's [`crate::metal::Tally`] (as one `metal::wait` call did);
     /// returns whether it blocked (`value` above completed after a poll,
-    /// as `!is_finished` decided).
+    /// as `!is_finished` decided). While a failure is latched it fails at
+    /// once and counts nothing ([`Timeline::try_wait_until`]).
     ///
     /// # Panics
     ///
-    /// Above issued, or at a command buffer that ended in error.
-    pub(crate) fn wait_until(&self, value: TimelineValue) -> bool {
+    /// Above issued.
+    pub(crate) fn try_wait_until(&self, value: TimelineValue) -> Result<bool, Error> {
+        let mut timeline = self.lock();
+        timeline.check()?;
         crate::metal::count_wait();
-        self.lock().wait_until(value)
+        timeline.try_wait_until(value)
     }
 
-    /// [`Self::wait_until`] of each of `values` in order, through
-    /// [`wait_each`]; returns how many blocked.
-    fn wait_each(&self, values: &[TimelineValue]) -> u32 {
+    /// [`Self::try_wait_until`] of each of `values` in order, through
+    /// [`try_wait_each`]; returns how many blocked.
+    fn try_wait_each(&self, values: &[TimelineValue]) -> Result<u32, Error> {
         let mut blocked = 0;
-        wait_each(values, |&v| {
-            blocked += u32::from(self.wait_until(v));
+        try_wait_each::<_, Error>(values, |&v| {
+            blocked += u32::from(self.try_wait_until(v)?);
             Ok(())
-        });
-        blocked
+        })?;
+        Ok(blocked)
     }
 }
 
@@ -1103,6 +1192,11 @@ type Writers = Arc<Mutex<Vec<TimelineValue>>>;
 /// its damaged tiles, never a mix of two renders. Outside the frame's
 /// damaged tiles they are what the renders since the last size change
 /// left, through either entry point, or zero.
+///
+/// A failed command buffer (design/030) loses the render, or a later one
+/// into the same target buffer, unless it had completed before: the token
+/// then never gives pixels. From the failure until the renderer recovers
+/// no token does.
 #[must_use = "a render in place is read through its token"]
 pub struct InPlace {
     /// The render's value; `None` when there was nothing to render (a
@@ -1156,15 +1250,25 @@ impl InPlace {
         self.value.unwrap_or(self.returned)
     }
 
-    /// Whether the render has finished on the GPU.
-    ///
-    /// # Panics
-    ///
-    /// On an internal error: a command buffer up to the render's that
-    /// ended in error (the timeline's poll).
+    /// Whether the render, and every render issued before it, has
+    /// completed on the GPU; false for good once a failed command buffer
+    /// lost one of them. Polls, never blocks.
     pub fn is_complete(&self) -> bool {
-        let completed = self.timeline.poll();
-        self.value.is_none_or(|v| v <= completed) && self.earlier.iter().all(|&v| v <= completed)
+        // Completed, which a failure freezes, answers either way.
+        let _ = self.timeline.try_poll();
+        let completed = self.timeline.completed();
+        let done = |&v: &TimelineValue| v <= completed && !self.timeline.is_lost(v);
+        self.value.iter().chain(&self.earlier).all(done)
+    }
+
+    /// [`Error::GpuFailed`] while a failure is latched, and for good if one
+    /// lost the render, a render before it or one issued into its target
+    /// buffer since. Never polls.
+    fn check_kept(&self) -> Result<(), Error> {
+        self.timeline.check_kept(self.value.as_slice())?;
+        self.timeline.check_kept(&self.earlier)?;
+        let writers = self.writers.lock().expect("the writers' lock");
+        self.timeline.check_kept(&writers)
     }
 
     /// Waits until the render, and every render issued before it, has
@@ -1172,17 +1276,34 @@ impl InPlace {
     ///
     /// # Panics
     ///
-    /// On an internal error: a command buffer that does not complete, or
-    /// a set error word.
+    /// Where [`Self::try_wait`] fails, and on an internal error: a set
+    /// error word.
     pub fn wait(&self) {
-        self.timeline.wait_each(&self.earlier);
+        self.timeline.or_panic(self.try_wait());
+    }
+
+    /// [`Self::wait`], a failed command buffer an error.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::GpuFailed`] from a failed command buffer until the
+    /// renderer recovers (design/030), and for good if it lost the render,
+    /// a render before it or one issued into its target buffer since.
+    ///
+    /// # Panics
+    ///
+    /// On an internal error: a set error word.
+    pub fn try_wait(&self) -> Result<(), Error> {
+        self.check_kept()?;
+        self.timeline.try_wait_each(&self.earlier)?;
         let Some(value) = self.value else {
-            return;
+            return Ok(());
         };
-        self.timeline.wait_until(value);
+        self.timeline.try_wait_until(value)?;
         if let Some(error) = &self.error {
             error.check();
         }
+        Ok(())
     }
 
     /// Waits for the render, and for every render issued up to this call
@@ -1195,16 +1316,30 @@ impl InPlace {
     /// As [`Self::wait`], and if a later render's command buffer does not
     /// complete.
     pub fn pixels(&self) -> Vec<u8> {
-        self.wait();
+        self.timeline.or_panic(self.try_pixels())
+    }
+
+    /// [`Self::pixels`], a failed command buffer an error.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::try_wait`], and if a later render's command buffer does
+    /// not complete; no pixel is then read.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::try_wait`].
+    pub fn try_pixels(&self) -> Result<Vec<u8>, Error> {
+        self.try_wait()?;
         let writers = self.writers.lock().expect("the writers' lock").clone();
-        self.timeline.wait_each(&writers);
+        self.timeline.try_wait_each(&writers)?;
         let len = 4 * self.size.width as usize * self.size.height as usize;
         // SAFETY: shared storage holding the surface's pixels, written by
         // no pending GPU work: every render issued into it up to here has
         // completed (waited for above), and none is issued during the
         // copy: neither the token nor the renderer is `Send`, so the
         // renderer lives on the thread running this call.
-        unsafe { read_shared_range(&self.target, 0, len) }
+        Ok(unsafe { read_shared_range(&self.target, 0, len) })
     }
 }
 
@@ -1215,24 +1350,40 @@ fn reclaim_all(
     timeline: &SharedTimeline,
     log: &mut FrameLog,
     probe: Option<&testing::Probe>,
-) {
+) -> Result<(), Error> {
+    timeline.check()?;
     let mut order: Vec<usize> = (0..SLOTS).collect();
     order.sort_by_key(|&i| frame_slots[i].issued);
     for i in order {
-        frame_slots[i].reclaim(i, timeline, log, probe);
+        frame_slots[i].reclaim(i, timeline, log, probe)?;
     }
+    Ok(())
 }
 
-/// Waits for each of `buffers` in order with `wait`.
+/// Waits for each of `buffers` in order with `wait`, up to the first wait
+/// that returns an error, which it returns.
+fn try_wait_each<T, E>(buffers: &[T], mut wait: impl FnMut(&T) -> Result<(), E>) -> Result<(), E> {
+    for buffer in buffers {
+        wait(buffer)?;
+    }
+    Ok(())
+}
+
+/// As [`try_wait_each`].
 ///
 /// # Panics
 ///
 /// On the first wait that returns an error, with that error.
-fn wait_each<T>(buffers: &[T], mut wait: impl FnMut(&T) -> Result<(), String>) {
-    for buffer in buffers {
-        if let Err(e) = wait(buffer) {
-            panic!("internal error: a render's command buffer did not complete: {e}");
-        }
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the panicking form its tests call; the renderer passes errors up"
+    )
+)]
+fn wait_each<T>(buffers: &[T], wait: impl FnMut(&T) -> Result<(), String>) {
+    if let Err(e) = try_wait_each(buffers, wait) {
+        panic!("{WAIT_FAILED}: {e}");
     }
 }
 
@@ -1249,9 +1400,11 @@ fn wait_each<T>(buffers: &[T], mut wait: impl FnMut(&T) -> Result<(), String>) {
 /// bounds it recorded when the fills were queued. `render()` waits for its
 /// command buffer and copies the damaged tiles back;
 /// [`Self::render_in_place()`] does neither. A command
-/// buffer that does not complete, or a kernel that sets the counts
-/// buffer's error word, is an internal error and panics, with the error's
-/// text in the message.
+/// buffer that does not complete is [`Error::GpuFailed`] from every later
+/// call that returns a `Result` and a panic, with the error's text, from
+/// the others that would wait or read (design/030; [`Self::failure`]). A
+/// kernel that sets the counts buffer's error word is an internal error
+/// and panics.
 pub struct MetalRenderer {
     stages: Stages,
     pub(crate) kernels: Kernels,
@@ -1532,20 +1685,23 @@ impl MetalRenderer {
     ///
     /// As [`Renderer::render()`], except that there is no target to
     /// mismatch; and [`Error::TooManyDamageRects`] or
-    /// [`Error::DamageOutOfRange`] for `damage` as for the frame's.
+    /// [`Error::DamageOutOfRange`] for `damage` as for the frame's. Before
+    /// them all, [`Error::GpuFailed`] at a failed command buffer seen
+    /// before this call (design/030); one seen inside it is the same error,
+    /// though command buffers of the call may have been committed.
     ///
     /// # Panics
     ///
-    /// On an internal error: a command buffer that does not complete, or
-    /// a set error word. The error word of a render whose token was
-    /// dropped unread is reported by a later render that reclaims its
-    /// frame slot.
+    /// On an internal error: a set error word. The error word of a render
+    /// whose token was dropped unread is reported by a later render that
+    /// reclaims its frame slot.
     pub fn render_in_place(
         &mut self,
         frame: &Frame,
         tile: TileSize,
         damage: &[Rect],
     ) -> Result<InPlace, Error> {
+        self.timeline.check()?;
         {
             scope!("validate");
             validate_frame_with_images(
@@ -1556,9 +1712,9 @@ impl MetalRenderer {
         }
         image::validate_damage(damage)?;
         self.count_reads_and_waits(|r| {
-            let issued = r.render_unwaited(frame, tile, damage, None);
+            let issued = r.render_unwaited(frame, tile, damage, None)?;
             let (target, writers) = r.target_buffer(frame.size);
-            let completed = r.timeline.poll();
+            let completed = r.timeline.try_poll()?;
             let mut earlier: Vec<(u64, TimelineValue)> = r
                 .frame_slots
                 .iter()
@@ -1596,9 +1752,11 @@ impl MetalRenderer {
         tile: TileSize,
         damage: &[Rect],
         into: Option<ImageId>,
-    ) -> Option<Unwaited> {
-        let (_, issued) = self.render_stages(frame, tile, damage, None, into);
-        let issued = issued?;
+    ) -> Result<Option<Unwaited>, Error> {
+        let (_, issued) = self.render_stages(frame, tile, damage, None, into)?;
+        let Some(issued) = issued else {
+            return Ok(None);
+        };
         if let Some(probe) = &self.probe {
             probe.open(&issued.command_buffer, issued.frame_slot, &issued.counts);
         }
@@ -1606,7 +1764,7 @@ impl MetalRenderer {
         frame_slot.unread = true;
         let generation = frame_slot.generation.clone();
         let at = generation.load(Ordering::Acquire);
-        Some(Unwaited {
+        Ok(Some(Unwaited {
             value: issued.value,
             frame_slot: issued.frame_slot,
             error: ErrorWords {
@@ -1614,24 +1772,40 @@ impl MetalRenderer {
                 generation,
                 issued: at,
             },
-        })
+        }))
     }
 
     /// The renderer's completed value (design/014, "The public surface"):
     /// the largest value such that every command buffer the renderer
-    /// committed with a value up to it has completed; 0 before any.
+    /// committed with a value up to it has finished; 0 before any.
     /// Values are given at commit, 1, 2, 3 in commit order: to a render
     /// (with the flush it joined), to a flush committed apart, and to a
     /// chunked fill's last command buffer. Polls the command buffers in
     /// flight, oldest first, on this thread; never blocks and counts
     /// nothing.
     ///
-    /// # Panics
-    ///
-    /// On an internal error: a command buffer up to the first one still
-    /// running that ended in error.
+    /// A command buffer that ended in error stops it (design/030): the
+    /// failure is latched ([`Self::failure`]) and the value returned stays
+    /// the last before it. That a value's work has finished does not say
+    /// that it was not lost; [`Self::is_lost`] does.
     pub fn completed(&self) -> TimelineValue {
-        self.timeline.poll()
+        // Completed, which a failure freezes, answers either way.
+        let _ = self.timeline.try_poll();
+        self.timeline.completed()
+    }
+
+    /// The first command buffer seen ended in error (design/030), by a
+    /// call of the renderer or of a token; `None` when there is none.
+    /// Never polls, never blocks.
+    pub fn failure(&self) -> Option<Failure> {
+        self.timeline.failure()
+    }
+
+    /// Whether the work of `value` is lost (design/030): it was committed,
+    /// and had not been seen complete when a command buffer was seen ended
+    /// in error. A value lost stays so. Never polls, never blocks.
+    pub fn is_lost(&self, value: TimelineValue) -> bool {
+        self.timeline.is_lost(value)
     }
 
     /// The value after which `raster` can be read (design/014, "The
@@ -1648,9 +1822,11 @@ impl MetalRenderer {
     ///
     /// # Errors
     ///
-    /// [`Error::UnknownRaster`] if `raster` is not held: never issued,
-    /// or released.
+    /// [`Error::GpuFailed`] while a failure is latched (design/030);
+    /// [`Error::UnknownRaster`] if `raster` is not held: never issued, or
+    /// released.
     pub fn ready_at(&self, raster: RasterId) -> Result<Option<TimelineValue>, Error> {
+        self.timeline.check()?;
         let header = self.header_of(raster).ok_or(Self::unknown(raster))?;
         Ok(self.pool.ready_at(header))
     }
@@ -1670,9 +1846,22 @@ impl MetalRenderer {
     /// # Panics
     ///
     /// If `value` is above the last value issued (it would never
-    /// complete), and on an internal error: a command buffer up to
-    /// `value` that ended in error.
+    /// complete), and where [`Self::try_wait_until`] fails.
     pub fn wait_until(&self, value: TimelineValue) {
+        self.timeline.or_panic(self.try_wait_until(value));
+    }
+
+    /// [`Self::wait_until`], a failed command buffer an error.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::GpuFailed`] at a command buffer that ended in error, seen
+    /// here or before (design/030), whatever `value`.
+    ///
+    /// # Panics
+    ///
+    /// If `value` is above the last value issued.
+    pub fn try_wait_until(&self, value: TimelineValue) -> Result<(), Error> {
         let issued = self.timeline.issued();
         assert!(
             value <= issued,
@@ -1680,7 +1869,8 @@ impl MetalRenderer {
             value.get(),
             issued.get()
         );
-        self.timeline.wait_until(value);
+        self.timeline.try_wait_until(value)?;
+        Ok(())
     }
 
     /// The rasterize stage on the GPU; with `capture`, the pieces after
@@ -1719,8 +1909,9 @@ impl MetalRenderer {
     /// Queues `fill`, validated, under a new id and header slot. When the
     /// fill does not fit the queue's open chain by capacity (design/019's
     /// T1) and the guard holds, the queue is first flushed early, without
-    /// the fill, which then opens the new queue.
-    fn queue_fill(&mut self, fill: &PreparedFill) -> RasterId {
+    /// the fill, which then opens the new queue. Fails only at a failed
+    /// command buffer that flush, or the guard's poll, meets.
+    fn queue_fill(&mut self, fill: &PreparedFill) -> Result<RasterId, Error> {
         // The fill's segments are converted straight onto the queue's,
         // measured as they are, and walked there once more.
         let mut first = self.queue_segments.len();
@@ -1732,14 +1923,14 @@ impl MetalRenderer {
         } else if self
             .open
             .add(b.pieces, b.rows, b.columns, capacity, self.piece_max_bits)
-            && self.early_guard()
+            && self.early_guard()?
         {
             // The fill's segments are moved aside, the queue flushed, and
             // they become the new list's first.
             let mut moved = core::mem::take(&mut self.moved_segments);
             moved.clear();
             moved.extend(self.queue_segments.drain(first..));
-            self.early_flush();
+            self.early_flush()?;
             first = self.queue_segments.len();
             self.queue_segments.extend_from_slice(&moved);
             self.moved_segments = moved;
@@ -1773,7 +1964,7 @@ impl MetalRenderer {
         };
         self.queue.push(q);
         self.queued_pieces = self.queued_pieces.saturating_add(b.pieces);
-        self.new_id(header)
+        Ok(self.new_id(header))
     }
 
     /// A new id for the raster in header slot `header`.
@@ -1800,12 +1991,12 @@ impl MetalRenderer {
     /// Rasterizes `fill`, validated, on the model and writes its raster
     /// into the pool from the CPU, under a new id: the stages below
     /// [`Stages::All`]. Waits for every render and flush first.
-    fn add_on_cpu(&mut self, fill: &PreparedFill) -> RasterId {
+    fn add_on_cpu(&mut self, fill: &PreparedFill) -> Result<RasterId, Error> {
         let segments = rasterize::segments_of(fill);
         let (raster, _) = rasterize::rasterize(&segments, rasterize::rule_word(fill.rule));
         let (_, _, rows, _) = raster::fill_box(&segments);
-        self.wait_all();
-        self.sync_pool();
+        self.wait_all()?;
+        self.sync_pool()?;
         let entries = raster.entries.len() as u64;
         let header = self.pool.assign(rows + 1, entries);
         if !self.pool.fits(entries, u64::from(rows) + 1) {
@@ -1818,14 +2009,12 @@ impl MetalRenderer {
                 u64::from(rows) + 1,
                 &mut created,
             );
-            if let Err(e) = crate::metal::commit_and_wait(&command_buffer) {
-                panic!("internal error: the pool's growth did not complete: {e}");
-            }
+            self.timeline.commit_and_wait(&command_buffer)?;
             self.pool.waited();
         }
         self.pool.cpu_add(header, &raster);
         self.set_bound(header, RasterBound::of_header(&raster.header));
-        self.new_id(header)
+        Ok(self.new_id(header))
     }
 
     /// Records header slot `header`'s bound.
@@ -1872,13 +2061,23 @@ impl MetalRenderer {
     /// whose blocking is recorded in `flush_set_waits`. A flush without
     /// chains writes no staging set and waits for none.
     ///
+    /// # Errors
+    ///
+    /// [`Error::GpuFailed`] while a failure is latched, and if a poll or a
+    /// wait of it sees a command buffer that did not complete. The queue
+    /// and the group are then as the flush left them, and command buffers
+    /// of it may have been committed.
+    ///
     /// # Panics
     ///
-    /// At a selection without the sort on the GPU with fills queued, or
-    /// if an earlier flush did not complete.
-    pub(crate) fn flush_queue(&mut self, into: Option<&CommandBuffer>) -> Option<FlushLog> {
+    /// At a selection without the sort on the GPU with fills queued.
+    pub(crate) fn flush_queue(
+        &mut self,
+        into: Option<&CommandBuffer>,
+    ) -> Result<Option<FlushLog>, Error> {
+        self.timeline.check()?;
         let group = core::mem::take(&mut self.group);
-        let own = self.flush_queue_as(into, None, group.made == 0);
+        let own = self.flush_queue_as(into, None, group.made == 0)?;
         let closed = |log: FlushLog| FlushLog {
             early: group.made,
             early_deferred: group.deferrals,
@@ -1889,7 +2088,7 @@ impl MetalRenderer {
             None if group.made > 0 => self.flush_log = closed(FlushLog::default()),
             None => {}
         }
-        own
+        Ok(own)
     }
 
     /// design/019's early flush at a T1 or a T2 whose guard held
@@ -1897,13 +2096,14 @@ impl MetalRenderer {
     /// own, not waited for, its chains' tables in early set k (k the early
     /// flushes the group made before it), the due compaction encoded only
     /// when k is 0. Adds its log to the group's.
-    fn early_flush(&mut self) {
+    fn early_flush(&mut self) -> Result<(), Error> {
         let k = self.group.made as usize;
         let log = self
-            .flush_queue_as(None, Some(k), k == 0)
+            .flush_queue_as(None, Some(k), k == 0)?
             .expect("internal error: an early flush with nothing queued");
         self.group.made += 1;
         self.group.log = self.group.log.plus(&log);
+        Ok(())
     }
 
     /// Whether a T1 or a T2 makes an early flush: early flushes are on and the
@@ -1914,12 +2114,12 @@ impl MetalRenderer {
     /// a due compaction would wait for nothing: neither for its settling
     /// nor for its table. When early flushes are on and the guard fails,
     /// the trigger is deferred and the group makes no further early flush.
-    fn early_guard(&mut self) -> bool {
+    fn early_guard(&mut self) -> Result<bool, Error> {
         let on = self.early_set.unwrap_or(
             self.piece_capacity == PIECE_CAPACITY && self.piece_max_bits == BATCH_PIECE_MAX_BITS,
         );
         if !on {
-            return false;
+            return Ok(false);
         }
         let k = self.group.made as usize;
         let made = !self.group.deferred
@@ -1927,7 +2127,7 @@ impl MetalRenderer {
             && !self.early_held[k]
             && self.chunked_queued == 0
             && {
-                let completed = self.poll_flushes();
+                let completed = self.poll_flushes()?;
                 let waits = |v: Option<TimelineValue>| v.is_some_and(|v| v > completed);
                 !waits(self.staging_busy_until[STAGING_SETS + k])
                     && !(k == 0
@@ -1938,7 +2138,7 @@ impl MetalRenderer {
             self.group.deferred = true;
             self.group.deferrals += 1;
         }
-        made
+        Ok(made)
     }
 
     /// design/019's T2, at the end of a batch call (`rasterize_all`,
@@ -1949,15 +2149,16 @@ impl MetalRenderer {
     /// fill queued and not yet flushed, in both queues, earlier calls'
     /// included (`queued_pieces`). An empty queue makes no T2,
     /// whatever the floor; a floor of `u32::MAX` none.
-    fn tail_trigger(&mut self) {
+    fn tail_trigger(&mut self) -> Result<(), Error> {
         let empty = self.queue.is_empty() && self.flat.queue.is_empty();
         if !empty
             && self.tail_floor != u32::MAX
             && self.queued_pieces >= u64::from(self.tail_floor)
-            && self.early_guard()
+            && self.early_guard()?
         {
-            self.early_flush();
+            self.early_flush()?;
         }
+        Ok(())
     }
 
     /// Rebuilds the open chains, the count of queued chunked fills and
@@ -1995,10 +2196,10 @@ impl MetalRenderer {
         into: Option<&CommandBuffer>,
         early: Option<usize>,
         may_compact: bool,
-    ) -> Option<FlushLog> {
+    ) -> Result<Option<FlushLog>, Error> {
         let compaction_due = may_compact && self.pool.compact_pending;
         if self.queue.is_empty() && self.flat.queue.is_empty() && !compaction_due {
-            return None;
+            return Ok(None);
         }
         let mut flush_slice = span!("flush");
         // design/019: under a probe, the call's wall time for the entry of
@@ -2008,7 +2209,7 @@ impl MetalRenderer {
         if compaction_due {
             let blocked = {
                 scope!("settle");
-                self.settle_for_compaction()
+                self.settle_for_compaction()?
             };
             if into.is_some() {
                 self.frame_log.waits += blocked;
@@ -2053,7 +2254,7 @@ impl MetalRenderer {
         // free: no wait (I9, I10).
         let (set, blocked) = match early {
             Some(k) => (STAGING_SETS + k, 0),
-            None if chained => self.take_staging_set(),
+            None if chained => self.take_staging_set()?,
             None => (0, 0),
         };
         self.flush_set_waits = blocked;
@@ -2092,7 +2293,7 @@ impl MetalRenderer {
             &mut log,
             &mut created,
             compaction_due,
-        );
+        )?;
         log.compute_passes = crate::metal::tally().since(start).encoders as u32;
         log.buffers_created = created;
         let clear_slice = span!("clear");
@@ -2132,7 +2333,7 @@ impl MetalRenderer {
         flush_slice.arg("chains", log.chains);
         flush_slice.arg("early", u32::from(early.is_some()));
         flush_slice.arg("items", log.items);
-        Some(log)
+        Ok(Some(log))
     }
 
     /// Takes a staging set for a flush's chains ([`choose_staging_set`]):
@@ -2140,22 +2341,17 @@ impl MetalRenderer {
     /// else waits until the older set's busy-until (one wait, counted in
     /// the thread's [`crate::metal::Tally`]) and takes it. Returns the set
     /// and the waits that blocked (0 or 1).
-    ///
-    /// # Panics
-    ///
-    /// If a command buffer up to the older set's busy-until did not
-    /// complete.
-    fn take_staging_set(&mut self) -> (usize, u32) {
-        let completed = self.poll_flushes();
+    fn take_staging_set(&mut self) -> Result<(usize, u32), Error> {
+        let completed = self.poll_flushes()?;
         let busy: &[Option<TimelineValue>; STAGING_SETS] = self.staging_busy_until[..STAGING_SETS]
             .try_into()
             .expect("the first sets are the flushes' that are not early");
         match choose_staging_set(busy, completed) {
-            StagingChoice::Free(set) => (set, 0),
+            StagingChoice::Free(set) => Ok((set, 0)),
             StagingChoice::WaitFor(set, value) => {
-                let blocked = u32::from(self.timeline.wait_until(value));
-                self.poll_flushes();
-                (set, blocked)
+                let blocked = u32::from(self.timeline.try_wait_until(value)?);
+                self.poll_flushes()?;
+                Ok((set, blocked))
             }
         }
     }
@@ -2315,7 +2511,8 @@ impl MetalRenderer {
     /// holds its chains (or its compaction and growth alone), its value
     /// and the instant its commit returned (design/019's [`FlushTimes`]);
     /// `None` without a probe, with `into`, or when no such command
-    /// buffer was committed (a chunked fill's are not).
+    /// buffer was committed (a chunked fill's are not). Fails only at a
+    /// chunked fill's command buffer waited for that did not complete.
     ///
     /// [`FlushTimes`]: testing::FlushTimes
     #[expect(
@@ -2331,7 +2528,7 @@ impl MetalRenderer {
         log: &mut FlushLog,
         created: &mut u32,
         compaction_due: bool,
-    ) -> Option<(Retained<CommandBuffer>, TimelineValue, std::time::Instant)> {
+    ) -> Result<Option<(Retained<CommandBuffer>, TimelineValue, std::time::Instant)>, Error> {
         let encode_slice = span!("encode");
         // `own` is the flush's own command buffer. The compaction and
         // growth go into it when a fill is chunked (it becomes that
@@ -2384,6 +2581,7 @@ impl MetalRenderer {
                 pool: self.pool.target(),
                 header: q.header,
                 first: own.take(),
+                timeline: &self.timeline,
             };
             let (committed, last, chunks) = raster::rasterize_into_pool(
                 &self.kernels,
@@ -2393,7 +2591,7 @@ impl MetalRenderer {
                 q.rule,
                 self.piece_capacity,
                 into,
-            );
+            )?;
             log.command_buffers += committed;
             self.last_chunks = chunks;
             log.chunked_fills += 1;
@@ -2484,9 +2682,9 @@ impl MetalRenderer {
             submit_slice.arg("value", value.get());
             drop(submit_slice);
             self.flushes.push(value);
-            return kept.zip(committed).map(|(cb, at)| (cb, value, at));
+            return Ok(kept.zip(committed).map(|(cb, at)| (cb, value, at)));
         }
-        None
+        Ok(None)
     }
 
     /// Encodes the flush's flat chains into `command_buffer` (design/017,
@@ -2794,26 +2992,24 @@ impl MetalRenderer {
 
     /// Waits until each flush committed and not yet waited for (each
     /// value of [`Self::flushes`], one wait each); returns how many
-    /// blocked.
-    ///
-    /// # Panics
-    ///
-    /// If a command buffer up to one of them did not complete.
-    pub(crate) fn wait_flushes(&mut self) -> u32 {
+    /// blocked. Fails also with nothing to wait for while a failure is
+    /// latched, so that what follows it may read the pool.
+    pub(crate) fn wait_flushes(&mut self) -> Result<u32, Error> {
+        self.timeline.check()?;
         let flushes = core::mem::take(&mut self.flushes);
-        self.timeline.wait_each(&flushes)
+        self.timeline.try_wait_each(&flushes)
     }
 
     /// Waits for the flushes committed, reads what they wrote of the pool
     /// and folds the pending releases ([`Self::learn_complete`],
     /// `GpuPool::fold_pending`); returns the waits that blocked.
-    pub(crate) fn sync_pool(&mut self) -> u32 {
-        let blocked = self.wait_flushes();
+    pub(crate) fn sync_pool(&mut self) -> Result<u32, Error> {
+        let blocked = self.wait_flushes()?;
         let completed = self.timeline.completed();
         self.read_flat_words(completed);
         self.learn_complete(completed);
         self.pool.fold_pending(completed);
-        blocked
+        Ok(blocked)
     }
 
     /// Reads, without waiting, what the flushes wrote of the pool as far as
@@ -2828,11 +3024,11 @@ impl MetalRenderer {
 
     /// Polls, forgets the flushes seen complete (they need no wait), and
     /// returns completed.
-    fn poll_flushes(&mut self) -> TimelineValue {
-        let completed = self.timeline.poll();
+    fn poll_flushes(&mut self) -> Result<TimelineValue, Error> {
+        let completed = self.timeline.try_poll()?;
         self.flushes.retain(|&v| v > completed);
         self.read_flat_words(completed);
-        completed
+        Ok(completed)
     }
 
     /// Settles the pool before a due compaction is encoded (design/014 Q2
@@ -2845,15 +3041,15 @@ impl MetalRenderer {
     /// reads the table the CPU writes next, is complete (I2): it may still
     /// run when every raster is learned and no release is pending. Returns
     /// the waits that blocked (0 to 2).
-    fn settle_for_compaction(&mut self) -> u32 {
-        let mut completed = self.poll_flushes();
+    fn settle_for_compaction(&mut self) -> Result<u32, Error> {
+        let mut completed = self.poll_flushes()?;
         self.learn_complete(completed);
         let mut blocked = 0;
         if let Some(need) = self.pool.settle_value()
             && need > completed
         {
-            blocked = u32::from(self.timeline.wait_until(need));
-            completed = self.poll_flushes();
+            blocked = u32::from(self.timeline.try_wait_until(need)?);
+            completed = self.poll_flushes()?;
             self.learn_complete(completed);
         }
         self.pool.fold_pending(completed);
@@ -2861,9 +3057,9 @@ impl MetalRenderer {
             && let Some(busy) = self.pool.table_busy_until()
             && busy > completed
         {
-            blocked += u32::from(self.timeline.wait_until(busy));
+            blocked += u32::from(self.timeline.try_wait_until(busy)?);
         }
-        blocked
+        Ok(blocked)
     }
 
     /// Drops the queued fill of header slot `header` from the queue: its
@@ -2905,30 +3101,30 @@ impl MetalRenderer {
 
     /// Waits for every render still running (counted in the frame log)
     /// and frees every frame slot.
-    pub(crate) fn wait_all(&mut self) {
+    pub(crate) fn wait_all(&mut self) -> Result<(), Error> {
         reclaim_all(
             &mut self.frame_slots,
             &self.timeline,
             &mut self.frame_log,
             self.probe.as_ref(),
-        );
+        )
     }
 
     /// As [`Self::wait_all`], the waits counted in `log` instead of the
     /// frame log.
-    pub(crate) fn wait_all_into(&mut self, log: &mut FrameLog) {
+    pub(crate) fn wait_all_into(&mut self, log: &mut FrameLog) -> Result<(), Error> {
         reclaim_all(
             &mut self.frame_slots,
             &self.timeline,
             log,
             self.probe.as_ref(),
-        );
+        )
     }
 
     /// A frame slot free for the CPU to write: the first whose last
     /// render has finished, else the oldest, after waiting for it.
-    fn free_frame_slot(&mut self) -> usize {
-        let completed = self.timeline.poll();
+    fn free_frame_slot(&mut self) -> Result<usize, Error> {
+        let completed = self.timeline.try_poll()?;
         let i = (0..SLOTS)
             .find(|&i| self.frame_slots[i].is_free(completed))
             .unwrap_or_else(|| {
@@ -2936,8 +3132,8 @@ impl MetalRenderer {
                     .min_by_key(|&i| self.frame_slots[i].issued)
                     .expect("at least one frame slot")
             });
-        self.frame_slots[i].reclaim(i, &self.timeline, &mut self.frame_log, self.probe.as_ref());
-        i
+        self.frame_slots[i].reclaim(i, &self.timeline, &mut self.frame_log, self.probe.as_ref())?;
+        Ok(i)
     }
 
     /// The target buffer for a surface of `size`, made (zeroed) when the
@@ -2991,10 +3187,15 @@ impl MetalRenderer {
     /// (`render()`, `render_in_place()`, `render_unchecked()`), which
     /// runs it inside [`Self::count_reads_and_waits`].
     ///
+    /// # Errors
+    ///
+    /// [`Error::GpuFailed`] if a poll or a wait sees a command buffer that
+    /// did not complete, the render's own included: `target` is then
+    /// untouched, and no error word is read.
+    ///
     /// # Panics
     ///
-    /// If a command buffer does not complete, or one tile has more
-    /// candidates than one pass holds.
+    /// If one tile has more candidates than one pass holds.
     fn render_stages(
         &mut self,
         frame: &Frame,
@@ -3002,7 +3203,7 @@ impl MetalRenderer {
         damage: &[Rect],
         target: Option<&mut Target>,
         into: Option<ImageId>,
-    ) -> (u32, Option<Issued>) {
+    ) -> Result<(u32, Option<Issued>), Error> {
         self.frame_log = FrameLog::default();
         self.key_log = KeyLog {
             max_capacity: self.max_capacity,
@@ -3010,19 +3211,16 @@ impl MetalRenderer {
         };
         self.skip_stats.clear();
         // Flushes that finished need no wait, though the timeline's poll
-        // still checks each status up to the first running (one that ended
-        // in error panics); one still running is waited for only if this
-        // render flushes again while both staging sets are busy (the
-        // older). No test reaches the error, since no hook can end a
-        // command buffer in error; `keep_flush()`'s unit tests decide what
-        // is kept, dropped or reported.
-        self.poll_flushes();
+        // still checks each status up to the first running; one still
+        // running is waited for only if this render flushes again while
+        // both staging sets are busy (the older).
+        self.poll_flushes()?;
         // With place on the GPU, the flush is encoded into the frame's
         // command buffer, ahead of its passes; below, the model reads the
         // pool from the CPU, so the flush runs (and is waited for) first.
         let frame_cb = self.gpu_place().then(|| self.kernels.command_buffer());
         let mut joined = false;
-        if let Some(flush) = self.flush_queue(frame_cb.as_deref()) {
+        if let Some(flush) = self.flush_queue(frame_cb.as_deref())? {
             self.frame_log.waits += self.flush_set_waits;
             self.frame_log.command_buffers += flush.command_buffers;
             self.frame_log.buffers_created += flush.buffers_created;
@@ -3053,7 +3251,7 @@ impl MetalRenderer {
                 drop(submit_slice);
                 self.flushes.push(value);
             }
-            return (0, None);
+            return Ok((0, None));
         }
         // Validation has checked every id (`render_unchecked()`'s caller
         // promises it); the assert keeps a released one from reaching the
@@ -3107,16 +3305,18 @@ impl MetalRenderer {
             buffer: &target_buffer,
             offset: target_offset,
         };
-        let issued = self.issue(&tables, images, &plans, tile, size, &pixels, frame_cb);
+        let issued = self.issue(&tables, images, &plans, tile, size, &pixels, frame_cb)?;
         self.on_commit(issued.value);
         if let Some(writers) = writers {
-            // The poll panics at a command buffer that ended in error, so
-            // no later read of the target buffer meets it. No test reaches
-            // this, since no hook can end a command buffer in error.
-            let completed = self.timeline.poll();
+            // The render writes the target buffer whether or not the poll
+            // meets a failure: the tokens of the renders before it learn
+            // here that its value is theirs to wait for, or lost.
+            let polled = self.timeline.try_poll();
+            let completed = self.timeline.completed();
             let mut writers = writers.lock().expect("the writers' lock");
             writers.retain(|&v| v > completed);
             writers.push(issued.value);
+            polled?;
         }
         if joined {
             // The flush in it: its staging set's busy-until is this value
@@ -3137,18 +3337,18 @@ impl MetalRenderer {
         });
 
         let Some(target) = target else {
-            return (0, Some(issued));
+            return Ok((0, Some(issued)));
         };
         // Earlier renders' writes reach the CPU when their command
         // buffers complete; this render's frame slot is not unread, so its
         // error words are read here.
-        self.wait_all();
+        self.wait_all()?;
         let error = issued.counts.iter().fold(0, |e, c| e | error_word(c));
         if let Some(probe) = &self.probe {
             probe.record(&issued.command_buffer, issued.frame_slot, &issued.counts);
         }
         copy_damaged(&target_buffer, &plans_damage(&plans), tile, size, target);
-        (error, None)
+        Ok((error, None))
     }
 
     /// Encodes the passes `plans` (each with a damaged tile) of one render
@@ -3174,15 +3374,15 @@ impl MetalRenderer {
         size: SurfaceSize,
         pixels: &Pixels<'_>,
         command_buffer: Option<Retained<CommandBuffer>>,
-    ) -> Issued {
+    ) -> Result<Issued, Error> {
         let gpu_place = self.gpu_place();
         if !gpu_place {
             // The model reads the pool and writes its keys into `A` from
             // the CPU.
-            self.wait_all();
-            self.frame_log.waits += self.sync_pool();
+            self.wait_all()?;
+            self.frame_log.waits += self.sync_pool()?;
         }
-        let index = self.free_frame_slot();
+        let index = self.free_frame_slot()?;
         self.issued += 1;
         let most = plans.iter().map(|p| p.candidates).max().unwrap_or(0);
         let most = u32::try_from(most).expect("a pass's candidates within its capacity");
@@ -3272,9 +3472,7 @@ impl MetalRenderer {
             if !gpu_place && n > 0 {
                 // The model's keys of this pass are written into `A` from
                 // the CPU: the pass before must be done with it.
-                if let Err(e) = crate::metal::commit_and_wait(&command_buffer) {
-                    panic!("internal error: the render's command buffer did not complete: {e}");
-                }
+                timeline.commit_and_wait(&command_buffer)?;
                 log.waits += 1;
                 command_buffer = k.command_buffer();
                 log.command_buffers += 1;
@@ -3476,12 +3674,12 @@ impl MetalRenderer {
         frame_slot.used = plans.len();
         frame_slot.issued = *issued;
         frame_slot.unread = false;
-        Issued {
+        Ok(Issued {
             command_buffer,
             value,
             frame_slot: index,
             counts: counts_out,
-        }
+        })
     }
 }
 
@@ -3733,21 +3931,26 @@ impl Renderer for MetalRenderer {
     /// queued drops it. When it does not fit the queue's open chain by
     /// capacity, the queue may first be flushed early. Below
     /// [`Stages::All`], rasterizes it on the model and writes it into the
-    /// pool at once.
+    /// pool at once. Before the validation, and from such a flush,
+    /// [`Error::GpuFailed`] (design/030).
     fn rasterize(&mut self, fill: &PreparedFill) -> Result<RasterId, Error> {
+        self.timeline.check()?;
         validate_prepared_fill(fill)?;
-        Ok(if self.stages == Stages::All {
+        if self.stages == Stages::All {
             self.queue_fill(fill)
         } else {
             self.add_on_cpu(fill)
-        })
+        }
     }
 
     /// Validates every fill first, failing with the first invalid fill's
     /// error and queueing nothing, then does what one
-    /// [`Renderer::rasterize()`] call per fill would, in slice order.
+    /// [`Renderer::rasterize()`] call per fill would, in slice order. At a
+    /// failed command buffer no id is returned, though rasters of the call
+    /// may be held.
     fn rasterize_all(&mut self, fills: &[PreparedFill]) -> Result<Vec<RasterId>, Error> {
         scope!("rasterize_all");
+        self.timeline.check()?;
         for fill in fills {
             validate_prepared_fill(fill)?;
         }
@@ -3760,8 +3963,8 @@ impl Renderer for MetalRenderer {
                     self.add_on_cpu(fill)
                 }
             })
-            .collect();
-        self.tail_trigger();
+            .collect::<Result<_, _>>()?;
+        self.tail_trigger()?;
         Ok(ids)
     }
 
@@ -3776,12 +3979,15 @@ impl Renderer for MetalRenderer {
     /// whose size is learned is folded (its size added to the pool's
     /// holes, its slot freed); one not yet learned is pending, and folds
     /// at a later fold point. When the holes exceed the live size, the
-    /// next flush compacts the pool.
+    /// next flush compacts the pool. A failed command buffer, seen here or
+    /// before, fails nothing: nothing is learned or folded at the fold
+    /// point, and the rest is done from the CPU's own record.
     fn release(&mut self, raster: RasterId) -> Result<(), Error> {
         let header = self.header_of(raster).ok_or(Self::unknown(raster))?;
         self.rasters[raster.0 as usize] = RELEASED;
-        if self.pool.release_learns(header) {
-            let completed = self.poll_flushes();
+        if self.pool.release_learns(header)
+            && let Ok(completed) = self.poll_flushes()
+        {
             self.learn_complete(completed);
             self.pool.fold_pending(completed);
         }
@@ -3797,16 +4003,18 @@ impl Renderer for MetalRenderer {
     /// Metal raster pool, after flushing the queue if the raster is queued
     /// and waiting until the later of the raster's ready-at and the pool's
     /// layout value (not for later flushes). A fold point, as `release`.
+    /// [`Error::GpuFailed`] at a failed command buffer, seen here or before.
     fn raster_value(&mut self, raster: RasterId) -> Result<RasterValue, Error> {
+        self.timeline.check()?;
         let header = self.header_of(raster).ok_or(Self::unknown(raster))?;
         if self.pool.is_queued(header) {
-            self.flush_queue(None);
+            self.flush_queue(None)?;
         }
         let ready = self
             .pool
             .ready_at(header)
             .expect("internal error: a flushed raster has a ready-at");
-        self.timeline.wait_until(ready);
+        self.timeline.try_wait_until(ready)?;
         let completed = self.timeline.completed();
         self.flushes.retain(|&v| v > completed);
         self.read_flat_words(completed);
@@ -3835,11 +4043,15 @@ impl Renderer for MetalRenderer {
     /// [`Stages::Place`] the flush has a command buffer of its own,
     /// waited for before the model places.
     ///
+    /// Before the validation, and when a command buffer it polls or waits
+    /// for did not complete, [`Error::GpuFailed`] (design/030), `target`
+    /// untouched.
+    ///
     /// # Panics
     ///
-    /// On an internal error: a command buffer that does not complete, or
-    /// a set error word.
+    /// On an internal error: a set error word.
     fn render(&mut self, frame: &Frame, tile: TileSize, target: &mut Target) -> Result<(), Error> {
+        self.timeline.check()?;
         {
             scope!("validate");
             validate_render_with_images(
@@ -3850,22 +4062,23 @@ impl Renderer for MetalRenderer {
             )?;
         }
         self.count_reads_and_waits(|r| {
-            let (error, _) = r.render_stages(frame, tile, &frame.damage, Some(target), None);
+            let (error, _) = r.render_stages(frame, tile, &frame.damage, Some(target), None)?;
             assert_eq!(error, 0, "internal error: composite set the error word");
-        });
-        Ok(())
+            Ok(())
+        })
     }
 
     /// An image in the image pool, which grows when it has no room (a
     /// GPU copy, at the head of the next command buffer that names an
-    /// image). Never waits.
+    /// image). Never waits. [`Error::GpuFailed`] at a failed command
+    /// buffer, seen here or before (design/030).
     fn create_image(&mut self, desc: ImageDesc) -> Result<ImageId, Error> {
         self.make_image(desc)
     }
 
     /// Writes in place when nothing on the GPU has still to use the image,
     /// else stages the bytes for the next command buffer that names it.
-    /// Never waits.
+    /// Never waits. [`Error::GpuFailed`] as [`Self::create_image`].
     fn write_image(&mut self, image: ImageId, rect: TexelRect, bytes: &[u8]) -> Result<(), Error> {
         self.upload_to_image(image, rect, bytes)
     }
@@ -3887,8 +4100,10 @@ impl Renderer for MetalRenderer {
 impl FlatRenderer for MetalRenderer {
     /// `validate_flat`, then the path's kept points and subpath ends
     /// appended to the arena under the next id. Never waits, never
-    /// commits, reads nothing back.
+    /// commits, reads nothing back. [`Error::GpuFailed`], here and from the
+    /// rasterize calls below, as [`Renderer::rasterize`].
     fn upload_flat(&mut self, flat: &FlatPath) -> Result<FlatId, Error> {
+        self.timeline.check()?;
         let figures = validate_flat(flat)?;
         self.upload_validated(flat, figures)
     }
@@ -3899,9 +4114,10 @@ impl FlatRenderer for MetalRenderer {
     /// (`open` false), its id issued. Otherwise as `rasterize` of
     /// `transform_flat`.
     fn rasterize_placed(&mut self, flat: FlatId, placed: &Placed) -> Result<RasterId, Error> {
+        self.timeline.check()?;
         let record = *self.flat.arena.book.get(flat.0)?;
         let bounds = validate_placed(&record.figures, placed)?;
-        Ok(self.place_flat(flat.0, *placed, bounds))
+        self.place_flat(flat.0, *placed, bounds)
     }
 
     /// Validates every pair (a path held, `validate_placed`) before any
@@ -3909,6 +4125,7 @@ impl FlatRenderer for MetalRenderer {
     /// `rasterize_placed` per pair in order.
     fn rasterize_placed_all(&mut self, fills: &[(FlatId, Placed)]) -> Result<Vec<RasterId>, Error> {
         scope!("rasterize_placed_all");
+        self.timeline.check()?;
         let mut bounds = Vec::with_capacity(fills.len());
         for (flat, placed) in fills {
             let record = self.flat.arena.book.get(flat.0)?;
@@ -3918,8 +4135,8 @@ impl FlatRenderer for MetalRenderer {
             .iter()
             .zip(bounds)
             .map(|((flat, placed), b)| self.place_flat(flat.0, *placed, b))
-            .collect();
-        self.tail_trigger();
+            .collect::<Result<_, _>>()?;
+        self.tail_trigger()?;
         Ok(ids)
     }
 
@@ -3927,6 +4144,7 @@ impl FlatRenderer for MetalRenderer {
     /// figures, which `validate_flat` gave; the path is not validated
     /// again.
     fn upload_checked(&mut self, flat: &CheckedFlat) -> Result<FlatId, Error> {
+        self.timeline.check()?;
         self.upload_validated(flat.path(), *flat.figures())
     }
 
@@ -3941,6 +4159,7 @@ impl FlatRenderer for MetalRenderer {
         fills: &[(FlatId, CheckedPlaced)],
     ) -> Result<Vec<RasterId>, Error> {
         scope!("rasterize_checked_all");
+        self.timeline.check()?;
         for (flat, checked) in fills {
             let record = self.flat.arena.book.get(flat.0)?;
             if !checked.fits(&record.figures) {
@@ -3950,8 +4169,8 @@ impl FlatRenderer for MetalRenderer {
         let ids = fills
             .iter()
             .map(|(flat, checked)| self.place_flat(flat.0, checked.placed(), checked.bounds()))
-            .collect();
-        self.tail_trigger();
+            .collect::<Result<_, _>>()?;
+        self.tail_trigger()?;
         Ok(ids)
     }
 
@@ -3988,14 +4207,15 @@ impl MetalRenderer {
     /// piece capacity, pushed on the flat queue; otherwise the CPU's
     /// fallback, `transform_flat` of the path read from the arena,
     /// queued as a prepared fill (which the flush may chunk) or, below
-    /// [`Stages::All`], rasterized on the model.
+    /// [`Stages::All`], rasterized on the model. Fails as
+    /// [`Self::queue_fill`] or [`Self::add_on_cpu`].
     ///
     /// # Panics
     ///
     /// If `id` is not held, or the fallback's fill fails
     /// `validate_prepared_fill` (an internal error: `validate_placed`
     /// keeps every vertex within the limit).
-    fn place_flat(&mut self, id: u32, placed: Placed, b: PlacedBounds) -> RasterId {
+    fn place_flat(&mut self, id: u32, placed: Placed, b: PlacedBounds) -> Result<RasterId, Error> {
         let record = *self
             .flat
             .arena
@@ -4020,9 +4240,9 @@ impl MetalRenderer {
         if self
             .open_flat
             .add(b.pieces, b.rows, b.columns, capacity, self.piece_max_bits)
-            && self.early_guard()
+            && self.early_guard()?
         {
-            self.early_flush();
+            self.early_flush()?;
             self.open_flat
                 .add(b.pieces, b.rows, b.columns, capacity, self.piece_max_bits);
         }
@@ -4061,14 +4281,15 @@ impl MetalRenderer {
             .record_mut(id)
             .expect("held above")
             .queued += 1;
-        self.new_id(header)
+        Ok(self.new_id(header))
     }
 }
 
 /// design/017 "Reporting": a renderer whose staging set holds flat counts
 /// rows not yet read waits, at teardown only, for the last value of such a
 /// set and reads them. On a thread already panicking it counts and does
-/// not panic.
+/// not panic. At a failed command buffer, seen here or before, it reads
+/// nothing and returns (design/030).
 impl Drop for MetalRenderer {
     fn drop(&mut self) {
         let last = self
@@ -4082,8 +4303,11 @@ impl Drop for MetalRenderer {
         let Some(last) = last else {
             return;
         };
-        if last > self.timeline.poll() {
-            self.timeline.wait_until(last);
+        let Ok(completed) = self.timeline.try_poll() else {
+            return;
+        };
+        if last > completed && self.timeline.try_wait_until(last).is_err() {
+            return;
         }
         let completed = self.timeline.completed();
         self.read_flat_words(completed);
@@ -4155,7 +4379,7 @@ pub mod testing {
         BATCH_PIECE_MAX_BITS, BatchItem, COUNT_ROWS, COUNT_TOTAL, FrameKey, KEY_SORT_LO,
         MAX_KEY_CAPACITY, PlaceItem, Segment, TileRange, record_words,
     };
-    use spinext_core::{Frame, SurfaceSize, Target, TileSize};
+    use spinext_core::{Error, Frame, SurfaceSize, Target, TileSize};
 
     use super::{MetalRenderer, Persistent, write_image_rows};
     use crate::batch_hooks::{BatchStageTimes, BatchStages};
@@ -4605,8 +4829,26 @@ pub mod testing {
         /// [`super::InPlace::wait`] has returned and every render issued
         /// into it up to the read has completed; a render issued later
         /// writes it on the GPU, so a read meanwhile sees a mix. Nothing
-        /// may be written to it.
+        /// may be written to it. Never polls: a failure not yet seen is
+        /// for the wait to find.
+        ///
+        /// # Panics
+        ///
+        /// Where [`Self::try_in_place_buffer`] fails.
         fn in_place_buffer<'a>(&self, token: &'a super::InPlace) -> &'a Buffer;
+
+        /// [`Self::in_place_buffer`], with [`Error::GpuFailed`] where
+        /// [`super::InPlace::try_wait`] would give it without waiting
+        /// (design/030).
+        fn try_in_place_buffer<'a>(&self, token: &'a super::InPlace) -> Result<&'a Buffer, Error>;
+
+        /// design/030 (section 5, hook 1): the `n`-th command buffer the
+        /// renderer commits from now, from 1, is reported ended in error
+        /// once it has finished; it runs as any other. Those without a
+        /// value count too, but for the ones only a test hook commits. 0
+        /// takes back a request whose command buffer is not yet committed,
+        /// and a second call replaces it.
+        fn fail_commit(&mut self, n: u64);
 
         /// The Metal device the renderer runs on, whose objects its
         /// buffers and command queue are.
@@ -5021,6 +5263,14 @@ pub mod testing {
             MetalRenderer::in_place_buffer(self, token)
         }
 
+        fn try_in_place_buffer<'a>(&self, token: &'a super::InPlace) -> Result<&'a Buffer, Error> {
+            MetalRenderer::try_in_place_buffer(self, token)
+        }
+
+        fn fail_commit(&mut self, n: u64) {
+            MetalRenderer::fail_commit(self, n)
+        }
+
         fn device(&self) -> &Device {
             MetalRenderer::device(self)
         }
@@ -5234,10 +5484,10 @@ pub mod testing {
             tile: TileSize,
             target: &mut Target,
         ) -> u32 {
-            self.count_reads_and_waits(|r| {
+            let drawn = self.count_reads_and_waits(|r| {
                 r.render_stages(frame, tile, &frame.damage, Some(target), None)
-                    .0
-            })
+            });
+            self.timeline.or_panic(drawn).0
         }
 
         /// See [`crate::renderer::testing::Hooks::force_error_word`].
@@ -5454,7 +5704,8 @@ pub mod testing {
         pub(crate) fn sort_alone(&mut self, keys: &[u64], lo: u32) -> Vec<u64> {
             // `reserve` and `load` write `A`, which no render in flight may
             // still be using.
-            self.wait_all();
+            let waited = self.wait_all();
+            self.timeline.or_panic(waited);
             let k = &self.kernels;
             let s = self
                 .sort
@@ -6135,7 +6386,21 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
 
         /// See [`crate::renderer::testing::Hooks::in_place_buffer`].
         pub(crate) fn in_place_buffer<'a>(&self, token: &'a super::InPlace) -> &'a Buffer {
-            &token.target
+            self.timeline.or_panic(self.try_in_place_buffer(token))
+        }
+
+        /// See [`crate::renderer::testing::Hooks::try_in_place_buffer`].
+        pub(crate) fn try_in_place_buffer<'a>(
+            &self,
+            token: &'a super::InPlace,
+        ) -> Result<&'a Buffer, Error> {
+            token.check_kept()?;
+            Ok(&token.target)
+        }
+
+        /// See [`crate::renderer::testing::Hooks::fail_commit`].
+        pub(crate) fn fail_commit(&mut self, n: u64) {
+            self.timeline.fail_commit(n);
         }
 
         /// See [`crate::renderer::testing::Hooks::device`].
