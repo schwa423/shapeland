@@ -2120,3 +2120,24 @@ change:
   newest ready image is taken, as Fuchsia's display coordinator does
   (`display/drivers/coordinator/layer.cc`,
   `Layer::ActivateLatestReadyImage`). Not built now (OQ-86).
+
+## D-148 — Designs 028, 030 and 033 approved; shared levels merge if the timing passes (2026-12-24)
+
+Josh approved four things in one answer, each with the pick put to him, and
+wants to **revisit 1, 3 and 4 later** (`plan/walkthrough.md`):
+
+1. **design/028, images from outside.** Question 3, option (a): the renderer
+   tells the producer from the CPU, once all earlier GPU work has finished,
+   that it may draw into the image again. Built now: the bookkeeping (steps
+   o1 and o2). Copying, with its exception to the constant number of GPU
+   steps, is asked for again before it is built (D-145).
+2. **design/030, when the GPU fails.** Reset in place: the last picture
+   stays, the failing call returns an error, all that the GPU held is
+   dropped, the application draws again.
+3. **design/033, less CPU work.** Its picks: both steps, each kept only by its
+   rule (the first: at least 2 ms on Paris zooming back in to a held level);
+   the one frozen builder used by tests that the second step changes.
+4. **design/027 with design/032 on top** is merged without asking again if the
+   automatic form, as mended, is judged no slower in its next timing. He was
+   told that one main row was never officially judged, though three runs
+   agree on about 40% less.

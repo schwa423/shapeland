@@ -348,3 +348,6 @@ item when he has gone over it. He may undo any of them.
 - [ ] **Rounding allowed in the picture check of the cards' timing blocks**
   (`spinext/steps/fr0.md`): one level of 255 for each shadow lying over
   another, two more under a blurred panel; at most five.
+- [ ] **To revisit with Josh (D-148):** design/028's give-back from the CPU;
+  design/033, less waiting for the GPU, with its test helper; design/027 and
+  032 merged on timing alone, one main row never officially judged.

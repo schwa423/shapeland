@@ -1,5 +1,5 @@
 # 033 — Spinext: less CPU work in a frame that remakes many shapes
-Status: In review
+Status: Approved (2026-12-24)
 Answers: OQ-44, in part (the overlap; not the feeding rule, which becomes
 OQ-81). Amends, as "Amendments" says: design/015 (Summary, Terms "Commit",
 "The calls", "Release order", "Errors", testing invariant L4), design/017

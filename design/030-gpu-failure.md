@@ -1,5 +1,5 @@
 # 030 — Spinext: when a command buffer fails in mid-frame
-Status: In review
+Status: Approved (2026-12-24)
 Answers: OQ-71, for command buffers that end in error or never end;
 kernel-reported faults move to OQ-75. Basis:
 [research/spinext-gpu-failure.md](../research/spinext-gpu-failure.md)
