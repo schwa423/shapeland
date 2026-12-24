@@ -1183,3 +1183,10 @@ section.
   renderer's atlas shows in the interface; rewriting a fixed image is an
   error. Images from outside (design/028) are a third use. Today every image
   is rewritable, and the Vello renderer gives each a texture of its own.
+- **OQ-103 — A better outside judge than resvg's pixels** (2026-12-24). The
+  corpus check compares with resvg within a tolerance; ours is often the closer
+  of the two to the exact shape, so an image can fail for resvg's error. (a)
+  Judge edges against the exact area, and keep resvg for what the exact area
+  cannot tell: that a file was read, stroked, filled and stacked as others
+  read it. (b) The inner corners of the corpus files' 1-pixel frame, where we
+  give 255 and the exact value is 191: find the cause. (D-162)

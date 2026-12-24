@@ -1310,3 +1310,4 @@ them are in the log below (search for "S2").
 - 2026-12-24 13:50 PST: loop skipping's review settled (`6a793867`; fast tier 844 passed); its judged binary is made anew.
 - 2026-12-24 14:01 PST: GPU failure recovery's full check passes (4,375 passed, 0 failed); its merge waits for its timing. Quota reset: r3 (`simd`), r4 (sort-based path) and t1 (per-tile's CPU model) start, each in its own worktree.
 - 2026-12-24 14:01 PST: p2 (gradients in the scene and the effects) done on `spinext-paint-core`: fast tier passes, 79 of 81 mutations caught, the other two change nothing visible. p3 (`cpu` draws them) starts.
+- 2026-12-24 14:18 PST: Josh is back on the 140 W charger and approved the exception (D-162). The four comparisons that hold up merges run first (loop skipping, GPU failure recovery, straight lines, shapes sent early); all agents read and write only. The effects-cost full check was stopped for it and runs again after.

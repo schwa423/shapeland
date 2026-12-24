@@ -2316,3 +2316,12 @@ panel where the glass falls back.
 - **Blur:** the first pass is counted at its real size; its working memory
   counts towards the effects' memory limit; its strength is held to 1% on
   average and 2% at any edge.
+
+## D-162 — `M-A-trimmed.svg` is listed as a corpus exception (2026-12-24)
+
+D-153's condition holds on the curve (ours closer to the exact shape on all 75
+pixels) and by sums, but on 4 of the picture's 83 pixels resvg is closer: inner
+corners of the 1-pixel frame, which the old rule draws the same. Josh approved
+listing it all the same. It is edited in step r2's tree with the rule, and the
+two exceptions the rule makes unnecessary leave the list. To come back to:
+OQ-103.
