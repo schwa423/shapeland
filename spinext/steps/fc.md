@@ -52,3 +52,20 @@ scratch directory is the session's, given in your prompt.
    chose another name, the tests' patch is changed to this one.
 7. An empty failing call may close a group whose queues are already empty:
    allowed.
+8. Tiger at 1280 × 800 makes no early flush (design/019), so the edited trace
+   test accepts a `flush` under `place_instances` there and does not require
+   it; the new trace test requires it on a forced capacity.
+9. Both new trait methods have defaults.
+10. New GPU test files in place of additions to `gpu_early.rs`: right.
+11. A failed frame's leftovers are released in `build_second`, as the code has
+    it, so direct callers of `build_frame_second` are covered and its doc stays
+    true; the mutation of `a_failed_streamed_frame_leaves_the_stage` is made
+    there and not in `Stage::build`.
+
+## Review by reading (between the phases)
+
+A third agent reads `fc/fc1.patch` and `fc/fc2.patch` against design/033 and
+the rulings, in `../spinext-fc`, and runs every test of `../spinext-fc-t`
+against the code by hand: which would fail to compile, which would fail, and
+whether the code or the test is wrong. Report: `fc/REVIEW.md` in the scratch
+directory. It changes nothing in either worktree.
