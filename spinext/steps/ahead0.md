@@ -39,3 +39,13 @@ returning crossing does not.
 ## Now: written, not compiled
 
 A timing run holds the machine: **no cargo, no rustc, no GPU, no app.**
+
+## Fixed before the judged run (2026-12-23)
+
+- The rule is read on `frame_wall`, Paris 1280 × 800, outward; `frame_cpu`
+  is shown beside it. Medians over all 16 runs (both sides are one binary).
+- The second rule compares *flattened ahead* with *uploaded ahead* as well as
+  with *returning*: a returning frame never lets go of the old level, which a
+  level made ahead must.
+- Rough values from two smoke runs under load lie on both sides of the 15 ms
+  limit (21.8 and 14.5), so the first rule is open.
