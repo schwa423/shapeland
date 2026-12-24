@@ -2706,6 +2706,8 @@ mod tests {
             error: "boom".to_owned(),
         };
         assert_eq!(t.failure(), Some(&failure));
+        assert_eq!(t.latch(None, "later".to_owned()), Error::GpuFailed);
+        assert_eq!(t.failure(), Some(&failure), "the first is kept");
         assert_eq!(t.try_wait_until(v(1)), Err(Error::GpuFailed));
         assert_eq!((t.completed(), t.waits()), (v(1), 0));
         assert_eq!(commit(&mut t), v(4));
@@ -2742,8 +2744,8 @@ mod tests {
     /// error or not, looks once more at the limit, and past it changes
     /// nothing, so that a second call can succeed.
     ///
-    /// Wrong models caught: the wait ending at the first command buffer
-    /// that finished; no look after the last sleep.
+    /// Mutations checked: a wait past the limit (`elapsed > limit`); no
+    /// look after the last sleep; a failure not reported at the limit.
     #[test]
     fn a_recovery_waits_up_to_the_limit() {
         let mut m = Model::new();
@@ -2754,7 +2756,15 @@ mod tests {
         assert_eq!(m.try_poll(), Err(Error::GpuFailed));
         let before = m.clone();
         let half = RECOVER_LIMIT / 2;
-        assert_eq!(m.recover(idle(half)), Err(Error::GpuFailed));
+        let (mut clock, mut calls) = (idle(half), 0);
+        let counted = |q: &mut ScriptedQueue| {
+            calls += 1;
+            clock(q)
+        };
+        assert_eq!(m.recover(counted), Err(Error::GpuFailed));
+        assert_eq!(calls, 2, "no wait past the limit");
+        let waited = m.timeline.wait_finished(RECOVER_LIMIT, idle(half));
+        assert_eq!(waited, Err(Error::GpuFailed));
         m.check().unwrap();
         assert_eq!(format!("{m:?}"), format!("{before:?}"));
 
