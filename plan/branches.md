@@ -46,7 +46,7 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-fr0` | Timing groups for application windows and cards | merged 2026-12-24 | Can be removed |
 | `spinext-gf` | Recovering when the GPU fails (design/030, steps g1 to g4) | active | When its checks pass; design approved (D-148) |
 | `spinext-im` | Images from outside: the bookkeeping (design/028, steps o1 and o2) | merged 2026-12-24 | Can be removed |
-| `spinext-loops` | Skip closed loops that are off screen when a very large shape is clipped (D-150) | active | When timing shows at least 0.8 ms off Paris's deep zoom, nothing slower, and Josh has seen it |
+| `spinext-loops` | Skip closed loops that are off screen when a very large shape is clipped (D-150) | active | When timing shows at least 0.8 ms off Paris's deep zoom and nothing slower (approved, D-150) |
 | `probe-paint` | Speed probe for gradients and placed images (design/029, step p0) | active experiment | Never: a probe |
 | `spinext-paint` | Gradients and placed images (design/029, from step p1) | active | When its checks pass and Josh has seen the new rule text (D-144) |
 | `probe-chunks` | Count: working on only the part of a large outline in view (OQ-89) | active experiment | Never: a probe |

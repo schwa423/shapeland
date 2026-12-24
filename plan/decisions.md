@@ -2160,6 +2160,6 @@ shape too large for the renderer's grid, in the demo's clipper only: a loop
 whose box misses the prepared area is not walked
 (`spinext/reports/outline-chunks-count.md`; computed, about 1.2 ms of
 Paris's 7.6 ms deep zoom; scenes without such shapes test no box). Cutting
-long outlines with straight lines standing in stays parked (OQ-89). The bar
-put to him for a merge: Paris's deep zoom at least 0.8 ms faster in a judged
-timing, nothing else slower; he sees the result first.
+long outlines with straight lines standing in stays parked (OQ-89). His
+approval includes the merge, without asking again, if a judged timing shows
+Paris's deep zoom at least 0.8 ms faster and nothing else slower.
