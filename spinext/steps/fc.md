@@ -33,3 +33,22 @@ the lock, mutations; then the judged timing by S's rule.
 
 Rules: `o1.md` ("Rules (also for steps o2 and o3)"), `night-rules.md`; the
 scratch directory is the session's, given in your prompt.
+
+## Rulings after phase 1's code (for phase 2 and the design's next revision)
+
+1. **A failed frame closes the group also when it only deferred** (`made` 0,
+   `deferred` true): otherwise the next frame makes no early flush. The
+   deferral is counted before the group is closed. A test for it.
+2. `release_obtained` polls, learns and folds once a call, as written: the
+   design's "as `release` does" becomes "with the result of n releases".
+3. Retirees of a failed frame go two ways: rasters with `release_obtained`,
+   flats with `release_due_flat`. A flat retired just before the failing frame
+   is released then: the design says so.
+4. A flush under `place_groups` gets its rows in `TRACE.md` like those under
+   `place_instances`, and the site test accepts both parents.
+5. In `gpu_trace_renderer.rs` the assertion at 242-247 is part of the listed
+   edit of `the_renderers_slices_in_a_run`.
+6. The counter of rebuilds is `Hooks::tracker_rebuilds()`; where the tests
+   chose another name, the tests' patch is changed to this one.
+7. An empty failing call may close a group whose queues are already empty:
+   allowed.
