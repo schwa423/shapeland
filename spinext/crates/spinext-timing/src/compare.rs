@@ -1478,8 +1478,8 @@ fn by_parts_text() -> String {
     };
     format!(
         "D-166, amending D-45: when the probe rows of a block that meet the rule are all \
-         GPU-time or wall rows (probe_*_gpu_us, probe_*_wall_us), its GPU-time rows stay drift; its \
-         rows of thread CPU time are judged by the rule; a wall row is established only if its \
+         GPU-time or wall rows (probe_*_gpu_us, probe_*_wall_us), its GPU-time rows stay drift; \
+         its rows of thread CPU time are judged by the rule; a wall row is established only if its \
          interval, widened on both sides by the absolute change of the medians of the block's \
          GPU time a frame (the first it has of {}) over median_a, lies wholly outside \
          established_band_lo to established_band_hi, and is drift otherwise, also when the \
