@@ -196,13 +196,19 @@ impl Backdrops {
         Ok(entries_of(&plans, 0).pop())
     }
 
-    /// The scratch in what [`Self::entry`] charges `node`; 0 where it gives
-    /// `None`. One effect after the other uses the same.
-    pub fn scratch(&self, node: &BackdropNode) -> Result<u64, String> {
+    /// The bytes that `node` takes when it is drawn: those of its images,
+    /// which hold a little more than [`Self::entry`] charges, and those of
+    /// the scratch, which one effect after the other uses. 0 where that
+    /// gives `None`.
+    pub fn needs(&self, node: &BackdropNode) -> Result<[u64; 2], String> {
         let blur = as_blur(node)?;
         let plans = self.plan(&blur, alone(node)?, &|_| true);
         let has_entry = !entries_of(&plans, 0).is_empty();
-        Ok(if has_entry { plans[0].scratch() } else { 0 })
+        Ok(if has_entry {
+            [plans[0].image_bytes(), plans[0].scratch()]
+        } else {
+            [0, 0]
+        })
     }
 
     /// The pixels of the second render of `node`, were nothing kept: the

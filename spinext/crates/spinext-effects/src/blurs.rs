@@ -342,6 +342,15 @@ impl Plan<'_> {
         blur_charge(&self.regions, self.frame.kernel.level).saturating_sub(levels)
     }
 
+    /// The bytes of the images of both levels.
+    pub(crate) fn image_bytes(&self) -> u64 {
+        let levels = [Level::Input, Level::Output].map(|level| self.needed(level));
+        levels
+            .map(|needed| 4 * held_over(needed).area())
+            .iter()
+            .sum()
+    }
+
     /// Adds what the blurs inside damaged, in pixels from the origin.
     fn damage(&mut self, landing: &[PixelRect]) {
         let onto_target = landing.iter().map(|r| moved(*r, self.node.origin));

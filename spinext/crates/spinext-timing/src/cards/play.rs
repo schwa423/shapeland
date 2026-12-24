@@ -521,12 +521,12 @@ impl Player {
         // both panels: as much as the one that needs more of it.
         let mut glass_scratch = 0;
         let mut allowed = allowance;
-        if let (Some(glass), Some(pane)) = (&self.glass, &pane) {
-            let charge = glass_charge(&entries, &decisions);
-            if charge > 0 {
-                glass_scratch = glass.backdrops.scratch(&pane.node)?;
-            }
-            allowed = allowed.saturating_sub(charge - glass_scratch);
+        if let (Some(glass), Some(pane)) = (&self.glass, &pane)
+            && decisions.nodes.contains(&(pane.node.node, Verdict::Drawn))
+        {
+            let [images, scratch] = glass.backdrops.needs(&pane.node)?;
+            glass_scratch = scratch;
+            allowed = allowed.saturating_sub(images);
         }
         panel.blurs.reserve_scratch(glass_scratch);
         let room = allowed.saturating_sub(self.shadows.wanted(&shadows, &decisions));
@@ -769,18 +769,6 @@ impl Player {
     }
 }
 
-/// What the backdrops drawn are charged.
-fn glass_charge(entries: &[Entry], decisions: &Decisions) -> u64 {
-    let charge = |entry: &Entry| match entry {
-        Entry::Effect(e) if e.backdrop => {
-            let is_drawn = decisions.nodes.contains(&(e.node, Verdict::Drawn));
-            if is_drawn { e.bytes } else { 0 }
-        }
-        _ => 0,
-    };
-    entries.iter().map(charge).sum()
-}
-
 /// The rasters of `fills`, made together; nothing is asked of `r` for none.
 fn rasterize(r: &mut dyn Renderer, fills: &[Fill]) -> Result<Vec<RasterId>, String> {
     if fills.is_empty() {
@@ -794,6 +782,8 @@ fn rasterize(r: &mut dyn Renderer, fills: &[Fill]) -> Result<Vec<RasterId>, Stri
 
 #[cfg(test)]
 mod allowance;
+#[cfg(test)]
+mod stops;
 
 #[cfg(test)]
 mod tests {

@@ -97,3 +97,63 @@ fn the_hidden_make_room_for_the_drawn() {
     assert!(images + levels <= allowance, "{images} and {levels}");
     player.close_on(on).unwrap();
 }
+
+/// The same with the glass panel, whose images and scratch are counted
+/// too: the blurred panel is hidden while the shadows grow, and then the
+/// glass falls back while they do and the panel is drawn. What is hidden is
+/// held only within the allowance, and stays while there is room.
+///
+/// Catches: the glass's bytes left out of the room for the others; its
+/// images' rounding not counted; its levels kept past the allowance once it
+/// is not drawn; what is hidden let go too early.
+#[test]
+fn the_hidden_make_room_for_the_glass() {
+    let size = SurfaceSize::new(256, 256);
+    let mut r = CpuRenderer::new();
+    let mut passes = CpuPasses::new();
+    let on = &mut passes.on(&mut r);
+    let mut player = Player::with_glass(on, size).unwrap();
+    player.limits.display_areas = 1;
+    let allowance = 4 * 256 * 256;
+    let shown = player.cards.panel(0);
+    let mut hidden = shown.clone();
+    hidden.opacity = 0;
+    let glass = |player: &Player| player.backdrops().unwrap().bytes();
+
+    for is_glass_drawn in [true, false] {
+        let panel = if is_glass_drawn { &hidden } else { &shown };
+        let (mut kept, mut gone, mut least) = (0, 0, u64::MAX);
+        for side in 10..120u32 {
+            // All held anew, as without shadows.
+            player.limits.backdrops = 1;
+            player.limits.display_areas = 6;
+            resize(&mut player, 1.0);
+            show(&mut player, on, &shown);
+            let all = player.blurs().unwrap().bytes() + glass(&player);
+
+            player.limits.backdrops = u32::from(is_glass_drawn);
+            player.limits.display_areas = 1;
+            resize(&mut player, f64::from(side));
+            let [images, levels, scratch] = show(&mut player, on, panel);
+            if player.counts().shadows < 15 {
+                break;
+            }
+            let held = images + levels + glass(&player) + scratch;
+            let spare = if is_glass_drawn {
+                levels
+            } else {
+                glass(&player)
+            };
+            assert!(held <= allowance || spare == 0, "{side}: {held}, {spare}");
+            least = least.min(allowance.saturating_sub(held));
+            if levels + glass(&player) == all {
+                kept += 1;
+            } else {
+                gone += 1;
+            }
+        }
+        assert!(kept > 0 && gone > 0, "{kept} and {gone}");
+        assert!(least < 8000, "{least} bytes are always free");
+    }
+    player.close_on(on).unwrap();
+}
