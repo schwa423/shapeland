@@ -185,3 +185,64 @@ flight, and each changed kernel dispatched twice without shader validation.
 If option (a) alone passes its zoom rows, it is about 10 lines against 850 [I].
 The program prints both side by side. Its command is in
 `tests/per_tile_squares.rs`; expect compile errors to fix first.
+
+## 6. Second reading: an index made once a shape and transform
+
+**The claim holds [K], with one definition fixed.** In `pt_count` a segment
+that in a tile row ends left of the box adds its cover, a pixel row at a
+time, to the carry of the box's column 0. Nothing else of it is used:
+`pt_carry` sums along the row, `pt_kinds` and `pt_cover` start from that sum,
+and the fill rule is applied to the finished sum. So both rules hold, and a
+sum is a plain integer with no rounding, since a cover depends on y alone.
+
+- **The sum is not the winding at the square's edge line.** A segment that
+  crosses the edge within a tile row is one of the square's own there: its
+  record gives the part left of the edge too. The row sum must hold only
+  segments whose tiles, *in that tile row*, are all left of the square.
+  Taking the winding on the line would need the segment cut there (R24
+  rounds differently), or would count part of it twice.
+- **One segment can be both** for a square: left of it in one tile row,
+  passing it in another. `pt_count` would then add its left rows a second
+  time. A square made from the index must seed its column 0 with the row sums
+  and skip the carry where `k1 < tx0`. That is one condition and one new
+  input in `pt_count`; `pt_write` lists tiles alone and needs neither.
+- **Open outlines**: their row sums are right as well. What stands apart is
+  only the flag that repeats the last column to the right (section 1).
+- **Nothing to keep up to date as squares are added**: true. A new phase or L
+  (zoom, rotation, fractional pan) makes another index.
+- This is the owner's long straight edge in exact form: a run of equal row
+  sums is one vertical edge. Runs could be stored instead of rows; not
+  counted.
+
+**When it pays** [I]. In whole-pixel pans only. Every zoom frame has a new L,
+so an index built with the shape is thrown away unused each frame. Building it
+at need, on the first pan frame that adds a square to the shape, costs zoom
+nothing, but that frame walks the whole outline once more. The program counts
+both.
+
+**Bytes** [C]. A row sum needs 4 bytes (a row can hold more than 1,023 full
+covers of one sign, past 16 bits). They cover the shape's whole box, off the
+screen too: about 4, 2 and 1 bytes a slot of the box at 256, 512 and 1,024.
+If every shape were divided: Paris 2048 `bench` about 4 MB at 512, its
+crossing row about 23 MB (47 at 256). The real figure is lower, as shapes up
+to a square's size have none. Add 4 bytes a (segment, square) pair, and the
+segments, 16 bytes each, which must be kept.
+
+**The clause as written adds row sums to segments one for one, which is
+hard on Tiger.** Two full squares of 512 take in 1,024 row sums; Tiger
+1280's quarter is 1,003 [C]. A row sum is one stored integer read, a segment
+is a walk over tiles, so the sum mixes unlike work. I have not changed the
+rule: the program reads it as written and prints segments without row sums
+beside it. If another reading is wanted, it should be fixed before the count
+is run.
+
+**What the program now prints** for each square size: segments handed, row
+sums, segments of undivided shapes (still walked whole, so in this reading
+too); indexes built and the segments walked to build them, when first made
+and at need; bytes; worst and mean pan frame of the three readings, each with
+its own worst frame; the clause for each. One test with figures worked by
+hand. Not compiled.
+
+**Size** [I]: about 200 lines more on form B (a build of count, prefix and
+write over squares, the row sums' prefix, the seed in `pt_count`), with tests
+about 350.

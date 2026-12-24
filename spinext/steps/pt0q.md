@@ -48,3 +48,7 @@ sums at its left edge, would give a new square only its own segments. The count
 therefore reports the pan clause twice: by whole outlines walked again (no
 index), and by segments handed to new squares plus their row sums (with one),
 with the index's bytes and the work to build it.
+
+How the second reading counts, fixed before the run: a row sum counts as much as
+a segment, the strict way, though reading one stored integer is far less work
+than walking a segment. Segments alone are printed beside it and decide nothing.
