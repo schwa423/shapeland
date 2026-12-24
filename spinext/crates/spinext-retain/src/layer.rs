@@ -129,9 +129,10 @@ pub struct Flats<'a> {
     /// The flats the layer holds at the frame's level: the kept level's
     /// map when the frame returns to it, else the current level's.
     held: &'a mut FlatMap,
-    /// The frame's pending uploads in request order: the caller's path
-    /// and the validated path with its figures.
-    uploads: &'a mut Vec<(u64, CheckedFlat)>,
+    /// The frame's pending uploads in request order, each the validated
+    /// path with its figures; and the caller's path of each.
+    uploads: &'a mut Vec<CheckedFlat>,
+    upload_paths: &'a mut Vec<u64>,
     /// The frame's map from path to its pending upload's index.
     upload_index: &'a mut HashMap<u64, u32, WordBuild>,
     /// The frame's level; `None` in a frame without `begin_frame`.
@@ -237,7 +238,7 @@ impl Flats<'_> {
             return Some(self.give(FlatRef::Held(id), figures));
         }
         if let Some(&i) = self.upload_index.get(&path) {
-            let figures = *self.uploads[i as usize].1.figures();
+            let figures = *self.uploads[i as usize].figures();
             return Some(self.give(FlatRef::Pending(i), figures));
         }
         None
@@ -248,7 +249,8 @@ impl Flats<'_> {
     fn push(&mut self, path: u64, checked: CheckedFlat) -> (FlatRef, FlatFigures) {
         let figures = *checked.figures();
         let i = u32::try_from(self.uploads.len()).expect("fewer than 2³² uploads in a frame");
-        self.uploads.push((path, checked));
+        self.uploads.push(checked);
+        self.upload_paths.push(path);
         self.upload_index.insert(path, i);
         self.give(FlatRef::Pending(i), figures)
     }
@@ -374,8 +376,11 @@ pub struct Layer<K, V = (), S = WordBuild> {
     placed_segments: usize,
     /// How many of the frame's placed misses are [`Placement::Checked`].
     placed_checked: usize,
-    /// The frame's pending uploads and its map from path to upload.
-    uploads: Vec<(u64, CheckedFlat)>,
+    /// The frame's pending uploads, the path of each and the map from path
+    /// to upload. The paths are apart so that an upload is 256 bytes, two
+    /// cache lines of an Apple CPU: the commit goes over them several times.
+    uploads: Vec<CheckedFlat>,
+    upload_paths: Vec<u64>,
     upload_index: HashMap<u64, u32, WordBuild>,
     /// The frame's level, from `begin_frame`; `None` without one.
     pending_level: Option<f64>,
@@ -438,6 +443,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
             placed_segments: 0,
             placed_checked: 0,
             uploads: Vec::new(),
+            upload_paths: Vec::new(),
             upload_index: HashMap::with_hasher(WordBuild),
             pending_level: None,
             retirees: Vec::new(),
@@ -602,7 +608,8 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
         if let Some(level) = self.pending_level {
             let sharing = self.shared_cap.is_some();
             self.flats.reserve(uploaded.len());
-            for ((path, checked), &id) in self.uploads.iter().zip(uploaded) {
+            for ((path, checked), &id) in self.upload_paths.iter().zip(&self.uploads).zip(uploaded)
+            {
                 let (path, figures) = (*path, *checked.figures());
                 if sharing && checked.every_level() {
                     // Held by `hold_shared`.
@@ -640,7 +647,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
             self.shared_bits = SharedBits::with_room(&self.shared_flats, paths);
         }
         self.shared_flats.reserve(marked);
-        for ((path, checked), &id) in self.uploads.iter().zip(uploaded) {
+        for ((path, checked), &id) in self.upload_paths.iter().zip(&self.uploads).zip(uploaded) {
             if !checked.every_level() {
                 continue;
             }
@@ -828,6 +835,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
                         let mut flats = Flats {
                             held,
                             uploads: &mut self.uploads,
+                            upload_paths: &mut self.upload_paths,
                             upload_index: &mut self.upload_index,
                             level: self.pending_level,
                             given: None,
@@ -867,7 +875,6 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
                                     self.uploads
                                         .get(i as usize)
                                         .expect("a FlatRef::Pending of this frame's uploads")
-                                        .1
                                         .figures()
                                         .segments
                                 }
@@ -917,7 +924,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
         }
         let mut uploaded = Vec::with_capacity(self.uploads.len());
         let mut marked = 0;
-        for (_, checked) in &self.uploads {
+        for checked in &self.uploads {
             marked += usize::from(checked.every_level());
             match r.upload_checked(checked) {
                 Ok(id) => uploaded.push(id),
@@ -995,7 +1002,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
         let added = uploaded
             .iter()
             .zip(&self.uploads)
-            .filter(|(_, (_, checked))| !(sharing && checked.every_level()))
+            .filter(|(_, checked)| !(sharing && checked.every_level()))
             .map(|(id, _)| id)
             .try_fold(0u64, |sum, &id| Ok(sum + r.flat_bytes(id)?));
         let rasters = self.finish(&ids, &placed_ids, &uploaded);
@@ -1110,6 +1117,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
         self.placed_segments = 0;
         self.placed_checked = 0;
         self.uploads.clear();
+        self.upload_paths.clear();
         self.upload_index.clear();
         self.pending_level = None;
     }
@@ -1722,6 +1730,7 @@ mod kept_level_tests {
 
     use std::collections::{BTreeMap, BTreeSet};
 
+    use spinext_core::flat::CheckedFlat;
     use spinext_core::flat_renderer::{FlatId, FlatRenderer};
     use spinext_core::{
         Error, FillRule, FlatPath, Frame, Intermediates, Path, Placed, Point, PreparedFill,
@@ -1972,6 +1981,13 @@ mod kept_level_tests {
                 .expect("the request succeeds");
         }
         layer.flats.searches + layer.kept_flats.searches - before
+    }
+
+    /// The commit goes over the uploads several times: one is two cache
+    /// lines of an Apple CPU.
+    #[test]
+    fn an_upload_is_256_bytes() {
+        assert_eq!(size_of::<CheckedFlat>(), 256);
     }
 
     /// design/032 section 3: a commit that outgrows the bit table walks
