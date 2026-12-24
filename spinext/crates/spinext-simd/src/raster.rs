@@ -375,7 +375,8 @@ fn rhu(n: i64, d: i64) -> i64 {
 
 /// R24 to R27: calls `emit(i, j, cover, area)` for each contribution of
 /// `s` other than (0, 0), by increasing row and, within a row, by
-/// increasing column.
+/// increasing column. Of a long, nearly horizontal band piece it may pass
+/// on some that are (0, 0), which change no sum.
 fn for_each_piece(s: &Segment, mut emit: impl FnMut(i32, i32, i32, i32)) {
     // R23: a horizontal segment contributes nothing.
     if s.y0 == s.y1 {
@@ -420,69 +421,73 @@ fn for_each_piece(s: &Segment, mut emit: impl FnMut(i32, i32, i32, i32)) {
 }
 
 /// R25, R26: calls `emit(i, cover, area)` for each contribution other than
-/// (0, 0) of a band piece of sign +1 that crosses a column line, by
-/// increasing column. `xl`, `xr` and `h` are R24's.
+/// (0, 0), and for some that are (0, 0), of a band piece of sign +1 that
+/// crosses a column line, by increasing column. `xl`, `xr` and `h` are
+/// R24's.
 #[inline]
 fn for_each_column(xl: i32, xr: i32, h: i32, mut emit: impl FnMut(i32, i32, i32)) {
     let w = xr - xl;
-    let full = 2 * SUB * h;
     // R25 at c = xl + d, 0 < d < w. Where w < 2^13 the product is below
     // 2^31.
     let inside = |d: i32| -> i32 {
         if w < 1 << 13 {
-            h * d * d / w
+            ((h * d * d) as u32 / w as u32) as i32
         } else {
             (i64::from(h) * i64::from(d) * i64::from(d) / i64::from(w)) as i32
         }
     };
-    // R25 at c ≥ xr.
-    let beyond = |c: i32| h * w + 2 * h * (c - xr);
 
-    // Column p. `k` is K at the right side of the last column done.
+    // Column p. `before` is K at the left side of the column being done.
     let mut i = xl.div_euclid(SUB);
     let d = SUB * i + SUB - xl;
     debug_assert!(0 < d && d <= SUB && d < w);
     // d ≤ 32, so the product is at most 2^15 whatever w is.
-    let mut k = h * d * d / w;
-    if k != 0 {
-        emit(i, h, full - k);
+    let mut before = ((h * d * d) as u32 / w as u32) as i32;
+    if before != 0 {
+        emit(i, h, 2 * SUB * h - before);
     } else {
         // T(p) = 0, so the cover goes to R26's q, the first column after p
         // that meets the inequality. Left of it T is 0 or 1.
         let need = (w as u32).div_ceil(h as u32) as i32;
-        i += 1;
-        while 2 * SUB * (SUB * i - xl) + SUB * SUB < need {
-            // q ≤ r − 1, so this column's right side is left of xr.
-            let next = inside(SUB * i + SUB - xl);
-            if next != k {
-                emit(i, 0, k - next);
-            }
-            k = next;
+        loop {
             i += 1;
+            if 2 * SUB * (SUB * i - xl) + SUB * SUB >= need {
+                break;
+            }
+            // q ≤ r − 1, so this column's right side is left of xr.
+            let after = inside(SUB * i + SUB - xl);
+            if after != before {
+                emit(i, 0, before - after);
+            }
+            before = after;
         }
         let c = SUB * i + SUB;
-        let next = if c < xr { inside(c - xl) } else { beyond(c) };
-        emit(i, h, full - (next - k));
-        k = next;
+        let after = if c < xr {
+            inside(c - xl)
+        } else {
+            h * w + 2 * h * (c - xr)
+        };
+        emit(i, h, 2 * SUB * h - (after - before));
+        before = after;
         if c >= xr {
             return;
         }
     }
-    // The columns after q whose right side the piece crosses. T is 64·h in
-    // some of them where w > 1024·h, and in column r − 1.
-    i += 1;
-    let mut c = SUB * i + SUB;
-    while c < xr {
-        let next = inside(c - xl);
-        let area = full - (next - k);
-        if area != 0 {
-            emit(i, 0, area);
-        }
-        k = next;
+    // The columns after q whose right side the piece crosses. Where
+    // w > 1024·h, T is 64·h in some of them; their (0, 0) is not tested for.
+    loop {
         i += 1;
-        c += SUB;
+        let c = SUB * i + SUB;
+        if c >= xr {
+            break;
+        }
+        let after = inside(c - xl);
+        emit(i, 0, 2 * SUB * h - (after - before));
+        before = after;
     }
-    let area = full - (beyond(c) - k);
+    // Column r − 1.
+    let after = h * w + 2 * h * (SUB * i + SUB - xr);
+    let area = 2 * SUB * h - (after - before);
     if area != 0 {
         emit(i, 0, area);
     }
