@@ -1080,7 +1080,10 @@ section.
   (blue noise from a 4 KB table at the paint, tied to the paint, first).
 - **OQ-86 — A queue of images for each layer.** Raised by D-147. Fuchsia's
   display coordinator keeps, for each layer, the images waiting with their
-  fences and takes the newest ready one. Where such a queue lives here (the
+  fences and takes the newest ready one. There a ready image passes earlier
+  ones that are not ready, which are dropped (`waiting-image-list.cc`,
+  `PopNewestReadyImage`): design/028's option (b) of question 2, a layer at a
+  time. Where such a queue lives here (the
   layer above the renderer, or a higher API), and how a content that must
   change together with others (a resize) is kept in step, is open.
 - **OQ-87 — Who makes reduced copies of an image** (design/029, D-143): the
