@@ -544,6 +544,12 @@ impl OutsideModel {
     /// Ends the loan and returns its done value: that of the last command
     /// buffer that named the image, in this loan or an earlier one; zero if
     /// none did. Fails with [`Error::UnknownImage`] if it is not borrowed.
+    ///
+    /// A producer writes a texture again only once the largest done value it
+    /// was ever given for it is reached, not the last one: the value counts
+    /// this id alone, so after a release and a new import of the texture, or
+    /// a copy from it, a later loan can end with a smaller value than one
+    /// that is still running.
     pub fn give_back_image(&mut self, image: ImageId) -> Result<TimelineValue, Error> {
         let i = self.imported.get_mut(&image).filter(|i| i.borrowed);
         let i = i.ok_or(unknown(image))?;

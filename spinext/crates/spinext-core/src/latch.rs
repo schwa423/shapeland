@@ -189,8 +189,14 @@ pub enum Settled {
     /// it ([`Take::replaces`]) or at [`Latch::release`].
     Borrowed,
     /// Neither, since the renderer refused it. The image keeps the content
-    /// it has, and the paints of the run that show the image wait for its
-    /// next content.
+    /// it has. The paints of the image that came in the content's own update
+    /// wait for the image's next content. Until that is taken, a paint of the
+    /// image in a later update without a content of it takes effect but for
+    /// its source rectangle and opaque word, which wait too: those shown
+    /// belong to the content shown. If that would cover pixels outside the
+    /// footprint asked for, since the source rectangle shown is wider or
+    /// higher than the new one, the whole paint waits. A paint that showed
+    /// another image shows nothing meanwhile.
     ///
     /// The refused content's rectangles stay in the next [`Take::copy`],
     /// since the image still lacks them. If one of them was the reason, the
@@ -315,8 +321,9 @@ pub struct Latch {
     pending: VecDeque<Update>,
     images: BTreeMap<ImageId, Image>,
     paints: BTreeMap<PaintKey, Paint>,
-    /// The new values of paints whose image refused the content they came
-    /// with: they take effect with the image's next content.
+    /// The newest values of paints that wait, whole or in their source
+    /// rectangle and opaque word, for the next content of their image, whose
+    /// last one was refused.
     withheld: BTreeMap<PaintKey, Paint>,
 }
 
@@ -364,18 +371,17 @@ impl Latch {
         let applied = self.pending.iter().take_while(ready).count();
         let mut unread = Vec::new();
         let mut newest: BTreeMap<ImageId, ContentId> = BTreeMap::new();
-        let mut paints: BTreeMap<PaintKey, Option<Paint>> = mem::take(&mut self.withheld)
-            .into_iter()
-            .map(|(key, paint)| (key, Some(paint)))
-            .collect();
+        // Each update's images handed over, and its paints.
+        let mut run = Vec::with_capacity(applied);
         for update in self.pending.drain(..applied) {
+            let handed: Vec<ImageId> = update.contents.iter().map(|c| c.image).collect();
+            run.push((handed, update.paints));
             for c in update.contents {
                 let image = self.images.entry(c.image).or_insert_with(Image::new);
                 image.unshown.add(&c.changed);
                 image.uncopied.add(&c.changed);
                 unread.extend(newest.insert(c.image, c.content));
             }
-            paints.extend(update.paints);
         }
 
         let takes: Vec<Take> = newest
@@ -393,6 +399,10 @@ impl Latch {
             settle(&takes)
         };
         assert_eq!(settled.len(), takes.len(), "one answer a take");
+        // The images that lack a content handed over: those refused earlier,
+        // and below those handed over in the run so far.
+        let refused = self.images.iter().filter(|(_, i)| i.refused);
+        let mut lacking: BTreeSet<ImageId> = refused.map(|(&id, _)| id).collect();
         for (take, settled) in takes.iter().zip(settled) {
             let image = self.images.get_mut(&take.image).expect("made above");
             match settled {
@@ -408,25 +418,69 @@ impl Latch {
             }
         }
 
-        for (key, paint) in paints {
-            match paint {
-                Some(p) if self.images.get(&p.image).is_some_and(|i| i.refused) => {
-                    // Until then the paint shows the image as before, or
-                    // nothing if it showed another.
-                    if self.paints.get(&key).is_some_and(|q| q.image != p.image) {
+        let withheld = mem::take(&mut self.withheld);
+        for (key, p) in withheld {
+            if self.is_refused(p.image) {
+                self.withheld.insert(key, p);
+            } else {
+                self.paints.insert(key, p);
+            }
+        }
+        // What the paints showed when the latch began, if one may wait.
+        let before = if self.images.values().any(|i| i.refused) {
+            self.paints.clone()
+        } else {
+            BTreeMap::new()
+        };
+        for (handed, paints) in run {
+            lacking.extend(&handed);
+            for (key, paint) in paints {
+                match paint {
+                    Some(p) if self.is_refused(p.image) && lacking.contains(&p.image) => {
+                        let shows = |q: &&Paint| q.image == p.image;
+                        let shown = self.paints.get(&key).filter(shows);
+                        let shown = shown.or(before.get(&key).filter(shows)).copied();
+                        self.withhold(key, p, shown, handed.contains(&p.image));
+                    }
+                    Some(p) => {
+                        self.withheld.remove(&key);
+                        self.paints.insert(key, p);
+                    }
+                    None => {
+                        self.withheld.remove(&key);
                         self.paints.remove(&key);
                     }
-                    self.withheld.insert(key, p);
-                }
-                Some(p) => {
-                    self.paints.insert(key, p);
-                }
-                None => {
-                    self.paints.remove(&key);
                 }
             }
         }
         Latched { applied, unread }
+    }
+
+    fn is_refused(&self, image: ImageId) -> bool {
+        self.images.get(&image).is_some_and(|i| i.refused)
+    }
+
+    /// Gives a paint of an image that lacks a content the value `new`, by
+    /// [`Settled::Refused`]. `shown` is what it shows of that image, and
+    /// `own` whether `new` came with a content of the image.
+    fn withhold(&mut self, key: PaintKey, new: Paint, shown: Option<Paint>, own: bool) {
+        self.withheld.insert(key, new);
+        let Some(mut shown) = shown else {
+            self.paints.remove(&key);
+            return;
+        };
+        // No paint is checked yet, so a source rectangle may be none.
+        let size = |r: TexelRect| (r.u1.saturating_sub(r.u0), r.v1.saturating_sub(r.v0));
+        let (old, asked) = (size(shown.source), size(new.source));
+        let covers_no_more = old.0 <= asked.0 && old.1 <= asked.1;
+        if !own && covers_no_more {
+            shown = Paint {
+                source: shown.source,
+                opaque: shown.opaque,
+                ..new
+            };
+        }
+        self.paints.insert(key, shown);
     }
 
     /// What a frame draws of the images now. A paint of an image that has no
@@ -710,6 +764,106 @@ mod tests {
         assert_eq!(now.paints().next().unwrap().1.paint, paint(9));
         let both = [Rect::new(0, 0, 4, 1), Rect::new(0, 0, 9, 1)];
         assert_eq!(l.damage(&before, &now), both);
+    }
+
+    /// While an image lacks a refused content, a later update moves and
+    /// scales its paint; the source rectangle and the opaque word wait, and
+    /// so does all of a paint that would cover more than was asked for.
+    ///
+    /// Mutations: the move waiting too; the source or the opaque word
+    /// applied; the own paint of the refused content applied; a paint wider
+    /// than asked for moved; a move before the refused content waiting; a
+    /// paint gone or moved to another image coming back.
+    #[test]
+    fn a_paint_moves_while_a_content_is_refused() {
+        let at = |width, ax, m, opaque| Paint {
+            ax,
+            m,
+            opaque,
+            ..paint(width)
+        };
+        let set = |contents, p| Update {
+            contents,
+            paints: vec![(KEY, p)],
+        };
+        let shown = |l: &Latch| l.drawn().paints().next().map(|(_, d)| d.paint);
+        let other = Paint {
+            image: ImageId(9),
+            ..paint(4)
+        };
+        for one_latch in [false, true] {
+            let mut l = Latch::new();
+            l.push(set(vec![hand(1, rect(0, 1))], Some(at(4, 0, 0, false))));
+            latch(&mut l, &[1], Settled::Copied);
+
+            // Moved, then handed a content that is refused, then moved.
+            l.push(set(vec![], Some(at(3, 5, 0, true))));
+            l.push(set(vec![hand(2, rect(0, 1))], Some(at(8, 50, 0, false))));
+            if !one_latch {
+                latch(&mut l, &[2], Settled::Refused);
+                assert_eq!(shown(&l), Some(at(3, 5, 0, true)));
+            }
+            l.push(set(vec![], Some(at(8, 60, 1, false))));
+            latch(&mut l, &[2], Settled::Refused);
+            assert_eq!(shown(&l), Some(at(3, 60, 1, true)));
+
+            // Two texels were asked for and three are shown.
+            l.push(set(vec![], Some(at(2, 70, 0, false))));
+            latch(&mut l, &[], Settled::Refused);
+            assert_eq!(shown(&l), Some(at(3, 60, 1, true)));
+
+            let mut taken = l.clone();
+            taken.push(update(vec![hand(3, rect(0, 1))], None));
+            latch(&mut taken, &[3], Settled::Copied);
+            assert_eq!(shown(&taken), Some(at(2, 70, 0, false)));
+
+            for last in [None, Some(other)] {
+                let mut l = l.clone();
+                l.push(set(vec![], last));
+                latch(&mut l, &[], Settled::Refused);
+                assert_eq!(shown(&l), None);
+                l.push(update(vec![hand(3, rect(0, 1))], None));
+                latch(&mut l, &[3], Settled::Copied);
+                assert_eq!(shown(&l), None);
+            }
+        }
+    }
+
+    /// A paint moved from another image to one that lacks its content shows
+    /// nothing until that comes.
+    ///
+    /// Mutation: the paint left on the image it showed.
+    #[test]
+    fn a_paint_moved_to_a_refused_image_shows_nothing() {
+        let mut l = Latch::new();
+        let mut first = update(vec![hand(1, rect(0, 1))], Some(4));
+        let image = ImageId(9);
+        first.contents.push(HandOver {
+            image,
+            ..hand(2, rect(0, 1))
+        });
+        first.paints[0].1 = Some(Paint { image, ..paint(4) });
+        l.push(first);
+        latch(&mut l, &[1, 2], Settled::Copied);
+        assert_eq!(content(&l), Some(2));
+        l.push(update(vec![hand(3, rect(0, 1))], None));
+        latch(&mut l, &[3], Settled::Refused);
+        l.push(update(vec![], Some(4)));
+        latch(&mut l, &[], Settled::Refused);
+        assert_eq!(content(&l), None);
+        l.push(update(vec![hand(4, rect(0, 1))], None));
+        latch(&mut l, &[4], Settled::Copied);
+        assert_eq!(content(&l), Some(4));
+
+        // Gone and back within one latch, it goes on showing its image.
+        l.push(update(vec![hand(5, rect(0, 1))], None));
+        latch(&mut l, &[5], Settled::Refused);
+        l.push(Update {
+            contents: vec![],
+            paints: vec![(KEY, None), (KEY, Some(paint(4)))],
+        });
+        latch(&mut l, &[], Settled::Refused);
+        assert_eq!(content(&l), Some(4));
     }
 
     /// Damage since a frame [`VERSIONS_KEPT`] versions ago is the
