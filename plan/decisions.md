@@ -2236,3 +2236,14 @@ finished image render's GPU time. The four questions:
   the shared working memory (scratch) charged once a session. The layer above
   may change the number; what does not fit is drawn as its fallback and
   reported.
+
+## D-156 — Building per-tile: when it starts, and the comparison's rule (2026-12-24)
+
+Picks among design/034's six questions (the design itself is not approved yet):
+
+- **Q1 (a):** per-tile's CPU model starts on a branch of its own as soon as
+  `cpu` is on the new rule; its kernels wait until the rule is merged.
+- **Q2 (a):** per-tile becomes the default by design/023's rule with the four
+  changes of design/034 section 8 (Tiger's memory row up to 1.73; a row slower
+  without more work goes to Josh; rows for images, effects, text, typing and
+  first frames; pans that leave the guard judged with their fix in).
