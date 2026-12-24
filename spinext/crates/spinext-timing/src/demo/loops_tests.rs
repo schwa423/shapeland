@@ -27,8 +27,9 @@ use crate::demo::frame::{
     Built, DemoScene, RasterCache, Stage, build_frame, build_frame_guarded, build_frame_second,
     load_scene,
 };
-use crate::demo::scenes::Home;
-use crate::demo::view::{RendererKind, View};
+use crate::demo::scenes::{Home, PARIS, stroke_level};
+use crate::demo::view::{Guard, RendererKind, View, place};
+use crate::workloads::bench::{BenchKind, read_bench, scripted_views};
 
 const G: [i64; 4] = [-32, -24, 96, 72];
 const O: [i64; 2] = [32, 24];
@@ -831,4 +832,87 @@ fn scene_with_ids_of(a: &DemoScene) -> DemoScene {
     let ids = |s: &DemoScene| s.desc.fills.keys().copied().collect::<Vec<FillId>>();
     assert_eq!(ids(a), ids(&b));
     b
+}
+
+/// Paris's deep zoom at 1280 × 800, the bench's two views, with the loops
+/// and without: the same frames, pixels and counters, and of the more than
+/// 60,000 commands of the fills with loops less than a twentieth walked. Skipped with a line when the file (not in
+/// git) is missing.
+#[test]
+fn paris_deep_zoom_is_the_same() {
+    let var = std::env::var_os("SPINEXT_BENCH_SCENES");
+    let bytes = match read_bench(&PARIS, var.as_deref()) {
+        Ok((b, _)) => b,
+        Err(e) => {
+            println!("SKIPPED: paris_deep_zoom_is_the_same: {e}");
+            return;
+        }
+    };
+    let text = String::from_utf8(bytes).unwrap();
+    let size = SurfaceSize::new(1280, 800);
+    let first = load_scene(PARIS.name, &text, PARIS.home, 0).unwrap();
+    let home = View::home(first.home, (size.width, size.height)).unwrap();
+    let scene = match stroke_level(home.scale) {
+        level if level != 0 && PARIS.strokes => {
+            load_scene(PARIS.name, &text, PARIS.home, level).unwrap()
+        }
+        _ => first,
+    };
+    let views = scripted_views(BenchKind::DeepZoom, home, (size.width, size.height)).unwrap();
+    let mut with = (CpuRenderer::new(), RasterCache::new());
+    let mut without = (CpuRenderer::new(), RasterCache::new());
+    let build = |v: &View, s: &mut (CpuRenderer, RasterCache)| {
+        let (r, c) = s;
+        let (b, _) = build_frame_second(&scene, v, size, scene.background, r, c).unwrap();
+        for id in &b.stale {
+            r.release(*id).unwrap();
+        }
+        let out = pixels(r, &b.frame);
+        (b, out)
+    };
+    // The cache knows the scene from its first frame on.
+    build(&views[1], &mut with);
+    build(&views[1], &mut without);
+    assert!(with.1.loops.of.len() > 20, "{}", with.1.loops.of.len());
+    for l in without.1.loops.of.values_mut() {
+        *l = None;
+    }
+    for v in views {
+        let (x, px) = build(&v, &mut with);
+        let (y, py) = build(&v, &mut without);
+        assert!(x.frame == y.frame && px == py);
+        assert_eq!(
+            (x.prepared, x.culled, x.clipped, x.shortened),
+            (y.prepared, y.culled, y.clipped, y.shortened)
+        );
+        assert!(x.segments < y.segments);
+        // The commands of the fills with loops, and those of the loops
+        // walked, each fill placed as the builder places it in a new G.
+        let g = Guard::around(&v, (size.width, size.height));
+        let m = v.matrix();
+        let l = [[m[0][0], m[0][1]], [m[1][0], m[1][1]]];
+        let (mut all, mut walked) = (0, 0);
+        for i in &scene.desc.frame.instances {
+            let Some(Some(loops)) = with.1.loops.of.get(&i.fill) else {
+                continue;
+            };
+            let a = scene.anchors[&i.fill];
+            let p = place(&v, [a[0] + f64::from(i.dx), a[1] + f64::from(i.dy)]).unwrap();
+            let region = Region {
+                guard: g.rect(&v).unwrap(),
+                origin: g.origin(&v).unwrap(),
+                offset: p.offset,
+            };
+            let path = &scene.desc.fills[&i.fill].path;
+            all += path.commands.len();
+            let near = loops.near(path, l, v.inverse_linear(p.phase), &region);
+            walked += near.commands.len();
+        }
+        println!(
+            "paris deep zoom: {} fills clipped; {walked} of {all} commands walked; {} segments, \
+             {} without the loops",
+            x.clipped, x.segments, y.segments
+        );
+        assert!(all > 60_000 && walked * 20 < all, "{walked} of {all}");
+    }
 }
