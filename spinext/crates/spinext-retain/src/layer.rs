@@ -69,10 +69,16 @@ struct SharedBits {
 impl SharedBits {
     /// The table of `shared`'s paths, at least 16 bits a path.
     fn of(shared: &SharedMap) -> Self {
-        if shared.is_empty() {
+        Self::with_room(shared, shared.len())
+    }
+
+    /// The table of `shared`'s paths, sized for `paths` of them, those
+    /// still to be set counted.
+    fn with_room(shared: &SharedMap, paths: usize) -> Self {
+        if paths == 0 {
             return Self::default();
         }
-        let bits = (16 * shared.len()).next_power_of_two().max(64);
+        let bits = (16 * paths).next_power_of_two().max(64);
         let mut table = Self {
             words: vec![0; bits / 64],
             shift: 64 - bits.trailing_zeros(),
@@ -622,9 +628,16 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
     }
 
     /// design/027: holds the frame's marked uploads as shared (`uploaded`,
-    /// the handles of all its uploads), each with its n and the renderer's
-    /// `flat_bytes`. Called once every call of the commit has succeeded.
-    fn hold_shared<R: FlatRenderer + ?Sized>(&mut self, r: &R, uploaded: &[FlatId]) {
+    /// the handles of all its uploads; `marked`, how many are), each with
+    /// its n and the renderer's `flat_bytes`. Called once every call of the
+    /// commit has succeeded.
+    fn hold_shared<R: FlatRenderer + ?Sized>(&mut self, r: &R, uploaded: &[FlatId], marked: usize) {
+        // An outgrown table is made anew before the inserts, which reach
+        // the same nodes, and not after them over the grown map.
+        let paths = self.shared_flats.len() + marked;
+        if !self.shared_bits.fits(paths) {
+            self.shared_bits = SharedBits::with_room(&self.shared_flats, paths);
+        }
         for ((path, checked), &id) in self.uploads.iter().zip(uploaded) {
             if !checked.every_level() {
                 continue;
@@ -901,7 +914,9 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
             return Err(e);
         }
         let mut uploaded = Vec::with_capacity(self.uploads.len());
+        let mut marked = 0;
         for (_, checked) in &self.uploads {
+            marked += usize::from(checked.every_level());
             match r.upload_checked(checked) {
                 Ok(id) => uploaded.push(id),
                 Err(e) => {
@@ -973,7 +988,7 @@ impl<K: Copy + Eq + Hash, V: Copy, S: BuildHasher + Default> Layer<K, V, S> {
         // The shared uploads' bytes are in a sum of their own.
         let sharing = self.shared_cap.is_some();
         if sharing {
-            self.hold_shared(r, &uploaded);
+            self.hold_shared(r, &uploaded, marked);
         }
         let added = uploaded
             .iter()
