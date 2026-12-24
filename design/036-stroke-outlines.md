@@ -1,5 +1,5 @@
 # 036 — Stroke outlines that do not overlap at inner corners
-Status: Draft
+Status: In review
 Answers: OQ-103 (b). Bears on OQ-103 (a), D-16, D-162.
 Basis: `research/spinext-corpus-failures.md`; `spinext/SPEC.md` R20, R31, R32, R36; design/023 and 034 (rule I); kurbo 0.13.1, `src/stroke.rs`.
 
@@ -89,14 +89,18 @@ Let θ be the turn at a corner and h half the stroke width. The two inner edges 
 
 **On a closed path one corner may have to give way:** if every corner takes 1 or 2, and every piece is shorter than the reaches (the lengths above) of its two corners together, the closing corner takes 3.
 
-A right angle thus asks for pieces half as long as the stroke is wide. Case 3 applies only where kurbo's straight cut can leave a hole; it overlaps more than that cut, but is never a hole.
+**Beside a curve:** where a piece's other end is a corner beside a curve, the piece must also be at least as long as this corner's reach and h·sin of the turn at that other corner together; otherwise the next case is tried.
+
+A right angle thus asks for pieces half as long as the stroke is wide. Case 2 matters only for turns above 90°: up to there sin θ is the larger of the two lengths, and cases 1 and 2 ask the same. Case 3 applies only where kurbo's straight cut can leave a hole; it overlaps more than that cut, but is never a hole.
 
 **Why the covered shape cannot change.**
 - With every inner side through its corner point, the outline is a sum of simple parts of one direction: a rectangle for each piece, a wedge for each outer corner, the caps. So the winding number at a point is the number of parts that cover it.
 - Case 1 takes away one kite (crossing, edge end, corner, edge start). Seen along either piece, its far points are the crossing, at h·tan(θ/2), and the other edge's end, at h·sin θ; so it lies inside both rectangles. Case 2 takes away the half of the kite next to the corner, which reaches back h·sin θ: inside both again.
-- Take a point covered by r rectangles. Each cut over it belongs to a corner between two of those r. On an open path r pieces have at most r − 1 corners between them, so at least one layer is left. On a closed path there can be r cuts only if the point is in the cut of every corner; one piece as long as its two reaches together excludes that, and so does one corner in case 3.
+- Take a point covered by r rectangles. A cut lies over a point only if both pieces of its corner do, so each cut over it belongs to a corner between two of those r, neighbours on the path. On an open path r pieces, neighbours or not, have at most r − 1 such corners among them, so at least one layer is left. On a closed path there can be r cuts only if the point is in the cut of every corner; one piece as long as its two reaches together excludes that, and so does one corner in case 3.
 
-Without the closing rule a closed triangle with sides 0.9 of the stroke's width loses its centre [C]. A model run over 1,500 random polylines, open and closed, with all three joins and many short pieces, changed no covered area; without the closing rule 19 of them had holes [C]. The argument is for the non-zero rule, which every stroke uses; under even-odd it does not hold. It is for paths of straight pieces; where a path also has curves, a curved strip counts as a part only if the curve is no tighter than h, so test 1 includes such paths [I].
+Without the closing rule a closed triangle with sides 0.9 of the stroke's width loses its centre [C]. A model run over 1,500 random polylines, open and closed, with all three joins and many short pieces, changed no covered area; without the closing rule 19 of them had holes [C]. The argument is for the non-zero rule, which every stroke uses; under even-odd it does not hold. It is for paths of straight pieces.
+
+**Why curves need the rule beside them.** kurbo's straight cut at a corner beside a curve takes a layer too, and the curve may be too short to have put one there. Example, h = 1, round or bevel joins: a straight piece 3 long, a turn of 90°, a straight piece 1 long, a turn of 90° the same way, a gentle curve 0.1 long. With case 1 at the first corner, both cuts lie over the same points, which only the two straight pieces cover: 0.41 h² is lost, against 0.16 with kurbo's outline today [C]. Under the rule the middle piece would have to be 2 long, so the first corner takes case 3 and nothing is lost. The two cuts then never share a point of the straight piece, so ours adds nothing to what kurbo's cut may lose alone. In s2 the same holds for every curve corner that keeps kurbo's join. A curved strip counts as a part only if the curve is no tighter than h, so test 1 includes mixed paths [I].
 
 **Details.**
 - *Outer side.* Where case 1 meets a miter, the tip replaces three points in a line. That saves two edges more and rounds a slanted edge once instead of twice.
@@ -116,7 +120,7 @@ Without the closing rule a closed triangle with sides 0.9 of the stroke's width 
 
 **Until s2 a corner with a curve on either side is made exactly as kurbo makes it**, its fault beside a short piece included. The Tiger has 309 real corners, 3 of them between straight pieces [C], so s1 alone does nothing for it.
 
-In s2 the crossing of the two inner edges is found numerically: a line against a curve by kurbo's `intersect_line`, two curves by following both edges in short steps. The one nearest the corner is used, if it lies in the nearer half of each edge; otherwise the corner stays kurbo's. There is no proof here that the covered shape is kept. In the model it was, on all 52 Tiger strokes (largest change 0.3 levels, the model's own error), and the pixels over by more than 1 level fell from 525 to 156 [C].
+In s2 the crossing of the two inner edges is found numerically: a line against a curve by kurbo's `intersect_line`, two curves by following both edges in short steps. The one nearest the corner is used, if it lies in the nearer half of each edge (stricter than section 2 on purpose, since nothing is proven here); otherwise the corner stays kurbo's. There is no proof here that the covered shape is kept. In the model it was, on all 52 Tiger strokes (largest change 0.3 levels, the model's own error), and the pixels over by more than 1 level fell from 525 to 156 [C].
 
 **Stop:** if any corpus, Tiger or random outline loses or gains covered area beyond the stroker's tolerance, s2 is dropped and s1 stands alone.
 
@@ -157,14 +161,14 @@ The module is core-portable: geometry only, no graphics dependency, no prototype
 
 ## Testing plan
 
-1. **The covered shape is kept.** Over random polylines (open, closed, every join and cap, pieces from far shorter than the width to far longer), the exact area per pixel equals that of the outline whose straight corners all go through the corner point, by the existing exact-area oracle; the same over paths that mix lines and curves. Hand cases: the triangle of section 2; the short piece of "The fault"; round join, width 1, a right angle at (1, 1), an end piece 0.9 long: 178, where kurbo's outline gives 210.
-2. **R36's condition holds**: a stroke whose corners all take case 1, and whose strands do not overlap, has winding 0 or 1 everywhere.
+1. **The covered shape is kept.** Over random polylines (open, closed, every join and cap, pieces from far shorter than the width to far longer), the exact area per pixel equals that of the outline whose straight corners all go through the corner point, by the existing exact-area oracle; over paths that mix lines and curves, no more area is lost than with kurbo's outline. Hand cases: the triangle of section 2 and its example beside a curve; the short piece of "The fault"; round join, width 1, a right angle at (1, 1), an end piece 0.9 long: 178, where kurbo's outline gives 210.
+2. **R36's condition holds**: a stroke whose corners all take case 1, and where no two parts (rectangles, outer corners, caps) overlap except the two rectangles that meet at a corner, has winding 0 or 1 everywhere.
 3. **Pixels**: the frame's corner gives 191 on `cpu`; a frame has 8 edges; both contours of a closed path start at the moved point.
 4. **Nothing else moves**: an outline whose corners are all beside curves, or below kurbo's threshold, equals kurbo's bit for bit (in s1).
 5. **Goldens**: every changed pixel is near a corner between straight pieces, or is entered by a slanted edge that ends at one. The latter change by at most a stated number of levels, set from s1's measurement and never above 16 plus the rule's own rounding. The former are nearer the exact area than before or within R36's bound; any that are neither are listed for the owner.
 6. **Corpus**: no file that passes today fails; exceptions only leave.
 
-Faults the tests must catch: either length condition dropped or halved; sin θ left out of the first; the closing rule dropped; the crossing on the outer side; the first point of a closed contour not moved.
+Faults the tests must catch: either length condition dropped or halved; sin θ left out of the first; the closing rule dropped; the rule beside a curve dropped; the crossing on the outer side; the first point of a closed contour not moved.
 
 ## Alternatives considered
 
