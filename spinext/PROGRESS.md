@@ -1233,3 +1233,4 @@ them are in the log below (search for "S2").
 - 2026-12-23 17:54 PST: Images report: predictions 3 and 9 held (`spinext/reports/images.md`); prediction 4 waits for `image-form`.
 - 2026-12-23 18:06 PST: e7 (the blurred panel animated five ways): tests and code written, not compiled; a gap in e6's memory allowance found by the test writer and fixed. Started: a timing probe of what a backdrop blur's second render costs (`steps/e8m.md`, branch `probe-backdrop`).
 - 2026-12-23 18:07 PST: **CPU study done** (`research/spinext-cpu-frame-cost-findings.md`): on Paris the one large saving is preparing the next detail level before the zoom reaches it (long frames of 73 and 42 ms towards 22 and 19); a steady zoom has 1 to 3 ms left. Started, writing only: the deciding block (`steps/ahead0.md`), three small savings (`steps/cpu1.md`), a design draft for preparing ahead (design/031).
+- 2026-12-23 18:13 PST: cpu1's three savings and the backdrop probe written, not compiled.
