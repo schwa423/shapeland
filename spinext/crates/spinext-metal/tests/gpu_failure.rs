@@ -236,13 +236,13 @@ cases! {
     /// the buffers it still has, whatever the failure left half way: a
     /// flush not waited for, a compaction due, fills queued.
     ///
-    /// Mutations: a flush's value, the due compaction or a queue kept.
+    /// Mutation: a queue kept.
     counters_after_a_recovery;
     /// What decides when to flush early, to compact and to grow starts
     /// again.
     ///
     /// Mutations: the open chain, the pool's holes, its live size or its
-    /// ends kept.
+    /// ends, the due compaction or a flush's value kept.
     decisions_after_a_recovery;
     /// The timing probe goes on: what completed before the failure can
     /// still be taken, and after it every render and flush is recorded.
@@ -2618,13 +2618,23 @@ mod cases {
         assert_eq!(logs[0], logs[1], "early flushes");
         w.finish();
 
-        // Compactions: due when the holes exceed what is live.
-        let mut new = World::new("a new renderer", fresh(Stages::All));
-        let mut w = World::new("compactions after a recovery", fresh(Stages::All));
-        compaction_due(&mut w);
-        w.refused();
-        w.recover(false);
-        for w in [&mut new, &mut w] {
+        // Compactions: due when the holes exceed what is live; of the
+        // recovered, one had much released and one had much live.
+        let new = World::new("a new renderer", fresh(Stages::All));
+        let mut holes = World::new("compactions, holes before", fresh(Stages::All));
+        compaction_due(&mut holes);
+        holes.refused();
+        holes.recover(false);
+        let mut live = World::new("compactions, all live before", fresh(Stages::All));
+        let a = live.add(&tall(20)).expect("queued");
+        live.render(&live.all(), None).expect("draws");
+        live.value(a).expect("learned");
+        fail_a_flush(&mut live);
+        for mut w in [new, holes, live] {
+            // Nothing is queued or due: nothing is committed.
+            let completed = w.r.completed();
+            w.flush().expect("nothing fails");
+            assert_eq!(w.r.completed(), completed, "{}: a flush", w.what);
             let a = w.add(&tall(6)).expect("queued");
             w.render(&w.all(), None).expect("draws");
             w.value(a).expect("learned");
@@ -2634,7 +2644,21 @@ mod cases {
                 w.render(&w.all(), None).expect("draws");
                 assert_eq!(w.compactions(), compactions, "{}", w.what);
             }
+            w.finish();
         }
+
+        // Waits: a flush waits for itself alone.
+        let mut w = World::new("a flush's wait after a recovery", fresh(Stages::All));
+        w.add(&squares(2)).expect("queued");
+        w.r.fail_commit(1);
+        let _ = w.flush_unwaited();
+        until_latched(&w.what, &w.r);
+        w.refused();
+        w.recover(false);
+        w.add(&squares(2)).expect("queued");
+        let start = tally();
+        w.flush().expect("nothing fails");
+        assert_eq!(tally().since(start).waits, 1, "{}", w.what);
         w.finish();
 
         // Growths: what fitted before fits again.
