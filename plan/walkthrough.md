@@ -296,3 +296,7 @@ item when he has gone over it. He may undo any of them.
   questions with picks. A frame's spare time flattens the level the zoom is
   heading for, so crossing it costs less. Comes with its first measurement
   (`ahead0-2`), which can end it.
+- [ ] **Frosted glass, small readings** (`steps/e8.md`): content past the
+  screen's edge is drawn for the blur, so a panel at the edge does not darken,
+  at some cost; the background counts as beneath; a panel inside a blur or
+  inside another panel is refused for now.

@@ -57,7 +57,9 @@ from what happens to be kept" (section 1).
 ## 2. What the rough figures say
 
 Regions as the probe makes them: the box grown by 60 px (the reach of sigma
-20), cut by the surface. Areas *summed* from the probe's definitions. Costs
+20), cut by the surface. The kind itself grows its region by 72 px at sigma
+20, or slightly more, and is not cut by the surface (step e8), so its areas
+are a little larger than these. Areas *summed* from the probe's definitions. Costs
 *rough*: an unjudged run, relayed in this study's brief; e8m.md has only
 the strip's ratio.
 
