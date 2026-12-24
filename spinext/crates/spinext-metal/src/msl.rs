@@ -970,4 +970,34 @@ mod tests {
         };
         assert_eq!(spinext_core::transform_point(&unit, [-7, 9]), [-7, 9]);
     }
+
+    /// `rasterize.metal` names the area bias itself, since the header's
+    /// constant of that name is not the one in use
+    /// (`spinext_core::layout::PIECE_AREA_BIAS`): the two are equal, and no
+    /// kernel's code reads the header's.
+    ///
+    /// Mutation checked: `AREA_BIAS` 2046, and `raster_run_sums()` reading
+    /// `PIECE_AREA_BIAS`, each fail this test.
+    #[test]
+    fn the_area_bias_is_the_layouts() {
+        let raster = include_str!("rasterize.metal");
+        let line = format!(
+            "constant uint AREA_BIAS = {}u;",
+            spinext_core::layout::PIECE_AREA_BIAS
+        );
+        assert_eq!(raster.matches(&line).count(), 1, "{line}");
+        for source in [
+            raster,
+            include_str!("composite.metal"),
+            include_str!("place.metal"),
+            include_str!("flat.metal"),
+            include_str!("xform.metal"),
+            SCAN_SOURCE,
+        ] {
+            for line in source.lines() {
+                let code = line.split("//").next().unwrap_or_default();
+                assert!(!code.contains("PIECE_AREA_BIAS"), "{line}");
+            }
+        }
+    }
 }
