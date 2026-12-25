@@ -12,10 +12,12 @@ same pixels on every backend: `cpu` (the simple reference), `simd` and `metal`.
 
 - **Give frosted glass something beyond the screen.** Glass near the edge blurs what lies
   beyond the edge too, as far as the blur reaches. Spinext renders whatever the scene has
-  there: the frame's background colour reaches it by itself, but a shape made exactly as
-  large as the screen ends at the edge, and the glass then mixes in what is behind it. So
-  let backgrounds, wallpapers and content that scrolls in reach past the screen, by the
-  blur's reach (`shapeland_effects::reach`); nothing of it is drawn where no glass needs it.
+  there. In a game that scrolls sideways, keep the hills and trees just past the window in
+  the scene: a tree then tints the glass before it comes into the window. Dropped as soon as
+  they leave the window, they would pop in the glass. The same holds for lists that scroll
+  and for a wallpaper: one exactly as large as the screen ends at the edge, and the glass
+  mixes in what is behind it. (The frame's own background colour never ends.) So let content
+  reach past the screen by the blur's reach (`shapeland_effects::reach`).
   Not yet: a blur or a soft shadow beneath the glass is still cut at the edge (OQ-118).
 
 ## Principles
