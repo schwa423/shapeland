@@ -569,7 +569,8 @@ item when he has gone over it. He may undo any of them.
 - [ ] **Per-tile's coverage memory is one large buffer on the Mac, not up to eight**
   (2026-12-25, by design/037's own rule). Josh's chunks cost nothing measurable, even in
   random order; choosing among several buffers cost 4 to 10% of making coverage and up to
-  8% of drawing Paris. Growing then copies the buffer. Several buffers stay built and
+  8% of drawing Paris. Growing then copies the buffer. It grows at most once for each batch
+  of shapes, by exactly what is missing. Several buffers stay built and
   tested for phones that limit a buffer to 128 MB.
 - [ ] **A limit on the work of one shape in per-tile** (2026-12-25, `spinext-pt6`): a
   shape that would take more than about 1 s of GPU time by itself is refused before
