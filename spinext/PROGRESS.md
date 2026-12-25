@@ -1409,3 +1409,4 @@ them are in the log below (search for "S2").
 - 2026-12-24 22:21 PST: draft design/039 (Spinext's own picture in the window; drawing straight into the window's image as an option) written, under review. The window pass was measured all along: 73 µs of GPU at 1080p, display-paced.
 - 2026-12-24 22:26 PST: design/039 reviewed: the kept picture with one pass holds after fixes; drawing straight into the window waits for a better probe and for the per-tile decision. The pass is 66 to 81 µs, 1.4% of the frame it was measured in (the draft's 1.7 to 3.5% mixed two clocks).
 - 2026-12-24 22:35 PST: D-177: chunks stay at 64 KB, compared again once per-tile can be timed.
+- 2026-12-24 22:39 PST: per-tile's raster part is written for the GPU (`spinext-pt2`, ed22ca0d: 11 kernels, 14 dispatches a chain), never compiled; reviewed by reading before its first run.
