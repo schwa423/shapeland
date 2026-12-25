@@ -12,11 +12,13 @@
 //! - [`panel`]: the blurred panel in front of them (step e6).
 //! - [`glass`]: the glass panel in front of all (step e8).
 //! - [`play`]: the scene on a renderer.
+//! - [`cost`]: what its effects cost, for who asks (design/035, step c3).
 //! - [`scripts`]: the panel animated in one way at a time (step e7).
 //! - [`show`]: what of it the demo shows, one key stepping through all.
 //!
 //! [`RATE`] frames are a second, whatever the display shows of them.
 
+pub mod cost;
 pub mod glass;
 pub mod panel;
 pub mod play;
