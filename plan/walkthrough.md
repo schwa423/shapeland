@@ -98,7 +98,7 @@ item when he has gone over it. He may undo any of them.
       Josh approved the new wording and "the one test that checks it";
       two do. `the_title_counts_clipped_fills` looked for `| cpu` after
       the counts and now looks for `| frame`. Nothing loosened.
-- [ ] **Images in Shapeland's renderer interface: what the design left
+- [x] (D-154) **Images in Shapeland's renderer interface: what the design left
       open** (i6, 2026-12-23): a colour on a colour image is refused;
       "plain" support includes shapes; an empty source is accepted and
       draws nothing (Spinext's own renderer calls it an error); images are
@@ -108,12 +108,12 @@ item when he has gone over it. He may undo any of them.
       for Spinext's; Vello ignores the word. Is that enough? **Answered
       2026-12-24 (D-154): yes, and it is written down as Spinext's only.**
 
-- [ ] **Vello's images are textures of their own** (i6, 2026-12-23), where
+- [x] (gone over 2026-12-24) **Vello's images are textures of their own** (i6, 2026-12-23), where
       design/024's text says "uploaded into an atlas": Vello's atlas is
       limited, cannot be rewritten in place and panics when full. What the
       renderer promises is as the design says.
 
-- [ ] **Shapes that are not finite, and huge circles** (i6, 2026-12-23): a
+- [x] (gone over 2026-12-24) **Shapes that are not finite, and huge circles** (i6, 2026-12-23): a
       scene holding a shape with an infinite or undefined number is now
       refused, for plain fills too; a circle beyond about 1.7 million
       pixels in radius is drawn with a coarser curve, since Vello's
@@ -123,7 +123,7 @@ item when he has gone over it. He may undo any of them.
       the screen; many tiny images made and released without a frame hold
       their memory until 4 MB of updates wait.
 
-- [ ] **Blur's memory budget counts a little more** (e6, 2026-12-23):
+- [x] (gone over 2026-12-24) **Blur's memory budget counts a little more** (e6, 2026-12-23):
       design/022 took the first of the two blur passes to be as large as
       the result; it must also cover the rows above and below. The budget
       now counts what is really used. Prediction P4 was wrong there.
@@ -132,7 +132,7 @@ item when he has gone over it. He may undo any of them.
       (2026-12-23): it held the old limit of 2048 a side; it now checks
       4096, which he asked for. The main session missed it at first.
 
-- [ ] **Soft shadows in the demo are computed on the CPU** (e5,
+- [x] (gone over 2026-12-24) **Soft shadows in the demo are computed on the CPU** (e5,
       2026-12-23), where design/022 has a GPU pass. **The reason given at
       first was wrong:** the main session said that nothing outside a
       renderer can write into its images on the GPU, but design/024's
@@ -153,7 +153,7 @@ item when he has gone over it. He may undo any of them.
       get slower. The comparison is queued (`i5-plain`, about 50
       minutes); two more, for images themselves, need small additions.
 
-- [ ] **What counts towards the effects' memory limit** (e6, 2026-12-23):
+- [x] (gone over 2026-12-24) **What counts towards the effects' memory limit** (e6, 2026-12-23):
       working memory of the blur and the rounding of images count; hidden
       things give theirs up first. Follows design/022's text; the first
       ruling had left working memory out.
@@ -161,10 +161,10 @@ item when he has gone over it. He may undo any of them.
       large fill that threads share get no slice each, only a count, to stay
       within 300 slices a frame.
 
-- [ ] **Frosted glass, how many a frame** (e8m, 2026-12-23): design/022's
+- [x] (D-155) **Frosted glass, how many a frame** (e8m, 2026-12-23): design/022's
       1 ms rule names no display; it is read at 4K, the strictest timed.
 
-- [ ] **How exactly a blur's strength is tested** (e6, 2026-12-23): the
+- [x] (gone over 2026-12-24) **How exactly a blur's strength is tested** (e6, 2026-12-23): the
       first test wanted every edge within 1% of the strength asked for. An
       edge's place on the smaller grid moves that by up to about 1.5% either
       way, by the approved method itself. The test now holds the average to
@@ -172,7 +172,7 @@ item when he has gone over it. He may undo any of them.
 
 ## Waiting for him
 
-- [ ] **design/028, images from outside: questions 1, 2, 4 answered (D-145, D-147), 3 is open** (`design/028-images-from-outside.md`,
+- [x] (D-148) **design/028, images from outside: questions 1, 2, 4 answered (D-145, D-147), 3 is open** (`design/028-images-from-outside.md`,
       reviewed twice): a producer hands over an image with a ready point
       and gets it back when Spinext is done; the queue never waits. Four
       questions, each with a pick. It asks for one exception to
@@ -183,7 +183,7 @@ item when he has gone over it. He may undo any of them.
       rotation. Five questions, each with a pick, at its end. Nothing is
       built before he approves; speed is not measured.
 
-- [ ] **Per-tile's three open points** (`research/spinext-per-tile-open-points.md`). **Points 1 and 2 decided 2026-12-24 (D-139, D-140); 3 is open.**
+- [x] (D-156) **Per-tile's three open points** (`research/spinext-per-tile-open-points.md`). **Points 1 and 2 decided 2026-12-24 (D-139, D-140); 3 is open.**
       The new rule's 4% on Paris 2048 looks like the GPU lowering its own
       clock because the rule gives it less to do. **Confirmed on 2026-12-23
       in a second set of recordings, by a rule fixed beforehand** (the
@@ -205,7 +205,7 @@ item when he has gone over it. He may undo any of them.
       not worth building (2% on Tiger). Instead the sort's steps get
       their size from the CPU, at most 8% on Tiger, built under his
       standing approval D-83 (branch `spinext-direct`); no pixel changes.
-- [ ] **Relaxing pixel identity by degrees** (`research/spinext-graded-identity.md`,
+- [x] (D-157, D-158) **Relaxing pixel identity by degrees** (`research/spinext-graded-identity.md`,
       OQ-62). Four questions: keep path coverage exact (pick: yes); the
       first budget on distance-field coverage (pick: yes); accept that a
       fault under one level on a few values goes unseen; approve a
@@ -253,7 +253,7 @@ item when he has gone over it. He may undo any of them.
       is not a fault: 32 sample lights in a row show steps of about 4/255
       at a point, 0.7 averaged over a pixel. Proposal: say "averaged over
       a pixel".
-- [ ] **design/030, surviving a GPU failure** (OQ-71; reviewed twice).
+- [x] (D-148) **design/030, surviving a GPU failure** (OQ-71; reviewed twice).
       Today's renderer panics when a batch of GPU work fails, and may end
       the program while shutting down. Proposed: calls report the failure;
       one call resets the renderer; the app redraws everything once, and
@@ -287,13 +287,13 @@ item when he has gone over it. He may undo any of them.
 - [x] (kept, 2026-12-23) **Three timing-tool tests edited for Linux** (2026-12-23): they
       expected a checksum, which design/009 has on macOS only. What they
       check on macOS is unchanged.
-- [ ] **Frosted glass: a budget by area in place of a count.** The approved
+- [x] (D-155) **Frosted glass: a budget by area in place of a count.** The approved
   design allows four panels a frame, or one. Proposed: the panels' total area
   is limited, with a small surcharge each if the judged run shows one, and a
   ceiling on their number (`research/spinext-backdrop-limit.md`). To decide
   once the judged figures are in: whether, and how many milliseconds a frame
   the panels may take.
-- [ ] **design/031, the next zoom level prepared ahead** (in review): eight
+- [x] (D-171) **design/031, the next zoom level prepared ahead** (in review): eight
   questions with picks. A frame's spare time flattens the level the zoom is
   heading for, so crossing it costs less. Its first measurement passed both
   rules (`spinext/reports/level-ahead-probe.md`): 74.1 ms today, 50.0 with the
@@ -313,7 +313,7 @@ item when he has gone over it. He may undo any of them.
   on, still judge CPU time, and a whole frame only where the GPU's clock could
   not explain the difference; shown beside today's verdict at first. It was
   thought of after seeing a row it would affect, so no past verdict changes.
-- [ ] **design/033, four questions** (`design/033-spinext-frame-cpu.md`): send
+- [x] (D-148) **design/033, four questions** (`design/033-spinext-frame-cpu.md`): send
   shapes to the GPU while the frame is still being laid out (19 ms to about 15
   to 16.5 expected on one zoomed-in Paris frame); what a failed frame may leave
   behind; then stop building a second table each frame, which changes an order
@@ -348,7 +348,7 @@ item when he has gone over it. He may undo any of them.
 - [x] (D-184) **The third CPU saving kept though two part-of-frame rows read slower
   twice** (`spinext/reports/cpu-savings-1.md`): whole frames are level or 3%
   faster; my reading is that only whole frames decide.
-- [ ] **Rounding allowed in the picture check of the cards' timing blocks**
+- [x] (gone over 2026-12-25, OQ-117) **Rounding allowed in the picture check of the cards' timing blocks**
   (`spinext/steps/fr0.md`): one level of 255 for each shadow lying over
   another, two more under a blurred panel; at most five.
 - [ ] **Why "send shapes to the GPU earlier" and "straight-lines sharing" are
@@ -411,7 +411,7 @@ item when he has gone over it. He may undo any of them.
       into it" value can be smaller than an earlier one: producers wait for the
       largest they were given. Said in the comments; the design does not say
       it.
-- [ ] **Per-tile, point 3 (the slow frame in long pans), counted**
+- [x] (D-156) **Per-tile, point 3 (the slow frame in long pans), counted**
       (`spinext/reports/per-tile-pieces-count.md`). The grid of pieces fails
       the rule set beforehand at 256, 512 and 1,024 pixels, with an index or
       without: in the worst steady-pan frame most of the work is small shapes
@@ -446,7 +446,7 @@ item when he has gone over it. He may undo any of them.
       `spinext-cost`): `spinext-effects/tests/edge_cases/mod.rs` reads an
       effect's bytes as `charge.bytes()`, or it does not compile. Not in the
       list D-159 names; what it checks is unchanged.
-- [ ] **Three details of per-tile's CPU model** (design/034, t1; 2026-12-24).
+- [x] (D-186) **Three details of per-tile's CPU model** (design/034, t1; 2026-12-24).
   The builder found them open or wrong in the design; I ruled: a very long
   list starts at the clip that belongs to the topmost covering shape, as a short
   list does (the design's sentence would skip that clip); the parts of a shape
@@ -466,7 +466,7 @@ item when he has gone over it. He may undo any of them.
   `spinext-effects/tests/edge_cases/mod.rs` expects the reason "size" for a blur
   too strong to compute, where it said "transform". The approved design gives
   that reason; its list of tests missed this one.
-- [ ] **design/036, two claims corrected while building** (2026-12-24, branch
+- [x] (D-169) **design/036, two claims corrected while building** (2026-12-24, branch
   `spinext-stroke`): (a) "ours never covers less than kurbo's outline beside a
   curve" fails where the curve bends tighter than half the stroke's width, so
   step s1 is compared with kurbo only on gentler curves; (b) the rule for
