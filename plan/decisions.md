@@ -2700,3 +2700,15 @@ If either fails, back to Josh with the numbers.
 
 Told to him with it: per-tile does not strictly need the rule. Under today's rule it draws the
 same pixels but loses its lead on speed (D-109).
+
+## D-198 — The coverage rule merges with one Tiger view about 3% slower (2026-12-25)
+
+The Tiger's timing (`rule-r4-4`, `rule-r4-5`) left one view at the edge of the limit: 2048 x 2048,
+zooming back into a kept level, `frame_wall` 1.031 (established) and then 1.051 (drift, 1.008 to
+1.113). The wording of D-197 lets it pass, design/034's stop ("above 1.03, twice") does not. The
+real cost read from both runs is 0.12 to 0.17 ms of shape preparation on the GPU. Josh accepts
+it: the merge now waits for the full check alone.
+
+It is a cost of the sort-based path. The comparison with per-tile therefore runs against a
+path up to about 3% slower than before the rule in a few views: to be said beside the results,
+and where a view is that close, per-tile is also set against the times under the old rule.
