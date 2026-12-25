@@ -2488,3 +2488,6 @@ Josh, on the draft design/038 (not approved yet):
   may draw the same scene off screen. Spinext against `cpu` is byte for byte;
   against Vello a histogram is measured first, then Josh sets the limits.
 - **Q6:** a shape past the coordinate limits is cut to about the surface's size.
+- **Q7:** images, gradients and effects on Spinext, sweep gradients, strokes and two
+  windows come later; the first version draws filled shapes.
+- **Q8:** built after `spinext-paint-core` has merged, in steps s1 to s3.

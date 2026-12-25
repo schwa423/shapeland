@@ -2,7 +2,7 @@
 Status: Draft
 Answers: OQ-24 (the scene mapping, and the picture's first way to the
 screen). Bears on OQ-36, OQ-53, OQ-102, D-37 items 3 and 4. Picks 1
-and 2 are answered (D-172), 3 to 6 too (D-175); 7 and 8 are open.
+and 2 are answered (D-172), 3 to 8 too (D-175).
 
 Marks: [R] read, in the code or document named; [M] measured, report
 under `spinext/reports/`; [I] inferred here; [N] not known. Times: one Apple M1 Max, frames back to back,
@@ -28,8 +28,8 @@ picture in the window is the next step, with a design of its own.**
 | 4 (answered) | Identity | an owner above the renderers issues names, in a crate without graphics; each renderer is told to put and to drop a path | two renderers then draw one scene; the scene graph can hold a name | callers state a shape once and move it by transform |
 | 5 (answered) | Choice and comparison | an environment variable at start; a second renderer may draw the same scenes off screen | one window, one present | the limits against Vello are the owner's, from a histogram |
 | 6 (answered) | Shapes past the limits | cut to the surface in the new crate | a scene is never dropped for one shape's size | Spinext's clipper moves to a crate both use |
-| 7 | May wait | images and gradients on Spinext, effects, sweep, two windows, strokes | none is in the harness's demo | |
-| 8 | Order | after `spinext-paint-core` is merged; s1 to s3 | section 7 | |
+| 7 (answered) | May wait | images and gradients on Spinext, effects, sweep, two windows, strokes | none is in the harness's demo | |
+| 8 (answered) | Order | after `spinext-paint-core` is merged; s1 to s3 | section 7 | |
 
 Least sure: what the copies cost; Vulkan.
 
