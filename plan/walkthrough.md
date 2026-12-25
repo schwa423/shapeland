@@ -590,3 +590,7 @@ item when he has gone over it. He may undo any of them.
   two frames in flight), 1.19 and 1.26 at 1920 x 1080; the limit is 1.25. A 53 MB pool
   against 36 MB, of which 16 MB is really used: the rest is room for upper bounds
   (OQ-115). To be weighed at the comparison before per-tile becomes the default.
+- [ ] **What is behind a wrong coverage batch counts as lost** (2026-12-25, per-tile, branch
+  `spinext-pt8`): after the recovery `is_lost` says so for renders into images and for
+  passes behind it, though the GPU did run them. design/030 speaks of failed command buffers
+  only.
