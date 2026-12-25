@@ -660,6 +660,8 @@ struct OnMetal {
     timers: Tap,
     player: Player,
     fails: bool,
+    /// The renders of blurs' inputs whose times were taken.
+    rendered: u64,
 }
 
 impl OnMetal {
@@ -677,8 +679,13 @@ impl OnMetal {
         token.map_err(|e| format!("{e:?}"))?.wait();
         self.player.release(&mut self.r)?;
         let times = self.r.take_render_times();
+        // Oldest first, and the frame's own is committed last. Nothing in a
+        // time tells an image's render from the surface's, so they are held
+        // to the count of the inputs rendered, those of a failed frame too.
         let (own, inputs) = times.split_last().expect("the frame's own render");
-        assert!(own.in_place && inputs.iter().all(|t| !t.in_place));
+        let all = self.timers.passes.on(&mut self.r).log().fragment_renders;
+        let before = std::mem::replace(&mut self.rendered, all);
+        assert_eq!(inputs.len() as u64, all - before);
         let inputs = inputs.iter().map(|t| t.gpu_seconds).sum();
         let passes = self.timers.passes.take_times()?;
         let passes = passes.iter().map(|t| t.gpu_seconds).sum();
@@ -732,6 +739,7 @@ fn gpu_times_are_parts_of_the_gpu_time() {
         timers: Tap { passes, told },
         player,
         fails: false,
+        rendered: 0,
     };
     let mut costs = Costs::default();
     let first = costs.frame(&mut s, |s| s.draw(0)).unwrap();
