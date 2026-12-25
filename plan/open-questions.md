@@ -1272,3 +1272,8 @@ section.
   64-bit integers and 256 threads a group; design/034 keeps both out of per-tile's kernels
   for phones. Per-tile's step t5 uses it as it is. A Vulkan or Android port needs its own
   form: decide with design/026.
+- **OQ-109** Per-tile's pool in several buffers costs 4 to 10% of making coverage and 6.5
+  to 8% of the blend on Paris, all of it the choice of a buffer in the kernel
+  (`spinext/reports/data/chain-times/`). The Mac uses one buffer. A phone that limits a
+  buffer to 128 MB needs a cheaper choice (a table of buffer addresses, a chain that writes
+  to one buffer only) or pays: decide with the port.

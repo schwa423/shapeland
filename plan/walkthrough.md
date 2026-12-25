@@ -566,3 +566,8 @@ item when he has gone over it. He may undo any of them.
   `spinext-pt4`): design/037 lets a batch of shapes be refused while the GPU still works
   on earlier ones, so the same scene could pass or fail by timing. Ruled: wait for the
   GPU once, and only where that can make room; otherwise the answer is the same error.
+- [ ] **Per-tile's coverage memory is one large buffer on the Mac, not up to eight**
+  (2026-12-25, by design/037's own rule). Josh's chunks cost nothing measurable, even in
+  random order; choosing among several buffers cost 4 to 10% of making coverage and up to
+  8% of drawing Paris. Growing then copies the buffer. Several buffers stay built and
+  tested for phones that limit a buffer to 128 MB.
