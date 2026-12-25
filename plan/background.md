@@ -279,3 +279,14 @@ subset of the functionality. Constraints this imposes:
   ([D-1](decisions.md)); process encoded in `.claude/skills/design-doc/`.
 - Test tooling built deliberately: pixel-comparison (`PixelsMatch`),
   offscreen render harnesses, golden images as appropriate.
+
+### Where input is checked
+
+Input is checked where it enters. The layer that talks to clients (sessions, and the
+checks of a scene before it is drawn) refuses what is illegal, with a reason, before it is
+queued. Layers below are strict and need not be forgiving: Spinext returns an error and
+never repairs its input, and Shapeland treats that error as our own bug. It is an error and
+not an assertion, since other programs may use Spinext without that layer. A lower layer
+reports only what could not be checked earlier, such as running out of memory or losing the
+GPU. A client is told of a refusal and why (D-185); what an application should do with it
+is OQ-116.

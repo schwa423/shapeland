@@ -233,7 +233,7 @@ item when he has gone over it. He may undo any of them.
       what an opaque mark on a coverage image means (proposal: it cannot
       be written). Left as approved until he answers; blocks nothing.
 
-- [ ] (approved 2026-12-23, D-122; **to be understood better with him**
+- [x] (D-188) (approved 2026-12-23, D-122; **to be understood better with him**
       before the renderer part f2, a Vulkan port or an effects API leans
       on it) **design/025**, frames that draw several images first: seven
       questions; the pick is to approve, build only the CPU model now,
@@ -319,7 +319,7 @@ item when he has gone over it. He may undo any of them.
   behind; then stop building a second table each frame, which changes an order
   nothing visible depends on and edits a frozen test builder. The first is
   written on a side branch meanwhile (D-83 item 3).
-- [ ] **Build the renderer's part of design/025 (step f2)?** D-122 waits for
+- [x] (D-188) **Build the renderer's part of design/025 (step f2)?** D-122 waits for
   evidence of the wait. There is some now (`spinext/reports/images.md`,
   prediction 7): in a test stream that keeps to a pace, a frame that also draws
   an image blocks the CPU once, for nearly the whole of the GPU's work (12 to
@@ -333,15 +333,15 @@ item when he has gone over it. He may undo any of them.
   gains are each judged in at least one run (`spinext/reports/shared-levels.md`).
   **Merged 2026-12-25** by D-148 item 4: the automatic form (`sl-merged-2`) has no
   row slower than the form as built; Paris 1280 x 800 now takes 39 ms there.
-- [ ] **A test helper's key** (2026-12-24, branch `spinext-sl`, design/032): in
+- [x] (D-188) **A test helper's key** (2026-12-24, branch `spinext-sl`, design/032): in
   the new test `two_entries_in_one_frame` one hand-made request used the same
   key as the helper's next one, so it now uses 1000. No check changed.
-- [ ] **A test's count of uploads follows design/032** (2026-12-24, branch
+- [x] (D-188) **A test's count of uploads follows design/032** (2026-12-24, branch
   `spinext-sl`): `counts_follow_the_model` still expected seven shapes to be
   sent to the GPU again when sharing is switched back on in mid-level. The
   design keeps them where they are, so the test now expects none. The check is
   as exact as before.
-- [ ] **Two test edits for frosted glass** (2026-12-24, branch `spinext-e8`):
+- [x] (D-188) **Two test edits for frosted glass** (2026-12-24, branch `spinext-e8`):
   the older tests of the effects allowance counted on four frosted areas a
   display, and the default is now one (your card 11 decides the final rule), so
   they set four themselves. A new test read a counter one step too late.
@@ -361,11 +361,11 @@ item when he has gone over it. He may undo any of them.
   The clean-up of too many shared shapes also reads a list that is empty in
   such a frame, and could drop shapes in use. Git reports no conflict. Show:
   both frames side by side, the change, its tests, what it cost.
-- [ ] **One timing test is skipped on virtual machines** (2026-12-24):
+- [x] (D-188) **One timing test is skipped on virtual machines** (2026-12-24):
   GitHub's Mac does not report which core type a CPU has, so
   `core_map_against_sysctl` could only fail there. On a real Mac nothing
   changed.
-- [ ] **Gradients, small choices while building (design/029, p1):** a frame
+- [x] (D-188) **Gradients, small choices while building (design/029, p1):** a frame
   with more maps than paints gets the error of the first bad map, not one of
   its own; the new test file for the rules lies with the images' one
   (`fixtures-map`), not beside the prototype; the layer's function adds half a
@@ -430,7 +430,7 @@ item when he has gone over it. He may undo any of them.
       short gradient scrolled 200,000 pixels away. The other limits work as
       designed. Taken on the side branch; it is part of what the rule text
       shows before any merge.
-- [ ] **GPU failure recovery (design/030), two fixes after its code review**
+- [x] (D-188) **GPU failure recovery (design/030), two fixes after its code review**
       (`spinext/reports/review-030-code.md`): the calls that take many shapes
       set their list's size once again instead of growing it, and no render
       times are read once the GPU has failed. Merge follows its timing and the
@@ -442,7 +442,7 @@ item when he has gone over it. He may undo any of them.
       viewport, and that the design's "misses by 0.03 of an area" is 0.07 (its
       table of panels is right). The step also adapts the two crates that use
       these types, or the tree would not build between c1 and c2.
-- [ ] **One more test line for design/035's step c1** (2026-12-24, branch
+- [x] (D-188) **One more test line for design/035's step c1** (2026-12-24, branch
       `spinext-cost`): `spinext-effects/tests/edge_cases/mod.rs` reads an
       effect's bytes as `charge.bytes()`, or it does not compile. Not in the
       list D-159 names; what it checks is unchanged.
@@ -455,13 +455,13 @@ item when he has gone over it. He may undo any of them.
   last one goes past design/034's sentence that only a shape over the edge limit
   is split, and adds a second divisor to the count of GPU batches (D-84): the
   number still follows from total size, never from the count of shapes.
-- [ ] **Old-rule numbers in the GPU path's tests** (design/034, r4; branch
+- [x] (D-188) **Old-rule numbers in the GPU path's tests** (design/034, r4; branch
   `spinext-rule-metal`, 2026-12-24). Besides the files design/034 names, two
   small edits: `piece_bound_bounds_the_pieces` in `spinext-metal/src/raster.rs`
   wants the bound to be exact for over 3,800 of 5,000 segments, not 4,000
   (the new rule leaves out empty pieces; 3,815 are exact), and
   `model_narrow_coverage.rs` samples areas to 2,047, not 2,016.
-- [ ] **One more test line for design/035's step c2** (2026-12-24, branch
+- [x] (D-188) **One more test line for design/035's step c2** (2026-12-24, branch
   `spinext-cost2`): `reaches_at_the_limit` in
   `spinext-effects/tests/edge_cases/mod.rs` expects the reason "size" for a blur
   too strong to compute, where it said "transform". The approved design gives
@@ -472,7 +472,7 @@ item when he has gone over it. He may undo any of them.
   step s1 is compared with kurbo only on gentler curves; (b) the rule for
   corners beside curves lost area in 7 of 4,200 model paths and got four more
   conditions; it then mends fewer such corners, about 15 to 55% in the model.
-- [ ] **The demo's cost readout** (2026-12-24, design/035's step c3, branch
+- [x] (D-188) **The demo's cost readout** (2026-12-24, design/035's step c3, branch
   `spinext-cost2`). Shown in the title only when asked for (`--costs`), with
   `--limit-area` and `--limit-passes`; all three are refused for scenes other
   than `cards`. A frame that fails to release its shapes now counts as a failed
@@ -499,11 +499,11 @@ item when he has gone over it. He may undo any of them.
   to kurbo at tight curves would give up 80 of the Tiger's 155 mended corners
   and gain nothing on this art. Pick now: keep the step with no fallback, write
   the limit down, and leave tight curves to our own stroker (OQ-105).
-- [ ] **Two existing tests changed for gradients** (2026-12-24, branch
+- [x] (D-188) **Two existing tests changed for gradients** (2026-12-24, branch
   `spinext-paint-core`): `spinext-testkit/tests/images.rs` names the image check
   by its number, since a new check now follows it; the conformance case of
   `gpu_render.rs` turns the maps on first, as an app does. No check is looser.
-- [ ] **GPU failure recovery and the costs of effects joined by hand**
+- [x] (D-188) **GPU failure recovery and the costs of effects joined by hand**
   (2026-12-24, `demo/window.rs`): both had changed the demo's frame of effects.
   It now waits so that a failure is reported, presents only a good frame, and
   shows costs beside it; after a recovery the old costs are forgotten.
@@ -529,7 +529,7 @@ item when he has gone over it. He may undo any of them.
   middle colour; just before, the picture shows its last stop, so a disc squashed
   through zero flashes. Asked: paint the last stop instead, as Vello does. Amends
   the approved design's section 5 and two tests. Done (D-174).
-- [ ] **Failure recovery and the new coverage rule joined** (2026-12-24, branch
+- [x] (D-188) **Failure recovery and the new coverage rule joined** (2026-12-24, branch
   `spinext-rule`): the rule added counts that the GPU reports late; a recovery did
   not know them and the next frame would have crashed on old ones. Now it forgets
   them, with two new tests. A mistake of ours that shows at the same moment as a
@@ -552,14 +552,14 @@ item when he has gone over it. He may undo any of them.
 - [x] **design/039, Spinext copies its render target into Shapeland's window**: all
   seven picks gone through and approved 2026-12-25 (D-179), p1 and p2 on macOS.
   Drawing straight into the window image: asked later, after the per-tile decision.
-- [ ] **Per-tile's build steps t2 to t4: rulings made while building** (2026-12-25,
+- [x] (D-188) **Per-tile's build steps t2 to t4: rulings made while building** (2026-12-25,
   branches `spinext-pt3`, `spinext-pt4`; `spinext/steps/pt3.md`, `pt4.md`). The ones to
   look at: a tile with more than 2,048 shapes is refused until step t6; a shape with more
   than 4,096 pieces in one tile is found by the CPU first until then, which costs time;
   a setting for spare memory moves pauses for growth earlier and only sometimes makes
   them fewer; an error in a batch of shapes is told by the next call that looks. Moved or
   turned shapes of more than 4,096 pieces are first counted by the CPU as well.
-- [ ] **The coverage rule's third timing compared the wrong pair** (2026-12-25): the
+- [x] (D-188) **The coverage rule's third timing compared the wrong pair** (2026-12-25): the
   older build lacked loop skipping. Mine; repeated with the right pair.
 - [x] (D-183) **When the coverage memory is full, wait once before refusing** (2026-12-25,
   `spinext-pt4`): design/037 lets a batch of shapes be refused while the GPU still works

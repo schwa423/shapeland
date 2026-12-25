@@ -2600,3 +2600,11 @@ span, still never the number of shapes.
   tests run on both paths. It goes once per-tile is the default.
 - An effect that breaks several limits is refused with the first, in a fixed order. For now:
   who is told, and why, waits for a model of an application (OQ-116).
+
+## D-188 — The rule on checking input is written down; small rulings kept (2026-12-25)
+
+D-185's rule stands in `CLAUDE.md`, `plan/background.md` and `spinext/README.md`, the last
+two so that it does not depend on one tool (Josh). The fifteen small rulings of the
+walkthrough are kept; the demo's wait for frames with effects is looked at again when it is
+made into a product. The renderer's part of design/025 waits for a recording of real frosted
+glass under per-tile.
