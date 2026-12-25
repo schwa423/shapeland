@@ -496,3 +496,11 @@ item when he has gone over it. He may undo any of them.
   to kurbo at tight curves would give up 80 of the Tiger's 155 mended corners
   and gain nothing on this art. Pick now: keep the step with no fallback, write
   the limit down, and leave tight curves to our own stroker (OQ-105).
+- [ ] **Two existing tests changed for gradients** (2026-12-24, branch
+  `spinext-paint-core`): `spinext-testkit/tests/images.rs` names the image check
+  by its number, since a new check now follows it; the conformance case of
+  `gpu_render.rs` turns the maps on first, as an app does. No check is looser.
+- [ ] **GPU failure recovery and the costs of effects joined by hand**
+  (2026-12-24, `demo/window.rs`): both had changed the demo's frame of effects.
+  It now waits so that a failure is reported, presents only a good frame, and
+  shows costs beside it; after a recovery the old costs are forgotten.
