@@ -485,4 +485,8 @@ item when he has gone over it. He may undo any of them.
 - [ ] **design/036's stop for its second step was met** (2026-12-24): modelled
   paths lost area. Asked: keep it, a path that holds a curve tighter than half
   the width being left as kurbo makes it; or drop it.
+- [ ] **GPU failure recovery costs a little CPU time** (2026-12-24, `gf-1`): up
+  to 0.1 ms on Paris frames of 20 to 75 ms, in the work for early batches. No
+  whole frame is confirmed slower, so it passes design/030's rule and goes into
+  tonight's combined check. Not looked into.
 
