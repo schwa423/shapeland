@@ -33,7 +33,8 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-rule` | The new coverage rule in the product (design/034, r0 to r5) | active | merges only after Josh has seen the final file list and the rule's text |
 | `spinext-rule-metal` | The sort-based GPU path on the new rule (design/034, r4) | active | merges back into `spinext-rule` |
 | `spinext-pt-model` | Per-tile's CPU model (design/034, t1) | active | merges after the rule has merged |
-| `spinext-chunks` | Per-tile's coverage memory in chunks, CPU model only (design/037, draft) | active | Merges with per-tile, only if Josh approves the design |
+| `spinext-chunks` | Per-tile's coverage memory in chunks, CPU model only (design/037, approved, D-174) | done, waits | Merges after the new coverage rule (step r5) |
+| `spinext-pt2` | Per-tile's first GPU step (design/034 t2): the chunks model joined with the new rule; tests first | active | Merges after the new coverage rule (step r5) |
 | `spinext-stroke` | Stroke outlines without overlaps at inner corners (design/036) | active | merges after the new coverage rule |
 | `probe-stroke` | Lines made directly from strokes, against kurbo (stroking study, P1 and P4) | probe | never merged |
 | `probe-levels` | How far pixels differ, and what a device's record would cost to store (D-158) | probe | never merged |
