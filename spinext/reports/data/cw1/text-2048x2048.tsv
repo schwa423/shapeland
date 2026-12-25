@@ -1,0 +1,177 @@
+text	lines on the page 101	letters a line 248
+use	a raster a Line, rest	frames 2	made in all 6.14	worst frame 0: 6.14, bound 6.51, chains 1	frames that make 1
+row	a raster a Line, rest	4	shapes	6.140	6.140	0.000	0.0	0.000	0.000	0.37	6.51	6.140	0.000	0.0	1499	1499	0
+row	a raster a Line, rest	4	holdings	6.140	6.140	0.000	0.0	0.000	0.000	0.37	6.51	6.140	0.000	0.0	1499	1499	0
+row	a raster a Line, rest	16	shapes	6.140	6.144	0.004	0.1	0.004	0.000	0.38	6.52	6.140	0.004	0.1	375	375	0
+row	a raster a Line, rest	16	holdings	6.140	6.144	0.004	0.1	0.004	0.000	0.38	6.52	6.140	0.004	0.1	375	375	0
+row	a raster a Line, rest	32	shapes	6.140	6.160	0.021	0.3	0.021	0.000	0.36	6.52	6.140	0.021	0.3	188	188	0
+row	a raster a Line, rest	32	holdings	6.140	6.160	0.021	0.3	0.021	0.000	0.36	6.52	6.140	0.021	0.3	188	188	0
+row	a raster a Line, rest	64	shapes	6.140	6.160	0.021	0.3	0.021	0.000	0.39	6.55	6.140	0.021	0.3	94	94	0
+row	a raster a Line, rest	64	holdings	6.140	6.160	0.021	0.3	0.021	0.000	0.39	6.55	6.140	0.021	0.3	94	94	0
+row	a raster a Line, rest	128	shapes	6.140	6.160	0.021	0.3	0.021	0.000	0.39	6.55	6.140	0.021	0.3	47	47	0
+row	a raster a Line, rest	128	holdings	6.140	6.160	0.021	0.3	0.021	0.000	0.39	6.55	6.140	0.021	0.3	47	47	0
+row	a raster a Line, rest	256	shapes	6.140	6.291	0.152	2.4	0.152	0.000	0.26	6.55	6.140	0.152	2.4	24	24	0
+row	a raster a Line, rest	256	holdings	6.140	6.291	0.152	2.4	0.152	0.000	0.26	6.55	6.140	0.152	2.4	24	24	0
+row	a raster a Line, rest	1024	shapes	6.140	6.291	0.152	2.4	0.152	0.000	1.05	7.34	6.140	0.152	2.4	6	6	0
+row	a raster a Line, rest	1024	holdings	6.140	6.291	0.152	2.4	0.152	0.000	1.05	7.34	6.140	0.152	2.4	6	6	0
+claims	a raster a Line, rest	4	a chain 1	groups with a block 524	chunks by group 1703	their waste 0.84	a tile 23983
+claims	a raster a Line, rest	16	a chain 1	groups with a block 524	chunks by group 524	their waste 2.45	a tile 23983
+claims	a raster a Line, rest	32	a chain 1	groups with a block 524	chunks by group 524	their waste 11.03	a tile 23983
+claims	a raster a Line, rest	64	a chain 1	groups with a block 524	chunks by group 524	their waste 28.20	a tile 23983
+claims	a raster a Line, rest	128	a chain 1	groups with a block 524	chunks by group 524	their waste 62.54	a tile 23983
+claims	a raster a Line, rest	256	a chain 1	groups with a block 524	chunks by group 524	their waste 131.22	a tile 23983
+claims	a raster a Line, rest	1024	a chain 1	groups with a block 524	chunks by group 524	their waste 543.31	a tile 23983
+use	a raster a Line, 600 lines scrolled	frames 601	made in all 42.17	worst frame 0: 6.14, bound 6.51, chains 1	frames that make 601
+row	a raster a Line, 600 lines scrolled	4	shapes	6.218	6.222	0.004	0.1	0.002	0.003	0.29	6.51	6.132	0.007	0.1	10297	1499	448
+row	a raster a Line, 600 lines scrolled	4	holdings	6.218	12.296	6.078	49.4	0.002	6.077	0.41	12.71	6.132	6.082	49.8	10297	1499	448
+row	a raster a Line, 600 lines scrolled	16	shapes	6.213	6.242	0.029	0.5	0.014	0.015	0.28	6.52	6.132	0.028	0.5	2575	375	442
+row	a raster a Line, 600 lines scrolled	16	holdings	6.213	12.321	6.107	49.6	0.014	6.093	0.39	12.71	6.132	6.106	49.9	2575	375	442
+row	a raster a Line, 600 lines scrolled	32	shapes	6.200	6.259	0.058	0.9	0.031	0.027	0.26	6.52	6.132	0.061	1.0	1288	188	2
+row	a raster a Line, 600 lines scrolled	32	holdings	6.198	12.354	6.156	49.8	0.032	6.124	0.33	12.68	6.132	6.156	50.1	1288	188	134
+row	a raster a Line, 600 lines scrolled	64	shapes	6.200	6.291	0.091	1.4	0.031	0.060	0.26	6.55	6.132	0.093	1.5	644	94	2
+row	a raster a Line, 600 lines scrolled	64	holdings	6.191	12.386	6.195	50.0	0.062	6.134	0.39	12.78	6.132	6.188	50.2	644	94	103
+row	a raster a Line, 600 lines scrolled	128	shapes	6.200	6.423	0.223	3.5	0.103	0.120	0.13	6.55	6.132	0.159	2.5	322	47	3
+row	a raster a Line, 600 lines scrolled	128	holdings	6.191	12.452	6.261	50.3	0.127	6.134	0.13	12.58	6.132	6.188	50.2	322	47	103
+row	a raster a Line, 600 lines scrolled	256	shapes	6.202	6.816	0.614	9.0	0.254	0.359	1.31	8.13	6.132	0.421	6.4	161	24	7
+row	a raster a Line, 600 lines scrolled	256	holdings	6.193	12.845	6.652	51.8	0.219	6.434	2.36	15.20	6.132	6.450	51.3	161	24	108
+row	a raster a Line, 600 lines scrolled	1024	shapes	6.198	8.389	2.190	26.1	1.045	1.146	0.00	8.39	6.132	2.256	26.9	41	6	20
+row	a raster a Line, 600 lines scrolled	1024	holdings	6.193	13.631	7.439	54.6	1.005	6.434	2.10	15.73	6.132	7.499	55.0	41	6	108
+claims	a raster a Line, 600 lines scrolled	4	a chain 1	groups with a block 524	chunks by group 1703	their waste 0.84	a tile 23983
+claims	a raster a Line, 600 lines scrolled	16	a chain 1	groups with a block 524	chunks by group 524	their waste 2.45	a tile 23983
+claims	a raster a Line, 600 lines scrolled	32	a chain 1	groups with a block 524	chunks by group 524	their waste 11.03	a tile 23983
+claims	a raster a Line, 600 lines scrolled	64	a chain 1	groups with a block 524	chunks by group 524	their waste 28.20	a tile 23983
+claims	a raster a Line, 600 lines scrolled	128	a chain 1	groups with a block 524	chunks by group 524	their waste 62.54	a tile 23983
+claims	a raster a Line, 600 lines scrolled	256	a chain 1	groups with a block 524	chunks by group 524	their waste 131.22	a tile 23983
+claims	a raster a Line, 600 lines scrolled	1024	a chain 1	groups with a block 524	chunks by group 524	their waste 543.31	a tile 23983
+use	a raster a Line, 2000 letters typed	frames 2001	made in all 64.61	worst frame 0: 5.60, bound 5.94, chains 1	frames that make 2001
+row	a raster a Line, 2000 letters typed	4	shapes	6.139	6.169	0.030	0.5	0.003	0.027	1.25	7.42	6.094	0.029	0.5	15775	1367	1936
+row	a raster a Line, 2000 letters typed	4	holdings	6.139	6.169	0.030	0.5	0.003	0.027	1.25	7.42	6.094	0.029	0.5	15775	1367	1936
+row	a raster a Line, 2000 letters typed	16	shapes	6.136	6.291	0.156	2.5	0.015	0.141	1.13	7.42	6.094	0.165	2.6	3944	342	1931
+row	a raster a Line, 2000 letters typed	16	holdings	6.136	6.291	0.156	2.5	0.015	0.141	1.13	7.42	6.094	0.165	2.6	3944	342	1931
+row	a raster a Line, 2000 letters typed	32	shapes	6.118	6.455	0.337	5.2	0.031	0.305	0.98	7.44	6.094	0.328	5.1	1972	171	1895
+row	a raster a Line, 2000 letters typed	32	holdings	6.118	6.455	0.337	5.2	0.031	0.305	0.98	7.44	6.094	0.328	5.1	1972	171	1895
+row	a raster a Line, 2000 letters typed	64	shapes	6.092	6.816	0.723	10.6	0.062	0.662	0.59	7.41	6.094	0.656	9.7	986	86	1965
+row	a raster a Line, 2000 letters typed	64	holdings	6.092	6.816	0.723	10.6	0.062	0.662	0.59	7.41	6.094	0.656	9.7	986	86	1965
+row	a raster a Line, 2000 letters typed	128	shapes	6.099	7.471	1.372	18.4	0.130	1.243	0.00	7.47	6.094	1.246	17.0	493	43	1980
+row	a raster a Line, 2000 letters typed	128	holdings	6.099	7.471	1.372	18.4	0.130	1.243	0.00	7.47	6.094	1.246	17.0	493	43	1980
+row	a raster a Line, 2000 letters typed	256	shapes	6.105	8.913	2.808	31.5	0.251	2.557	0.26	9.18	6.094	2.557	29.6	247	22	1992
+row	a raster a Line, 2000 letters typed	256	holdings	6.105	8.913	2.808	31.5	0.251	2.557	0.26	9.18	6.094	2.557	29.6	247	22	1992
+row	a raster a Line, 2000 letters typed	1024	shapes	6.084	16.777	10.693	63.7	1.025	9.668	2.10	18.87	6.094	9.635	61.3	62	6	1822
+row	a raster a Line, 2000 letters typed	1024	holdings	6.084	16.777	10.693	63.7	1.025	9.668	2.10	18.87	6.094	9.635	61.3	62	6	1822
+claims	a raster a Line, 2000 letters typed	4	a chain 1	groups with a block 489	chunks by group 1563	their waste 0.80	a tile 21868
+claims	a raster a Line, 2000 letters typed	16	a chain 1	groups with a block 489	chunks by group 489	their waste 2.41	a tile 21868
+claims	a raster a Line, 2000 letters typed	32	a chain 1	groups with a block 489	chunks by group 489	their waste 10.43	a tile 21868
+claims	a raster a Line, 2000 letters typed	64	a chain 1	groups with a block 489	chunks by group 489	their waste 26.45	a tile 21868
+claims	a raster a Line, 2000 letters typed	128	a chain 1	groups with a block 489	chunks by group 489	their waste 58.50	a tile 21868
+claims	a raster a Line, 2000 letters typed	256	a chain 1	groups with a block 489	chunks by group 489	their waste 122.59	a tile 21868
+claims	a raster a Line, 2000 letters typed	1024	a chain 1	groups with a block 489	chunks by group 489	their waste 507.16	a tile 21868
+use	a raster a Line, two pages typed	frames 49447	made in all 1496.31	worst frame 0: 0.07, bound 0.07, chains 1	frames that make 49447
+row	a raster a Line, two pages typed	4	shapes	6.199	6.623	0.425	6.4	0.003	0.422	0.43	7.05	6.129	0.396	6.1	365310	16	39892
+row	a raster a Line, two pages typed	4	holdings	6.199	6.623	0.425	6.4	0.003	0.422	0.43	7.05	6.129	0.396	6.1	365310	16	39892
+row	a raster a Line, two pages typed	16	shapes	6.197	7.930	1.733	21.9	0.015	1.718	1.43	9.36	6.129	1.654	21.2	91328	4	41102
+row	a raster a Line, two pages typed	16	holdings	6.197	7.930	1.733	21.9	0.015	1.718	1.43	9.36	6.129	1.654	21.2	91328	4	41102
+row	a raster a Line, two pages typed	32	shapes	6.175	9.732	3.557	36.6	0.030	3.527	2.26	11.99	6.129	3.407	35.7	45664	2	34731
+row	a raster a Line, two pages typed	32	holdings	6.175	9.732	3.557	36.6	0.030	3.527	2.26	11.99	6.129	3.407	35.7	45664	2	34731
+row	a raster a Line, two pages typed	64	shapes	6.147	13.107	6.960	53.1	0.059	6.901	2.29	15.40	6.129	6.782	52.5	22832	1	43976
+row	a raster a Line, two pages typed	64	holdings	6.147	13.107	6.960	53.1	0.059	6.901	2.29	15.40	6.129	6.782	52.5	22832	1	43976
+row	a raster a Line, two pages typed	128	shapes	6.094	20.316	14.222	70.0	0.123	14.099	4.33	24.64	6.129	13.139	68.2	11416	1	29923
+row	a raster a Line, two pages typed	128	holdings	6.094	20.316	14.222	70.0	0.123	14.099	4.33	24.64	6.129	13.139	68.2	11416	1	29923
+row	a raster a Line, two pages typed	256	shapes	6.101	34.865	28.764	82.5	0.254	28.510	4.72	39.58	6.129	26.901	81.4	5708	1	24519
+row	a raster a Line, two pages typed	256	holdings	6.101	34.865	28.764	82.5	0.254	28.510	4.72	39.58	6.129	26.901	81.4	5708	1	24519
+row	a raster a Line, two pages typed	1024	shapes	6.143	118.489	112.346	94.8	1.017	111.329	8.39	126.88	6.129	107.117	94.6	1427	1	26328
+row	a raster a Line, two pages typed	1024	holdings	6.143	118.489	112.346	94.8	1.017	111.329	8.39	126.88	6.129	107.117	94.6	1427	1	26328
+claims	a raster a Line, two pages typed	4	a chain 1	groups with a block 130	chunks by group 130	their waste 0.47	a tile 256
+claims	a raster a Line, two pages typed	16	a chain 1	groups with a block 130	chunks by group 130	their waste 2.06	a tile 256
+claims	a raster a Line, two pages typed	32	a chain 1	groups with a block 130	chunks by group 130	their waste 4.19	a tile 256
+claims	a raster a Line, two pages typed	64	a chain 1	groups with a block 130	chunks by group 130	their waste 8.45	a tile 256
+claims	a raster a Line, two pages typed	128	a chain 1	groups with a block 130	chunks by group 130	their waste 16.97	a tile 256
+claims	a raster a Line, two pages typed	256	a chain 1	groups with a block 130	chunks by group 130	their waste 34.01	a tile 256
+claims	a raster a Line, two pages typed	1024	a chain 1	groups with a block 130	chunks by group 130	their waste 136.25	a tile 256
+use	a raster a Glyph, rest	frames 2	made in all 0.12	worst frame 0: 0.12, bound 0.15, chains 1	frames that make 1
+row	a raster a Glyph, rest	4	shapes	0.124	0.127	0.003	2.4	0.003	0.000	0.02	0.15	0.124	0.003	2.4	31	31	0
+row	a raster a Glyph, rest	4	holdings	0.124	0.127	0.003	2.4	0.003	0.000	0.02	0.15	0.124	0.003	2.4	31	31	0
+row	a raster a Glyph, rest	16	shapes	0.124	0.131	0.007	5.5	0.007	0.000	0.03	0.16	0.124	0.007	5.5	8	8	0
+row	a raster a Glyph, rest	16	holdings	0.124	0.131	0.007	5.5	0.007	0.000	0.03	0.16	0.124	0.007	5.5	8	8	0
+row	a raster a Glyph, rest	32	shapes	0.124	0.131	0.007	5.5	0.007	0.000	0.03	0.16	0.124	0.007	5.5	4	4	0
+row	a raster a Glyph, rest	32	holdings	0.124	0.131	0.007	5.5	0.007	0.000	0.03	0.16	0.124	0.007	5.5	4	4	0
+row	a raster a Glyph, rest	64	shapes	0.124	0.131	0.007	5.5	0.007	0.000	0.07	0.20	0.124	0.007	5.5	2	2	0
+row	a raster a Glyph, rest	64	holdings	0.124	0.131	0.007	5.5	0.007	0.000	0.07	0.20	0.124	0.007	5.5	2	2	0
+row	a raster a Glyph, rest	128	shapes	0.124	0.131	0.007	5.5	0.007	0.000	0.13	0.26	0.124	0.007	5.5	1	1	0
+row	a raster a Glyph, rest	128	holdings	0.124	0.131	0.007	5.5	0.007	0.000	0.13	0.26	0.124	0.007	5.5	1	1	0
+row	a raster a Glyph, rest	256	shapes	0.124	0.262	0.138	52.7	0.138	0.000	0.00	0.26	0.124	0.138	52.7	1	1	0
+row	a raster a Glyph, rest	256	holdings	0.124	0.262	0.138	52.7	0.138	0.000	0.00	0.26	0.124	0.138	52.7	1	1	0
+row	a raster a Glyph, rest	1024	shapes	0.124	1.049	0.925	88.2	0.925	0.000	0.00	1.05	0.124	0.925	88.2	1	1	0
+row	a raster a Glyph, rest	1024	holdings	0.124	1.049	0.925	88.2	0.925	0.000	0.00	1.05	0.124	0.925	88.2	1	1	0
+claims	a raster a Glyph, rest	4	a chain 1	groups with a block 136	chunks by group 147	their waste 0.48	a tile 484
+claims	a raster a Glyph, rest	16	a chain 1	groups with a block 136	chunks by group 136	their waste 2.10	a tile 484
+claims	a raster a Glyph, rest	32	a chain 1	groups with a block 136	chunks by group 136	their waste 4.33	a tile 484
+claims	a raster a Glyph, rest	64	a chain 1	groups with a block 136	chunks by group 136	their waste 8.79	a tile 484
+claims	a raster a Glyph, rest	128	a chain 1	groups with a block 136	chunks by group 136	their waste 17.70	a tile 484
+claims	a raster a Glyph, rest	256	a chain 1	groups with a block 136	chunks by group 136	their waste 35.53	a tile 484
+claims	a raster a Glyph, rest	1024	a chain 1	groups with a block 136	chunks by group 136	their waste 142.48	a tile 484
+use	a raster a Glyph, 600 lines scrolled	frames 601	made in all 0.12	worst frame 0: 0.12, bound 0.15, chains 1	frames that make 1
+row	a raster a Glyph, 600 lines scrolled	4	shapes	0.124	0.127	0.003	2.4	0.003	0.000	0.02	0.15	0.124	0.003	2.4	31	31	0
+row	a raster a Glyph, 600 lines scrolled	4	holdings	0.124	0.127	0.003	2.4	0.003	0.000	0.02	0.15	0.124	0.003	2.4	31	31	0
+row	a raster a Glyph, 600 lines scrolled	16	shapes	0.124	0.131	0.007	5.5	0.007	0.000	0.03	0.16	0.124	0.007	5.5	8	8	0
+row	a raster a Glyph, 600 lines scrolled	16	holdings	0.124	0.131	0.007	5.5	0.007	0.000	0.03	0.16	0.124	0.007	5.5	8	8	0
+row	a raster a Glyph, 600 lines scrolled	32	shapes	0.124	0.131	0.007	5.5	0.007	0.000	0.03	0.16	0.124	0.007	5.5	4	4	0
+row	a raster a Glyph, 600 lines scrolled	32	holdings	0.124	0.131	0.007	5.5	0.007	0.000	0.03	0.16	0.124	0.007	5.5	4	4	0
+row	a raster a Glyph, 600 lines scrolled	64	shapes	0.124	0.131	0.007	5.5	0.007	0.000	0.07	0.20	0.124	0.007	5.5	2	2	0
+row	a raster a Glyph, 600 lines scrolled	64	holdings	0.124	0.131	0.007	5.5	0.007	0.000	0.07	0.20	0.124	0.007	5.5	2	2	0
+row	a raster a Glyph, 600 lines scrolled	128	shapes	0.124	0.131	0.007	5.5	0.007	0.000	0.13	0.26	0.124	0.007	5.5	1	1	0
+row	a raster a Glyph, 600 lines scrolled	128	holdings	0.124	0.131	0.007	5.5	0.007	0.000	0.13	0.26	0.124	0.007	5.5	1	1	0
+row	a raster a Glyph, 600 lines scrolled	256	shapes	0.124	0.262	0.138	52.7	0.138	0.000	0.00	0.26	0.124	0.138	52.7	1	1	0
+row	a raster a Glyph, 600 lines scrolled	256	holdings	0.124	0.262	0.138	52.7	0.138	0.000	0.00	0.26	0.124	0.138	52.7	1	1	0
+row	a raster a Glyph, 600 lines scrolled	1024	shapes	0.124	1.049	0.925	88.2	0.925	0.000	0.00	1.05	0.124	0.925	88.2	1	1	0
+row	a raster a Glyph, 600 lines scrolled	1024	holdings	0.124	1.049	0.925	88.2	0.925	0.000	0.00	1.05	0.124	0.925	88.2	1	1	0
+claims	a raster a Glyph, 600 lines scrolled	4	a chain 1	groups with a block 136	chunks by group 147	their waste 0.48	a tile 484
+claims	a raster a Glyph, 600 lines scrolled	16	a chain 1	groups with a block 136	chunks by group 136	their waste 2.10	a tile 484
+claims	a raster a Glyph, 600 lines scrolled	32	a chain 1	groups with a block 136	chunks by group 136	their waste 4.33	a tile 484
+claims	a raster a Glyph, 600 lines scrolled	64	a chain 1	groups with a block 136	chunks by group 136	their waste 8.79	a tile 484
+claims	a raster a Glyph, 600 lines scrolled	128	a chain 1	groups with a block 136	chunks by group 136	their waste 17.70	a tile 484
+claims	a raster a Glyph, 600 lines scrolled	256	a chain 1	groups with a block 136	chunks by group 136	their waste 35.53	a tile 484
+claims	a raster a Glyph, 600 lines scrolled	1024	a chain 1	groups with a block 136	chunks by group 136	their waste 142.48	a tile 484
+use	a raster a Glyph, 2000 letters typed	frames 2001	made in all 0.12	worst frame 0: 0.12, bound 0.15, chains 1	frames that make 1
+row	a raster a Glyph, 2000 letters typed	4	shapes	0.124	0.127	0.003	2.4	0.003	0.000	0.02	0.15	0.124	0.003	2.4	31	31	0
+row	a raster a Glyph, 2000 letters typed	4	holdings	0.124	0.127	0.003	2.4	0.003	0.000	0.02	0.15	0.124	0.003	2.4	31	31	0
+row	a raster a Glyph, 2000 letters typed	16	shapes	0.124	0.131	0.007	5.5	0.007	0.000	0.03	0.16	0.124	0.007	5.5	8	8	0
+row	a raster a Glyph, 2000 letters typed	16	holdings	0.124	0.131	0.007	5.5	0.007	0.000	0.03	0.16	0.124	0.007	5.5	8	8	0
+row	a raster a Glyph, 2000 letters typed	32	shapes	0.124	0.131	0.007	5.5	0.007	0.000	0.03	0.16	0.124	0.007	5.5	4	4	0
+row	a raster a Glyph, 2000 letters typed	32	holdings	0.124	0.131	0.007	5.5	0.007	0.000	0.03	0.16	0.124	0.007	5.5	4	4	0
+row	a raster a Glyph, 2000 letters typed	64	shapes	0.124	0.131	0.007	5.5	0.007	0.000	0.07	0.20	0.124	0.007	5.5	2	2	0
+row	a raster a Glyph, 2000 letters typed	64	holdings	0.124	0.131	0.007	5.5	0.007	0.000	0.07	0.20	0.124	0.007	5.5	2	2	0
+row	a raster a Glyph, 2000 letters typed	128	shapes	0.124	0.131	0.007	5.5	0.007	0.000	0.13	0.26	0.124	0.007	5.5	1	1	0
+row	a raster a Glyph, 2000 letters typed	128	holdings	0.124	0.131	0.007	5.5	0.007	0.000	0.13	0.26	0.124	0.007	5.5	1	1	0
+row	a raster a Glyph, 2000 letters typed	256	shapes	0.124	0.262	0.138	52.7	0.138	0.000	0.00	0.26	0.124	0.138	52.7	1	1	0
+row	a raster a Glyph, 2000 letters typed	256	holdings	0.124	0.262	0.138	52.7	0.138	0.000	0.00	0.26	0.124	0.138	52.7	1	1	0
+row	a raster a Glyph, 2000 letters typed	1024	shapes	0.124	1.049	0.925	88.2	0.925	0.000	0.00	1.05	0.124	0.925	88.2	1	1	0
+row	a raster a Glyph, 2000 letters typed	1024	holdings	0.124	1.049	0.925	88.2	0.925	0.000	0.00	1.05	0.124	0.925	88.2	1	1	0
+claims	a raster a Glyph, 2000 letters typed	4	a chain 1	groups with a block 136	chunks by group 147	their waste 0.48	a tile 484
+claims	a raster a Glyph, 2000 letters typed	16	a chain 1	groups with a block 136	chunks by group 136	their waste 2.10	a tile 484
+claims	a raster a Glyph, 2000 letters typed	32	a chain 1	groups with a block 136	chunks by group 136	their waste 4.33	a tile 484
+claims	a raster a Glyph, 2000 letters typed	64	a chain 1	groups with a block 136	chunks by group 136	their waste 8.79	a tile 484
+claims	a raster a Glyph, 2000 letters typed	128	a chain 1	groups with a block 136	chunks by group 136	their waste 17.70	a tile 484
+claims	a raster a Glyph, 2000 letters typed	256	a chain 1	groups with a block 136	chunks by group 136	their waste 35.53	a tile 484
+claims	a raster a Glyph, 2000 letters typed	1024	a chain 1	groups with a block 136	chunks by group 136	their waste 142.48	a tile 484
+use	a raster a Glyph, two pages typed	frames 49447	made in all 0.12	worst frame 0: 0.07, bound 0.07, chains 1	frames that make 165
+row	a raster a Glyph, two pages typed	4	shapes	0.123	0.127	0.004	3.0	0.004	0.000	0.00	0.13	0.124	0.003	2.4	31	16	10054
+row	a raster a Glyph, two pages typed	4	holdings	0.123	0.127	0.004	3.0	0.004	0.000	0.00	0.13	0.124	0.003	2.4	31	16	10054
+row	a raster a Glyph, two pages typed	16	shapes	0.115	0.131	0.016	12.3	0.016	0.000	0.00	0.13	0.124	0.007	5.5	8	4	2139
+row	a raster a Glyph, two pages typed	16	holdings	0.115	0.131	0.016	12.3	0.016	0.000	0.00	0.13	0.124	0.007	5.5	8	4	2139
+row	a raster a Glyph, two pages typed	32	shapes	0.099	0.131	0.033	24.8	0.033	0.000	0.00	0.13	0.124	0.007	5.5	4	2	222
+row	a raster a Glyph, two pages typed	32	holdings	0.099	0.131	0.033	24.8	0.033	0.000	0.00	0.13	0.124	0.007	5.5	4	2	222
+row	a raster a Glyph, two pages typed	64	shapes	0.066	0.131	0.065	49.8	0.065	0.000	0.00	0.13	0.124	0.007	5.5	2	1	1
+row	a raster a Glyph, two pages typed	64	holdings	0.066	0.131	0.065	49.8	0.065	0.000	0.00	0.13	0.124	0.007	5.5	2	1	1
+row	a raster a Glyph, two pages typed	128	shapes	0.066	0.131	0.066	50.0	0.066	0.000	0.00	0.13	0.124	0.007	5.5	1	1	0
+row	a raster a Glyph, two pages typed	128	holdings	0.066	0.131	0.066	50.0	0.066	0.000	0.00	0.13	0.124	0.007	5.5	1	1	0
+row	a raster a Glyph, two pages typed	256	shapes	0.066	0.262	0.197	75.0	0.197	0.000	0.00	0.26	0.124	0.138	52.7	1	1	0
+row	a raster a Glyph, two pages typed	256	holdings	0.066	0.262	0.197	75.0	0.197	0.000	0.00	0.26	0.124	0.138	52.7	1	1	0
+row	a raster a Glyph, two pages typed	1024	shapes	0.066	1.049	0.983	93.8	0.983	0.000	0.00	1.05	0.124	0.925	88.2	1	1	0
+row	a raster a Glyph, two pages typed	1024	holdings	0.066	1.049	0.983	93.8	0.983	0.000	0.00	1.05	0.124	0.925	88.2	1	1	0
+claims	a raster a Glyph, two pages typed	4	a chain 1	groups with a block 130	chunks by group 130	their waste 0.47	a tile 256
+claims	a raster a Glyph, two pages typed	16	a chain 1	groups with a block 130	chunks by group 130	their waste 2.06	a tile 256
+claims	a raster a Glyph, two pages typed	32	a chain 1	groups with a block 130	chunks by group 130	their waste 4.19	a tile 256
+claims	a raster a Glyph, two pages typed	64	a chain 1	groups with a block 130	chunks by group 130	their waste 8.45	a tile 256
+claims	a raster a Glyph, two pages typed	128	a chain 1	groups with a block 130	chunks by group 130	their waste 16.97	a tile 256
+claims	a raster a Glyph, two pages typed	256	a chain 1	groups with a block 130	chunks by group 130	their waste 34.01	a tile 256
+claims	a raster a Glyph, two pages typed	1024	a chain 1	groups with a block 130	chunks by group 130	their waste 136.25	a tile 256

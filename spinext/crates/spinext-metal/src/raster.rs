@@ -43,6 +43,7 @@
 
 use objc2::rc::Retained;
 use objc2_metal::{MTLBuffer, MTLCommandBuffer, MTLCommandEncoder, MTLDevice, MTLResourceOptions};
+use spinext_core::Error;
 use spinext_core::layout::{
     BatchItem, BatchPieceKey, Entry, MAX_KEY_CAPACITY, PIECE_SORT_LO, PoolState, RasterHeader,
     Segment,
@@ -63,6 +64,7 @@ use crate::msl::{
     BatchParams, FILL_WORDS, LinkParams, NO_WORD, RASTER_SCAN_BLOCK, RASTER_THREADS, RC_BASE,
     RC_LOOP_WORDS, RC_MAX_I, RC_MIN_I, RC_OVERFLOW, RasterParams, ScanParams,
 };
+use crate::renderer::SharedTimeline;
 // The counts buffer's words, as the generated header gives them to
 // `rasterize.metal`.
 pub(crate) use crate::msl::{RC_ENTRIES, RC_ITEMS, RC_KEYS, RC_RUNS, RC_WORDS};
@@ -664,7 +666,9 @@ pub(crate) fn rasterize(
             rows_cap,
             capacity,
         };
-        chunks.run(keys, capture, None)
+        chunks
+            .run(keys, capture, None)
+            .expect("internal error: without a timeline a failure panics")
     };
     assert!(overflows(&out.counts) == 0, "{PIECE_OVERFLOW}");
     out
@@ -730,11 +734,13 @@ pub(crate) fn rasterize_guarded(
 
 /// Where a fill rasterized in chunks is placed: the pool's buffers, the
 /// raster's header slot and row words, and a command buffer to encode into
-/// first (holding the pool's growth, say), if any.
+/// first (holding the pool's growth, say), if any; and the timeline that
+/// latches the failure of a command buffer waited for.
 pub(crate) struct IntoPool<'a> {
     pub pool: PoolTarget<'a>,
     pub header: u32,
     pub first: Option<Retained<CommandBuffer>>,
+    pub timeline: &'a SharedTimeline,
 }
 
 /// The most entries a fill of `segments`' bound `total` rasterized in
@@ -753,9 +759,14 @@ pub(crate) fn chunked_entry_bound(total: u64) -> u64 {
 /// and the counts buffers, whose overflow words the caller reads once the
 /// last command buffer is complete.
 ///
+/// # Errors
+///
+/// [`Error::GpuFailed`] if a command buffer it waits for did not
+/// complete.
+///
 /// # Panics
 ///
-/// As [`rasterize()`], but for an emit's overflow.
+/// As [`rasterize()`], but for that and for an emit's overflow.
 pub(crate) fn rasterize_into_pool(
     k: &Kernels,
     sorter: &MetalSorter,
@@ -764,7 +775,7 @@ pub(crate) fn rasterize_into_pool(
     rule: u32,
     capacity: u32,
     into: IntoPool<'_>,
-) -> Rasterized {
+) -> Result<Rasterized, Error> {
     let bounds: Vec<u64> = segments.iter().map(piece_bound).collect();
     let chunks = Chunks {
         k,
@@ -1040,8 +1051,15 @@ struct Chunks<'a> {
 
 impl Chunks<'_> {
     /// Runs the chunks; with `into`, places the raster in the pool instead
-    /// of reading it back (and returns an empty raster).
-    fn run(&self, keys: &mut PieceKeys, capture: bool, into: Option<IntoPool<'_>>) -> Rasterized {
+    /// of reading it back (and returns an empty raster). A command buffer
+    /// waited for that did not complete is an error with `into`, whose
+    /// timeline latches it, and a panic without.
+    fn run(
+        &self,
+        keys: &mut PieceKeys,
+        capture: bool,
+        into: Option<IntoPool<'_>>,
+    ) -> Result<Rasterized, Error> {
         let Self {
             k,
             sorter,
@@ -1061,16 +1079,24 @@ impl Chunks<'_> {
             private_buffer(device, 8 * merge_cap),
             private_buffer(device, 8 * merge_cap),
         ];
-        let (pool, header, first) = match into {
-            Some(i) => (Some(i.pool), i.header, i.first),
-            None => (None, 0, None),
+        let (pool, header, first, timeline) = match into {
+            Some(i) => (Some(i.pool), i.header, i.first, Some(i.timeline)),
+            None => (None, 0, None, None),
+        };
+        let wait = |cb: &Retained<CommandBuffer>| match timeline {
+            Some(timeline) => timeline.commit_and_wait(cb),
+            None => {
+                commit(cb);
+                Ok(())
+            }
         };
         let mut command_buffers = 0u32;
         let mut command_buffer = first.unwrap_or_else(|| k.command_buffer());
-        let submit = |cb: &mut Retained<CommandBuffer>, count: &mut u32| {
-            commit(cb);
+        let submit = |cb: &mut Retained<CommandBuffer>, count: &mut u32| -> Result<(), Error> {
+            wait(cb)?;
             *count += 1;
             *cb = k.command_buffer();
+            Ok(())
         };
         // The counts buffer of the last merge, whose `RC_ENTRIES` is the
         // partial sums merged so far, and a bound on them.
@@ -1086,7 +1112,7 @@ impl Chunks<'_> {
             if let Some(rc) = &merged
                 && merged_bound + (capacity as usize).min(left) > merge_cap
             {
-                submit(&mut command_buffer, &mut command_buffers);
+                submit(&mut command_buffer, &mut command_buffers)?;
                 merged_bound = read_word(rc, RC_ENTRIES) as usize;
             }
             // The chunk: segments from `next` while their bound fits.
@@ -1136,7 +1162,7 @@ impl Chunks<'_> {
                 bound,
             );
             if capture {
-                submit(&mut command_buffer, &mut command_buffers);
+                submit(&mut command_buffer, &mut command_buffers)?;
                 pieces.extend(read_keys(&keys.a, &rc));
             }
             let result = sort_pieces(sorter, &command_buffer, keys, &rc, bound);
@@ -1157,7 +1183,7 @@ impl Chunks<'_> {
                 },
             );
             if capture {
-                submit(&mut command_buffer, &mut command_buffers);
+                submit(&mut command_buffer, &mut command_buffers)?;
                 sorted.extend(read_keys(sorted_buffer, &rc));
             }
 
@@ -1217,11 +1243,11 @@ impl Chunks<'_> {
                         (RasterBuffers::default(), Some(command_buffer))
                     }
                     None => {
-                        commit(&command_buffer);
+                        wait(&command_buffer)?;
                         (out.read(&mrc, rows_cap), None)
                     }
                 };
-                return Rasterized {
+                return Ok(Rasterized {
                     raster,
                     pieces,
                     sorted,
@@ -1229,7 +1255,7 @@ impl Chunks<'_> {
                     command_buffers: command_buffers + 1,
                     last,
                     counts,
-                };
+                });
             }
             let params = upload(
                 device,

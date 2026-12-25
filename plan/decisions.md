@@ -2260,3 +2260,180 @@ path. The six questions:
 - **Q3 (a), a leaning, decided after the comparison:** the sort-based path is
   removed, with a tag. Suggested to Josh with it: not before per-tile has run
   on a phone, which cannot be measured now.
+
+## D-157 — Where pixels may differ between renderers (2026-12-24)
+
+Of `research/spinext-graded-identity.md`'s questions:
+- **Q1:** coverage of ordinary shape edges stays exact for now, identical on
+  every backend. Josh expects that a float form will be wanted at some point;
+  deferred, not refused.
+- **Q2:** differences are allowed first in coverage made from distance
+  formulas (OQ-61), on paper and on the CPU only.
+- How differences are controlled (Q4 to Q7): D-158.
+
+## D-158 — How allowed pixel differences are controlled (2026-12-24)
+
+For a stage that may differ (D-157), each test scene keeps one record per
+device, from Josh's idea: a fingerprint of the exact result (the daily check,
+equality), the histogram of differences from the reference renderer, and a
+compressed list of the exact differences. **A record is stamped with the OS
+and driver version it was made on** (Josh). A device must give the same bytes
+on every run.
+
+Limits judge only a new record, as after a driver update: a few numbers per
+stage, never one per picture, raised only by Josh with the cause named.
+Differences are compared right after coverage; everything later stays exact.
+Next: a count on the CPU after quiet run 9, with the size of the lists of
+differences. Nothing is built before that.
+
+## D-159 — Test edits for design/035's step c1 beyond its Appendix A (2026-12-24)
+
+Four hand-made `Decisions` in `spinext-effects`' tests take the new fields'
+defaults (`common/cases.rs`, `glass/cases.rs` twice, `edge_cases/mod.rs`), and
+`the_hidden_make_room_for_the_glass` uses an area limit, with sigma 0.6 on its
+panel where the glass falls back.
+
+## D-160 — Images in Shapeland's interface, and absurd shapes (2026-12-24)
+
+- A colour on a colour image stays refused while nothing needs it. Multiplying
+  is the natural meaning if tinting is added later; refusing now keeps that
+  open.
+- An empty source rectangle draws nothing and is no error.
+- Images are resent whole for now; later only what changed (OQ-101).
+- **Shapes that are not finite, and huge circles: as built, gaps included.**
+  A scene with an infinite or undefined number is refused, and the error names
+  the item and the reason. The class of such refusals is documented, with the
+  two gaps, in `crates/render`.
+
+## D-161 — An image's use is stated by the caller, later; shadows and blur as built (2026-12-24)
+
+- **Images (OQ-102):** the caller will say whether an image is fixed or
+  changeable, and the renderer picks the place. Built when something draws
+  many small images; until then every image is changeable, and each Vello
+  image is a texture of its own. Every renderer that draws images cuts them
+  to a shape.
+- **Soft shadows:** the CPU form and the GPU form both stay.
+- **Blur:** the first pass is counted at its real size; its working memory
+  counts towards the effects' memory limit; its strength is held to 1% on
+  average and 2% at any edge.
+
+## D-162 — `M-A-trimmed.svg` is listed as a corpus exception (2026-12-24)
+
+D-153's condition holds on the curve (ours closer to the exact shape on all 75
+pixels) and by sums, but on 4 of the picture's 83 pixels resvg is closer: inner
+corners of the 1-pixel frame, which the old rule draws the same. Josh approved
+listing it all the same. It is edited in step r2's tree with the rule, and the
+two exceptions the rule makes unnecessary leave the list. To come back to:
+OQ-103.
+
+## D-163 — design/036: inner corners of strokes made well by our own function (2026-12-24)
+
+Josh approved the five picks: our own inner corners (his word: for now);
+corners beside curves as a second step under its stop; a module of the test
+kit that needs kurbo alone; after the coverage rule merges (r5), both steps
+together, goldens made once; fonts with overlapping contours later (OQ-104).
+The protected files of its section 5 change; Josh sees the final list before
+the merge.
+
+Beyond it, Josh wants a standard stroker of our own, of high quality and good
+speed: stroking is not part of the renderer, but it is standard vector
+graphics. Dashes can wait. A width that varies along the stroke, or a brush
+that follows an animation curve, may interest him later, not now (OQ-105).
+
+## D-164 — Code says why, not only what (2026-12-24)
+
+Josh: it is annoying when authors do not document their reasons (kurbo's inner
+joins were the occasion). New code gives the reason at each choice a reader
+would question: what was the alternative, why it lost, what would break. Some
+day everything should read like literate code; that is not an immediate goal,
+and nothing is rewritten for it now.
+
+## D-165 — Loop skipping merges on its first timing (2026-12-24)
+
+Josh approved the merge into `spinext` of loop skipping (D-150) on the result
+of `loops-1`, once its full check passes: Paris zoomed far in 3.1 ms a frame
+faster at both sizes, no row established slower. He was told that both far-zoom
+blocks are marked `drift` (only the GPU's probe moved) and that other rows are
+marked too, so that "nothing slower" is not fully confirmed. No recorded
+verdict changes.
+
+## D-166 — A block whose GPU probe alone moved is judged by parts (2026-12-24)
+
+Amends D-45. Josh's choice, from now on: when only GPU-time or wall probe rows
+of a block meet the established rule, (1) its GPU-time rows stay `drift`;
+(2) its rows of thread CPU time are judged by the ordinary rule; (3) a wall row
+is judged with its interval widened on both sides by the change of the block's
+GPU time a frame, over the row's median, and is established only if the widened
+interval lies wholly outside 0.98 to 1.02. A CPU-loop probe that moves still
+withholds the whole block. D-66 stands: a slower verdict must repeat before a
+step is reverted for it.
+
+It holds for comparisons started after this decision (15:22 PST): not for
+`loops-1` or `gf-1`. The table shows what the old rule would have said beside
+it. Basis: `research/spinext-drift-guard.md`.
+
+## D-167 — design/033 ends: its first step misses its own rule, the second goes with it (2026-12-24)
+
+By the rule Josh approved with the design (D-148), not by a new decision.
+Step S (shapes sent to the GPU while the frame is still being laid out) was
+to be kept if Paris at 1280 x 800, zooming back in to a held level, became at
+least 2.0 ms shorter. In `fc-S` (16 runs a side) it went from 17.80 to
+16.96 ms, 0.84 less, 1.25 at the far end of the interval. Not merged. Step M
+is dropped with S, as the design says.
+
+- Given up: 4.3 ms on the same frame at 2048 x 2048, and 1.1 to 1.5 ms on
+  steady Paris frames there.
+- Avoided: 7 to 8% more CPU time on steady Paris frames (judged by D-166,
+  one run), and frames that zoom out to a new level 6 to 12 ms longer
+  (withheld by the CPU probe).
+- No sound and small rule was found for sending early only where it helps.
+  What sorts the frames (the GPU being the longer half) is known only from
+  the frame before.
+- The branch `spinext-stream` stays as a record. If per-tile rendering
+  changes how the frame divides between CPU and GPU, M's saving may be asked
+  for again on its own.
+
+## D-168 — The approved-exceptions test follows the approved list (2026-12-24)
+
+Josh approved the edit of the literal list in
+`spinext-testkit/tests/compare.rs` on branch `spinext-rule`: `M-A-trimmed.svg`
+joins (D-162), `M-C.svg` and `invalid-transform.svg` leave, since the new
+coverage rule no longer needs them; 52 names become 51. The merge of that
+branch still waits for his word on the final list and the rule's text.
+
+## D-169 — Our stroke corners beside curves stay, with no fallback (2026-12-24)
+
+Josh chose to keep design/036's second step everywhere, as an exception to its
+own stop ("if any corpus, Tiger or random outline loses covered area beyond the
+stroker's tolerance, s2 is dropped").
+
+- Counted: no path of the corpus (2,566) or the Tiger (52) loses area that
+  kurbo's outline has; one Tiger path gains. Losses are known only in built
+  cases, about 1 in 1,000 random paths full of curves tighter than half the
+  width.
+- A fallback to kurbo at tight curves would have given up 80 of the Tiger's
+  155 mended corners, and kurbo leaves holes of its own there.
+- The limit is written down in the code and in design/036's text on tight
+  curves. Our own stroker (OQ-105) has to do such curves right.
+
+## D-170 — A partial row slower twice is investigated, not waved through (2026-12-24)
+
+D-66 stands: a row established slower in two runs forces the step out. Asked
+whether only whole-frame and total CPU rows should have that force from now on,
+Josh said no to a relaxed rule. Instead, where the slower rows are parts of a
+frame (a gap, a span, one stage) and no whole frame or total CPU row is slower:
+
+- the step is held as it is, neither dropped nor called passed, while its full
+  pros and cons are investigated: what the row measures, why it grew, what could
+  come of it later, and what the step gains;
+- with a clear winner the main session acts on it and tells Josh, who
+  acknowledges it; without one, Josh decides.
+
+The first case is `cpu1-C` (curves counted once), which was kept without asking.
+It stays in until its investigation is with Josh.
+
+## D-171 — design/031 waits (2026-12-24)
+
+Preparing the next detail level ahead of a zoom is not built now. It is looked at
+again after per-tile has landed at the earliest, since per-tile changes how the
+frame that crosses a level is prepared.

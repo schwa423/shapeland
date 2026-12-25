@@ -1,5 +1,5 @@
 diff --git a/spinext/COUNTERS.md b/spinext/COUNTERS.md
-index c853425..a723dbf 100644
+index c8534256..a723dbf3 100644
 --- a/spinext/COUNTERS.md
 +++ b/spinext/COUNTERS.md
 @@ -35,9 +35,15 @@ pixels fall into tiles, so they take a shift (sx, sy) with
@@ -22,7 +22,7 @@ index c853425..a723dbf 100644
  - `edge_tiles(T, sx, sy)`: tiles that contain at least one entry.
  - `span_tiles(T, sx, sy)`: tiles that contain no entry, and that
 diff --git a/spinext/SPEC.md b/spinext/SPEC.md
-index 78319f2..edd74cd 100644
+index 78319f2d..c7138cf7 100644
 --- a/spinext/SPEC.md
 +++ b/spinext/SPEC.md
 @@ -95,13 +95,17 @@ image's size as its surface, the image must be a colour image, and no
@@ -434,20 +434,14 @@ index 78319f2..edd74cd 100644
  5. *Vertex rounding.* w_r − w is the sum, over edges a → b of the
     original polygon, of the winding number of the region swept between
     a → b and its rounded version a_r → b_r. Each point of the edge moves
-@@ -630,10 +731,10 @@ For a fill prepared by R19b, the original polygon is the polygon of the
- exact rationals (S_x / 2^39, S_y / 2^39) in subpixels; R36 applies to
+@@ -631,7 +732,7 @@ exact rationals (S_x / 2^39, S_y / 2^39) in subpixels; R36 applies to
  it unchanged.
  
--*Observed (informative).* On 4000 random simple polygons (64,625
+ *Observed (informative).* On 4000 random simple polygons (64,625
 -pixels where an edge was near), the largest error was 9.03 levels
--(bound there 38.1), the largest ratio of error to bound was 0.965, and
--the largest error on grid-vertex polygons was 7.31 levels.
-+*Observed (informative).* [To be filled by the reference prototype at
-+step r1, in the form of the sentence this replaces: polygons and pixels
-+counted, the largest error and the bound there, the largest ratio of
-+error to bound, the largest error on grid-vertex polygons.]
- 
- ## 6. Compositing
++pixels where an edge was near), the largest error was 9.84 levels
+ (bound there 38.1), the largest ratio of error to bound was 0.965, and
+ the largest error on grid-vertex polygons was 7.31 levels.
  
 @@ -918,8 +1019,8 @@ from an earlier frame or made again; or the implementation (`cpu`,
  ## 9. Worked examples
@@ -477,7 +471,7 @@ index 78319f2..edd74cd 100644
  
  Raster value: (1, 1) = (−32, 0), (3, 1) = (32, 0).
  
-@@ -950,46 +1053,54 @@ Vertices: 0.5·32 = 16, 0.25·32 = 8, 4.6·32 = 147.2 → 147,
+@@ -950,46 +1053,55 @@ Vertices: 0.5·32 = 16, 0.25·32 = 8, 4.6·32 = 147.2 → 147,
  1.8·32 = 57.6 → 58. Segments: (16, 8)→(147, 58), (147, 58)→(16, 58),
  (16, 58)→(16, 8).
  
@@ -560,11 +554,12 @@ index 78319f2..edd74cd 100644
 +For example V(0, 0) = 64·0 − 671 = −671, which is 97 − 768, the two
 +segments' s·T(0); and V(3, 1) = 64·(−26 + 26) − 856 = −856. Row sums
 +of covers are 24 − 24 = 0 and −26 + 26 = 0 (P3). The exact values of
-+255·A are 83.5, 93.9, 10.5 and 103.6, 207.2, 193.3, 106.5, 17.2.
++255·A for the prepared polygon (its lower edge at 58/32, not 1.8) are
++83.5, 93.9, 10.5 and 103.6, 207.2, 193.3, 106.5, 17.2.
  
  ### 9.3 Overlapping subpaths under each fill rule
  
-@@ -998,8 +1109,9 @@ LineTo(0, 1) Close MoveTo(1.5, 0) LineTo(3.5, 0) LineTo(3.5, 1)
+@@ -998,8 +1110,9 @@ LineTo(0, 1) Close MoveTo(1.5, 0) LineTo(3.5, 0) LineTo(3.5, 1)
  LineTo(1.5, 1) Close`.
  
  Contributions: (64, 0)→(64, 32): (2, 0, 32, 0); (0, 32)→(0, 0):

@@ -146,7 +146,9 @@ pub struct ImageItem {
     /// in this use of the image (D-130). It is not a blend mode: a renderer
     /// may use it to skip what is below, or ignore it. A true statement
     /// changes no pixel. Under a false one the pixels are the renderer's
-    /// own, but a redraw inside the damage still equals a full redraw.
+    /// own, but a redraw inside the damage still equals a full redraw:
+    /// Spinext draws every texel as if its alpha were 255, Vello blends as
+    /// without the statement. A false one can so go unseen on one of them.
     pub opaque: bool,
 }
 
@@ -334,6 +336,16 @@ pub struct SceneError {
 
 /// Why an item was refused. The checks are made in this order; a fill can
 /// only be refused for its [`Shape`](Self::Shape).
+///
+/// # Absurd input
+///
+/// [`Shape`](Self::Shape) is the refusal for input no real content has: an
+/// infinite or undefined coordinate or radius. The whole scene is refused,
+/// so that the mistake shows, and [`SceneError`] names the first such item.
+/// Finite but absurd input is not refused, and is only approximate: a circle
+/// beyond about 1.7 million pixels in radius has a coarser curve, and one
+/// whose centre and radius are both about 1e50 may not be drawn at all where
+/// its edge should cross the target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
     /// The engine does not hold the image.

@@ -137,8 +137,10 @@ Goal: make "near-optimal" quantitative.
     - [x] t1a + t1b (recorder, harness slices, `trace-diff`)
     - [x] t2 (renderer's CPU-side slices; the replay as acceptance)
     - [x] t3 (GPU tracks and flows)
-    - [ ] t5 (`spinext-simd` slices, lent threads)
-    - [ ] t6 (overhead comparisons, report)
+    - [x] t5 (`spinext-simd` slices; lent threads dropped, D-125)
+    - [ ] t6 (report drafted, `spinext/reports/tracing.md`; the cost of a
+      traced frame still to be measured)
+    - [x] t7 (GPU stages placed by paired clock readings, D-129)
 - Threshold heuristics and overlapping-rect handling (OQ-6).
 - Culling of subtrees that are fully clipped or otherwise hidden (e.g.
   fully occluded by an opaque layer above) even when internally dirty.

@@ -24,8 +24,8 @@ use std::array::from_fn;
 use std::collections::{BTreeMap, BTreeSet};
 
 use shapeland_effects::{
-    Conditions, Decisions, Entry, Limits, NodeId, SessionId, ShadowEntry, Verdict, decide, reach,
-    shadow_bounds, working_level,
+    Charge, Conditions, Decisions, Entry, Limits, NodeCost, NodeId, NodeWork, SessionId,
+    ShadowEntry, Verdict, decide, reach, shadow_bounds, working_level,
 };
 use spinext_core::limits::{MAX_PAINT_ENLARGEMENT, MAX_PAINT_ORIGIN};
 use spinext_core::{
@@ -327,6 +327,41 @@ pub struct ShadowFrame {
     pub damage: Vec<Rect>,
 }
 
+impl ShadowFrame {
+    /// What the frame made for every shadow drawn of `nodes`, those it was
+    /// given, by the `decisions` it was taken with: once each, in their
+    /// order. That is the bytes of its image, or 0 where it was kept. No
+    /// content is rendered for a shadow, and the pass that makes the images
+    /// is one for all: it is told as a time and is no node's.
+    ///
+    /// # Panics
+    ///
+    /// If `decisions` have no charge for one of them.
+    pub fn work(&self, nodes: &[ShadowNode], decisions: &Decisions) -> Vec<NodeWork> {
+        let costs = decisions.charges.iter().map(|cost| (cost.node, cost));
+        let costs: BTreeMap<NodeId, &NodeCost> = costs.collect();
+        let made: BTreeSet<NodeId> = self.made.iter().copied().collect();
+        let drawn = nodes.iter().zip(&self.items);
+        let drawn = drawn.filter_map(|(node, item)| item.is_some().then_some(node.node));
+        let work = |node: NodeId| {
+            let cost = costs[&node];
+            NodeWork {
+                node,
+                session: cost.session,
+                area: 0,
+                passes: 0,
+                // The image is charged as it is made, without rounding.
+                bytes: if made.contains(&node) {
+                    cost.charge.images
+                } else {
+                    0
+                },
+            }
+        };
+        drawn.map(work).collect()
+    }
+}
+
 /// An image held for a node.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Kept {
@@ -347,7 +382,9 @@ pub struct Kept {
 ///   the scene alone: one session, each shadow charged its image's bytes,
 ///   with no image item where the renderer holds no images
 ///   (`Error::NoImages`). One whose image passes the renderer's limits on
-///   an image is left out as well.
+///   an image is given to it as well, as not within size: it is then left
+///   out by name and with its charge, where a shadow only missing here would
+///   be missing without a word.
 /// - A drawn shadow's image is used if it was made from an equal key, else
 ///   made in this frame. Nothing is shown late.
 /// - The image of a node that is not drawn is held while the images held
@@ -391,12 +428,13 @@ struct Seen {
 }
 
 impl Seen {
-    /// How `node` is seen if it is drawn; `None` if it shows nothing or no
-    /// image can hold it.
+    /// How `node` is seen if it is drawn; `None` if it shows nothing. One
+    /// that no image can hold is given too, since only a verdict leaves out
+    /// a shadow that would show.
     fn of(node: &ShadowNode, surface: SurfaceSize) -> Option<Self> {
         let plan = Plan::new(&node.shadow, node.position, node.scale)?;
         let area = meet(meet(plan.bounds, node.clip), Rect::of_surface(surface));
-        let shows = node.opacity > 0 && !area.is_empty() && plan.is_within_limits();
+        let shows = node.opacity > 0 && !area.is_empty();
         shows.then_some(Self {
             plan,
             color: node.shadow.color,
@@ -490,12 +528,19 @@ impl Shadows {
     }
 
     /// `node` as `shapeland_effects::decide` takes it, from the scene
-    /// alone; `None` for one that shows nothing or that no image can hold.
+    /// alone; `None` for one that shows nothing.
     pub fn entry(&self, node: &ShadowNode) -> Option<Entry> {
         let seen = Seen::of(node, self.surface)?;
         Some(Entry::Shadow(ShadowEntry {
             node: node.node,
-            bytes: seen.plan.bytes(),
+            within_size: seen.plan.is_within_limits(),
+            // Closed-form: nothing is drawn again. One that no image can
+            // hold is charged what it would take, as any effect that falls
+            // back is.
+            charge: Charge {
+                images: seen.plan.bytes(),
+                ..Charge::default()
+            },
         }))
     }
 

@@ -1,5 +1,5 @@
 # 009 — Spinext timing harness
-Status: Approved (2026-12-17); amended 2026-12-17 (probes after each block and at the cadence, D-40; process names kept out of committed files, D-41; back-to-back rows are the benchmark metric and paced rows are reported, not judged, D-44; a row is not judged when its block's probes drift or its median is near zero, D-45; per-sample files stay on the machine under `target/timing-data/`, their checksums in the committed tables, D-46, D-47)
+Status: Approved (2026-12-17); amended 2026-12-17 (probes after each block and at the cadence, D-40; process names kept out of committed files, D-41; back-to-back rows are the benchmark metric and paced rows are reported, not judged, D-44; a row is not judged when its block's probes drift or its median is near zero, D-45; per-sample files stay on the machine under `target/timing-data/`, their checksums in the committed tables, D-46, D-47); amended 2026-12-24 (a block whose GPU probe alone moved is judged by parts, D-166)
 Answers: OQ-33 (b). Carries out D-35; prepares D-37 items 3 and 4.
 
 ## Summary
@@ -414,6 +414,13 @@ A/B by alternated runs with a bootstrap interval on the ratio.
   levels about 2.2 times apart, and their probes move with them).
   Every row of such a block gets the verdict `drift` and is not
   judged; the table lists the blocks, and the remedy is more runs.
+  Amended 2026-12-24 (D-166): when only GPU-time or wall probe rows
+  moved, the block is judged by parts. Its GPU-time rows stay
+  `drift`; its rows of thread CPU time are judged as usual; a wall
+  row is judged with its interval widened by the change of the
+  block's GPU time a frame, because a slower GPU clock can delay a
+  frame by no more than that. A CPU-loop probe that moves still
+  withholds the block.
   The plain test of the probe's interval excluding 1 is not used,
   because with six probe rows a block it would withhold about a
   quarter of all blocks by chance. *Near zero:* a row whose median

@@ -30,6 +30,17 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-tr5` | Tracer slices for the fast CPU renderer (`steps/tr5.md`) | merged | In `spinext` since 2026-12-24; can be cleaned up |
 | `spinext-e6` | Blur in the demo, and shadows made on the GPU (design/022, step e6) | merged | In `spinext` since 2026-12-23; can be cleaned up |
 | `spinext-dmg` | Counts damaged tiles whose pixels do not change (OQ-69) | experiment | Counted; its findings are on `spinext`, the program stays here |
+| `spinext-rule` | The new coverage rule in the product (design/034, r0 to r5) | active | merges only after Josh has seen the final file list and the rule's text |
+| `spinext-rule-metal` | The sort-based GPU path on the new rule (design/034, r4) | active | merges back into `spinext-rule` |
+| `spinext-pt-model` | Per-tile's CPU model (design/034, t1) | active | merges after the rule has merged |
+| `spinext-chunks` | Per-tile's coverage memory in chunks, CPU model only (design/037, draft) | active | Merges with per-tile, only if Josh approves the design |
+| `spinext-stroke` | Stroke outlines without overlaps at inner corners (design/036) | active | merges after the new coverage rule |
+| `probe-stroke` | Lines made directly from strokes, against kurbo (stroking study, P1 and P4) | probe | never merged |
+| `probe-levels` | How far pixels differ, and what a device's record would cost to store (D-158) | probe | never merged |
+| `spinext-dg1` | The comparison tool judges by parts when only the GPU's probe moved (D-166) | merged 2026-12-24 | Remove with its worktree |
+| `spinext-int3` | Loop skipping, the first frosted glass cost step and GPU failure recovery together, for one full check | merged 2026-12-24 | Remove with its worktree |
+| `spinext-cost` | Effects report their cost (design/035, D-155) | merged 2026-12-24 | Remove with its worktree |
+| `spinext-cost2` | Reports of what effects cost (design/035, c2) | merged 2026-12-24 | Remove with its worktree |
 | `spinext-pt1` | The new coverage rule on the CPU renderers | waiting | decided (D-151, D-156): the source for `spinext-rule`, not merged itself |
 | `spinext-n4` | Skipping empty rows when drawing | parked | Two GPU failures stopped it; taken up again only if the GPU hang investigation clears it. Both patches are kept, not applied |
 | `spinext-h3` | Flattening curves on extra CPU threads (design/018, h3) | parked | Dropped (D-125): zoom hitches about 10% shorter, steady zooming 3 to 5% slower. The branch stays until the timing of `spinext-sl` is in |
@@ -40,18 +51,20 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-sort` | Its work is merged; one progress note is not | kept as a record | Can be removed |
 | `spinext-cpu2` | More small CPU savings (D-83 item 1, `steps/cpu2.md`) | waiting | Built; each part timed alone in the next quiet run |
 | `spinext-fc` | design/033's first item: shapes reach the GPU while the frame is still being laid out (`steps/fc.md`) | kept as a record | Replaced by `spinext-stream` |
-| `spinext-stream` | design/033's first item on the checked commits (`spinext`, cpu1, tr5, cpu2) | waiting | When Josh approves design/033 and its timing holds; replaces `spinext-fc` |
+| `spinext-stream` | design/033's first item on the checked commits (`spinext`, cpu1, tr5, cpu2) | kept as a record | Dropped by its own rule (D-167) |
 | `probe-run` | Whether a whole moving scene handed over as one list would halve a zooming frame (`steps/run0.md`) | experiment | Never merged |
 | `probe-cover` | How cheap a tile covered by one opaque shape can be (`steps/cov0.md`) | experiment | Never merged |
 | `spinext-fr0` | Timing groups for application windows and cards | merged 2026-12-24 | Can be removed |
-| `spinext-gf` | Recovering when the GPU fails (design/030, steps g1 to g4) | active | When its checks pass; design approved (D-148) |
+| `spinext-gf` | Recovering when the GPU fails (design/030, steps g1 to g4) | merged 2026-12-24 | Remove with its worktree |
 | `spinext-im` | Images from outside: the bookkeeping (design/028, steps o1 and o2) | merged 2026-12-24 | Can be removed |
-| `spinext-loops` | Skip closed loops that are off screen when a very large shape is clipped (D-150) | active | When timing shows at least 0.8 ms off Paris's deep zoom and nothing slower (approved, D-150) |
+| `spinext-loops` | Skip closed loops that are off screen when a very large shape is clipped (D-150) | merged 2026-12-24 | Remove with its worktree |
 | `probe-paint` | Speed probe for gradients and placed images (design/029, step p0) | active experiment | Never: a probe |
 | `spinext-paint` | Gradients and placed images (design/029, from step p1) | active | When its checks pass and Josh has seen the new rule text (D-144) |
 | `probe-chunks` | Count: working on only the part of a large outline in view (OQ-89) | active experiment | Never: a probe |
 | `spinext-e8` | Frosted glass and the cards' animations (design/022, step e8) | merged 2026-12-24 | Can be removed |
 | `probe-clk` | Whether the time of a frame's first commit sets the GPU's clock (`steps/clk.md`) | parked | Never merged |
+| `probe-no-c` | Today's Spinext without the saving `cpu1-C`, for one comparison (D-170) | experiment | Never merges; remove after the run |
+| `probe-chunk-size` | Counting what chunks of each size waste (design/037; `reports/chunk-sizes.md`) | done, record | Never merges; remove with per-tile's merge |
 
 ## Folders without a branch
 

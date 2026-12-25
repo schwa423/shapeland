@@ -17,7 +17,8 @@
 //! until the path fits) holding the old used words verbatim, so bases do
 //! not change; command buffers already committed retain the old buffer. A
 //! release marks the path dead and adds its words to the holes; they are
-//! never written again in that buffer. A compaction, due when the holes
+//! never written again in that buffer until the renderer recovers from a
+//! failure, when nothing uses it (design/030). A compaction, due when the holes
 //! exceed the live words, copies on the CPU every path that is live or
 //! named by a queued fill into a new buffer of the same capacity, in base
 //! order, and rewrites those bases.
@@ -404,6 +405,18 @@ impl ArenaBook {
         self.holes = holes;
         self.compactions += 1;
         moves
+    }
+
+    /// Forgets every path (design/030, section 3): the next is laid out
+    /// from word 0 of the same capacity. The counts of growths and
+    /// compactions go on.
+    pub(crate) fn reset(&mut self) {
+        *self = Self {
+            capacity: self.capacity,
+            growths: self.growths,
+            compactions: self.compactions,
+            ..Self::default()
+        };
     }
 
     /// The counts `arena_log` reports.
@@ -1386,6 +1399,16 @@ impl FlatState {
             bound_overflows: 0,
         }
     }
+
+    /// Forgets every path, the queued fills and the unread rows
+    /// (design/030, section 3), every command buffer that used the arena
+    /// having finished. The next id and the buffers stay.
+    pub(crate) fn reset(&mut self) {
+        self.arena.book.reset();
+        self.queue.clear();
+        self.queued.clear();
+        self.unread = core::array::from_fn(|_| None);
+    }
 }
 
 #[cfg(test)]
@@ -1632,6 +1655,25 @@ mod tests {
         f.segments = n;
         f.subpaths = subpaths;
         f
+    }
+
+    /// A book reset holds no path, and lays the next out from word 0 in the
+    /// capacity it had.
+    ///
+    /// Wrong models caught: a path still held; the capacity started again
+    /// (a growth); the holes kept.
+    #[test]
+    fn a_reset_book_is_empty_at_its_capacity() {
+        let mut book = ArenaBook::default();
+        book.upload(0, figures(4, 1));
+        book.upload(1, figures(3, 1));
+        book.release(0).expect("held");
+        book.reset();
+        assert!(book.get(1).is_err() && book.record_mut(0).is_none());
+        assert_eq!(book.upload(2, figures(4, 1)), (0, None));
+        let log = book.log();
+        assert_eq!((log.words, log.end, log.live), (ARENA_START_WORDS, 9, 9));
+        assert_eq!((log.holes, log.growths, log.compactions), (0, 1, 0));
     }
 
     /// Uploads append at the end; the first upload grows the arena to

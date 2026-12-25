@@ -296,6 +296,13 @@ pub(crate) fn fill_at<T: Plain>(buffer: &Buffer, offset: usize, n: usize, value:
     MappedMut::of(buffer).write_each(offset, n, |_| value);
 }
 
+/// Writes `word` over every whole word of `buffer`, of shared storage and
+/// used by no pending GPU work: what stands for memory lost
+/// (`testing::Hooks::lose_at_recovery`).
+pub(crate) fn overwrite(buffer: &Buffer, word: u32) {
+    fill_at(buffer, 0, buffer.length() / 4, word);
+}
+
 /// Writes `bytes` bytes of 0 at byte `offset` of `buffer`.
 ///
 /// # Panics
@@ -1298,6 +1305,45 @@ impl GpuPool {
             "internal error: a waited command buffer with flushed slots"
         );
         self.uncommitted = Uncommitted::default();
+    }
+
+    /// Makes the pool a new one's, holding nothing, in the buffers it has
+    /// (design/030, section 3): every slot, pending release and mark
+    /// without a value is forgotten. Every command buffer that used the
+    /// buffers must have finished. What the buffers hold but the state is
+    /// unspecified, as after a growth; the counts of growths and
+    /// compactions go on.
+    pub(crate) fn reset(&mut self) {
+        let state = PoolState {
+            entry_end: 0,
+            row_end: 0,
+        };
+        write_at(&self.state, 0, &[state]);
+        self.end = (0, 0);
+        self.exact = true;
+        self.mirror.clear();
+        self.info.clear();
+        self.free.clear();
+        self.unlearned.clear();
+        self.pending.clear();
+        self.live = 0;
+        self.holes = 0;
+        self.compact_pending = false;
+        self.layout_at = TimelineValue::ZERO;
+        self.last_writer = TimelineValue::ZERO;
+        self.table_busy_until = None;
+        self.uncommitted = Uncommitted::default();
+    }
+
+    /// [`overwrite`]s the pool, its state and a compaction's spare buffers
+    /// with `word`.
+    pub(crate) fn overwrite(&self, word: u32) {
+        for buffer in [&self.entries, &self.rows, &self.headers, &self.state] {
+            overwrite(buffer, word);
+        }
+        for buffer in self.spare.iter().filter_map(|s| s.buffer.as_ref()) {
+            overwrite(buffer, word);
+        }
     }
 
     /// I3 (design/014): a CPU read of the pool's memory guarded by

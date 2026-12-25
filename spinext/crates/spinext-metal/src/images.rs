@@ -24,16 +24,21 @@ use core::ops::Range;
 use std::collections::BTreeMap;
 
 use objc2::rc::Retained;
-use objc2_metal::{MTLBuffer, MTLCommandBuffer, MTLCommandEncoder, MTLDevice, MTLResourceOptions};
+use objc2_metal::{
+    MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder, MTLDevice,
+    MTLResourceOptions,
+};
 use spinext_core::{
     Error, Frame, ImageDesc, ImageId, Rect, SurfaceSize, TexelRect, TileSize, TimelineValue,
     validate_frame_with_images,
 };
 
-use crate::batch::{Arg, Grown, run, write_at, zero_at};
+use crate::batch::{Arg, Grown, overwrite, run, write_at, zero_at};
 use crate::image_hooks::ImageLog;
 use crate::kernels::{Kernels, bytes_of};
-use crate::metal::{Buffer, CommandBuffer, Device, compute_encoder, shared_buffer};
+use crate::metal::{
+    Buffer, CommandBuffer, Device, compute_encoder, is_finished, shared_buffer, wait,
+};
 use crate::model::image::{
     self, ImageRow, Ranges, Uploads, align_of, copy_table, grown_words, write_rows,
 };
@@ -358,6 +363,25 @@ impl ImagePool {
         }
     }
 
+    /// Forgets every image and what is pending for them (design/030,
+    /// section 3), every command buffer that named one having finished.
+    /// The next id, the pool's buffer and the counts stay; a new image is
+    /// zeroed when made.
+    pub(crate) fn reset(&mut self) {
+        self.held.clear();
+        self.ranges = Ranges::new(self.ranges.words());
+        self.uploads = Uploads::default();
+        self.copy = None;
+        self.held_back.clear();
+    }
+
+    /// [`overwrite`]s the pool with `word`.
+    pub(crate) fn overwrite(&self, word: u32) {
+        if let Some(buffer) = &self.buffer {
+            overwrite(buffer, word);
+        }
+    }
+
     /// See `ImageHooks::force_image_pool`.
     pub(crate) fn force_words(&mut self, device: &Device, words: u32) {
         assert!(
@@ -393,6 +417,8 @@ pub struct ImageRender {
     value: TimelineValue,
     timeline: SharedTimeline,
     /// `None` when there was nothing to render.
+    command_buffer: Option<Retained<CommandBuffer>>,
+    /// `None` when there was nothing to render.
     error: Option<ErrorWords>,
 }
 
@@ -414,26 +440,78 @@ impl ImageRender {
         self.value
     }
 
-    /// Whether the render has finished on the GPU. Polls, never blocks.
-    ///
-    /// # Panics
-    ///
-    /// At a command buffer up to the render's that ended in error.
+    /// Whether the render has completed on the GPU; false for good once a
+    /// failed command buffer lost it (design/030). Polls, never blocks.
     pub fn is_complete(&self) -> bool {
-        self.timeline.poll() >= self.value
+        self.timeline.poll_for(self.value)
+    }
+
+    /// The render's GPU time in seconds: from the start to the end of its
+    /// command buffer, as the driver records them. `None` until the GPU has
+    /// finished it; 0 at once when there was nothing to render. Never blocks,
+    /// and reads nothing of the GPU's: a render whose time nobody asks for
+    /// costs what it would without this call.
+    ///
+    /// It is the time of the command buffer, which also holds what waited
+    /// for the next one when the render was issued, whoever asked for it: the
+    /// fills that were queued, whether or not the frame draws them, the copy
+    /// of all images into a pool that has grown, and the uploads into the
+    /// images that this render draws or writes. What was committed apart is
+    /// not in the time: fills flushed before the render, and a fill over the
+    /// piece capacity.
+    ///
+    /// It asks this command buffer alone. A poll of the timeline, as
+    /// [`Self::is_complete`] makes, panics at whichever command buffer failed,
+    /// also one committed after this render, and a time that is good would be
+    /// lost with it.
+    ///
+    /// # Errors
+    ///
+    /// The driver's text if this command buffer ended in error, at every
+    /// call. The error words that [`Self::wait`] checks are not read.
+    pub fn gpu_seconds(&self) -> Result<Option<f64>, String> {
+        let Some(commands) = &self.command_buffer else {
+            return Ok(Some(0.0));
+        };
+        if !is_finished(commands) {
+            return Ok(None);
+        }
+        if commands.status() == MTLCommandBufferStatus::Error {
+            // It has finished, so this returns at once, with the text. It
+            // counts as a wait, which is why the good ones do not come here.
+            wait(commands)?;
+        }
+        Ok(Some(commands.GPUEndTime() - commands.GPUStartTime()))
     }
 
     /// Waits until the render has completed.
     ///
     /// # Panics
     ///
-    /// On an internal error: a command buffer that does not complete, or
-    /// a set error word.
+    /// Where [`Self::try_wait`] fails, and on an internal error: a set
+    /// error word.
     pub fn wait(&self) {
-        self.timeline.wait_until(self.value);
+        self.timeline.or_panic(self.try_wait());
+    }
+
+    /// [`Self::wait`], a failed command buffer an error.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::GpuFailed`] from a failed command buffer until the
+    /// renderer recovers ([`MetalRenderer::recover`]), and for good if it
+    /// lost the render.
+    ///
+    /// # Panics
+    ///
+    /// On an internal error: a set error word.
+    pub fn try_wait(&self) -> Result<(), Error> {
+        self.timeline.check_kept(&[self.value])?;
+        self.timeline.try_wait_until(self.value)?;
         if let Some(error) = &self.error {
             error.check();
         }
+        Ok(())
     }
 }
 
@@ -499,7 +577,8 @@ impl ImagePass<'_> {
         })
     }
 
-    /// Commits the pass and returns its value.
+    /// Commits the pass and returns its value, which is lost if a command
+    /// buffer before it failed ([`MetalRenderer::is_lost`]). Never polls.
     pub fn commit(self) -> TimelineValue {
         self.command_buffer.commit();
         let value = self.renderer.timeline.commit(self.command_buffer);
@@ -522,7 +601,8 @@ impl MetalRenderer {
     /// range; [`Error::UnknownImage`] for an image not held;
     /// [`Error::ImageSizeMismatch`]; [`Error::RenderIntoCoverage`];
     /// [`Error::PaintReadsTarget`]. Nothing is then committed and the image
-    /// is unchanged.
+    /// is unchanged. Before them all [`Error::GpuFailed`], as
+    /// [`Self::render_in_place`].
     ///
     /// # Panics
     ///
@@ -534,6 +614,7 @@ impl MetalRenderer {
         damage: &[Rect],
         image: ImageId,
     ) -> Result<ImageRender, Error> {
+        self.timeline.check()?;
         validate_frame_with_images(
             frame,
             |id| self.header_of(id).is_some(),
@@ -541,17 +622,19 @@ impl MetalRenderer {
         )?;
         image::validate_render_into(frame, damage, image, self.images.desc(image))?;
         self.count_reads_and_waits(|r| {
-            let rendered = r.render_unwaited(frame, tile, damage, Some(image));
+            let rendered = r.render_unwaited(frame, tile, damage, Some(image))?;
             let timeline = r.timeline.clone();
             Ok(match rendered {
                 Some(u) => ImageRender {
                     value: u.value,
                     timeline,
+                    command_buffer: Some(u.command_buffer),
                     error: Some(u.error),
                 },
                 None => ImageRender {
                     value: timeline.issued(),
                     timeline,
+                    command_buffer: None,
                     error: None,
                 },
             })
@@ -563,19 +646,21 @@ impl MetalRenderer {
     ///
     /// # Errors
     ///
-    /// [`Error::UnknownImage`] for the first image not held, `reads` before
-    /// `writes`.
+    /// [`Error::GpuFailed`] at a failed command buffer, seen here or
+    /// before (design/030); [`Error::UnknownImage`] for the first image not
+    /// held, `reads` before `writes`.
     pub fn image_pass(
         &mut self,
         reads: &[ImageId],
         writes: &[ImageId],
     ) -> Result<ImagePass<'_>, Error> {
+        self.timeline.check()?;
         let named: Vec<ImageId> = reads.iter().chain(writes).copied().collect();
         if let Some(&image) = named.iter().find(|&&i| self.images.desc(i).is_none()) {
             return Err(ImagePool::unknown(image));
         }
         let command_buffer = self.kernels.command_buffer();
-        let completed = self.timeline.poll();
+        let completed = self.timeline.try_poll()?;
         let head = self
             .images
             .encode_head(&self.kernels, &command_buffer, named, completed);
@@ -588,8 +673,9 @@ impl MetalRenderer {
 
     /// [`spinext_core::Renderer::create_image`].
     pub(crate) fn make_image(&mut self, desc: ImageDesc) -> Result<ImageId, Error> {
+        self.timeline.check()?;
         desc.validate()?;
-        let completed = self.timeline.poll();
+        let completed = self.timeline.try_poll()?;
         Ok(self.images.create(&self.kernels.device, desc, completed))
     }
 
@@ -600,7 +686,7 @@ impl MetalRenderer {
         rect: TexelRect,
         bytes: &[u8],
     ) -> Result<(), Error> {
-        let completed = self.timeline.poll();
+        let completed = self.timeline.try_poll()?;
         self.images.write(image, rect, bytes, completed)
     }
 

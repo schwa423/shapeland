@@ -21,11 +21,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use shapeland_effects::{
-    Backdrop, Decisions, Draw, Entry, Level, Limits, NodeId, Reads, Verdict, Work,
+    Backdrop, Decisions, Draw, Entry, Level, Limits, NodeId, NodeWork, Reads, Verdict, Work,
 };
 use spinext_core::{Error, Frame, Group, GroupClip, Rect, SurfaceSize};
 
 use crate::blurs::{Item, Place, Plan, entries_of, pixels, rect, release_failed, slot};
+use crate::costs::{Remade, work_of};
 use crate::{BlurNode, Blurs, Held, Passes};
 
 /// A node with a `BackdropBlur` in one frame, in pixels of the surface.
@@ -91,8 +92,10 @@ pub struct Beneath<'a> {
     /// image nothing does: it is made for the surface.)
     ///
     /// An instance is left out of the second render if its clip or its
-    /// paint does not reach there. Nothing else tells what it touches, so
-    /// one whose clip is no tighter than the surface is always rendered.
+    /// paint does not reach there, and if its raster, or the clip of a group
+    /// it is in, lies further off than the renderer takes offsets: about a
+    /// million pixels. Nothing else tells what it touches, so any other one
+    /// whose clip is no tighter than the surface is always rendered.
     pub frame: &'a Frame,
     /// Where what is beneath differs from the last frame taken, also beyond
     /// the surface's edge. It includes the damage of effects beneath; items
@@ -112,6 +115,8 @@ pub struct BackdropFrame {
     pub damage: Vec<Rect>,
     /// `None` if nothing of the node is seen.
     panel: Option<Panel>,
+    /// `None` if it is not drawn with its effect.
+    remade: Option<Remade>,
 }
 
 /// What a node that is seen is drawn as, but for its content.
@@ -124,6 +129,17 @@ struct Panel {
 }
 
 impl BackdropFrame {
+    /// What the frame made for the node, as [`crate::BlurFrame::work`] tells
+    /// it of a blur; `None` if it is not drawn with its effect. The area is
+    /// that of the second render.
+    ///
+    /// # Panics
+    ///
+    /// If `decisions`, those the frame was taken with, have no charge for it.
+    pub fn work(&self, decisions: &Decisions) -> Option<NodeWork> {
+        work_of(self.remade.as_slice(), decisions).pop()
+    }
+
     /// Adds the node in front of what `frame` holds: a group in group
     /// `parent`, with the node's opacity and its clip, and in it, if the
     /// effect is drawn, the blurred backdrop as one image item. The
@@ -174,8 +190,7 @@ pub struct Backdrops {
 
 impl Backdrops {
     /// Holds nothing. Of `limits` only the least sigma is read here: the
-    /// others, the limit on backdrops among them, are the caller's, for
-    /// `decide`.
+    /// others are the caller's, for `decide`.
     pub fn new(surface: SurfaceSize, limits: Limits) -> Self {
         Self {
             blurs: Blurs::new(surface, limits),
@@ -291,12 +306,17 @@ impl Backdrops {
             self.hidden.push(node.node);
         }
 
-        if let Err(e) = self.make(on, &plans, &work, beneath.frame) {
-            // The records say that the levels are made. The error to tell of
-            // is the first.
-            let _ = self.blurs.drop_kept(on);
-            return Err(format!("a backdrop blur: {e:?}"));
-        }
+        let made = self.make(on, &plans, &work, beneath.frame, decisions);
+        on.end_node();
+        let remade = match made {
+            Ok(remade) => remade,
+            Err(e) => {
+                // The records say that the levels are made. The error to tell
+                // of is the first.
+                let _ = self.blurs.drop_kept(on);
+                return Err(format!("a backdrop blur: {e:?}"));
+            }
+        };
         let plan = &plans[0];
         let panel = match node.region {
             Some(region) if plan.is_seen => Some(Panel {
@@ -314,24 +334,30 @@ impl Backdrops {
             draw: plan.shown(),
             damage: work.landing.into_iter().map(rect).collect(),
             panel,
+            remade,
         })
     }
 
     /// Makes what the one plan lacks, and releases what is no longer kept.
+    /// Gives what was made if the node is drawn with its effect.
     fn make(
         &mut self,
         on: &mut dyn Passes,
         plans: &[Plan],
         work: &Work,
         beneath: &Frame,
-    ) -> Result<(), Error> {
+        decisions: &Decisions,
+    ) -> Result<Option<Remade>, Error> {
+        let mut remade = None;
         if plans[0].is_drawn() {
             // Always of one size: the panels before this one are drawn
             // through it too.
             self.blurs.hold_cover(on, [0, 0])?;
-            self.blurs.make(on, plans, 0, work, Some(beneath))?;
+            on.start_node(plans[0].node(), true, decisions);
+            remade = Some(self.blurs.make(on, plans, 0, work, Some(beneath))?);
         }
-        self.blurs.release_unused(on)
+        self.blurs.release_unused(on)?;
+        Ok(remade)
     }
 
     /// An error for a node that would be drawn wrong.

@@ -306,7 +306,7 @@ item when he has gone over it. He may undo any of them.
   inside another panel is refused for now. Blurs and shadows
   beneath a panel are cut at the edge, so a panel close to it is slightly off
   where one of them crosses it.
-- [ ] **When our own change moves the GPU's clock** (`research/spinext-drift-guard.md`).
+- [x] **When our own change moves the GPU's clock** (`research/spinext-drift-guard.md`). Answered: judge by parts (D-166).
   A timing is thrown out when the calibration job beside it changes speed. In
   108 of 1,796 blocks only the GPU's job moved, which never happened when a
   build was compared with itself (0 of 90). Proposed: from the next comparison
@@ -440,3 +440,80 @@ item when he has gone over it. He may undo any of them.
       viewport, and that the design's "misses by 0.03 of an area" is 0.07 (its
       table of panels is right). The step also adapts the two crates that use
       these types, or the tree would not build between c1 and c2.
+- [ ] **One more test line for design/035's step c1** (2026-12-24, branch
+      `spinext-cost`): `spinext-effects/tests/edge_cases/mod.rs` reads an
+      effect's bytes as `charge.bytes()`, or it does not compile. Not in the
+      list D-159 names; what it checks is unchanged.
+- [ ] **Three details of per-tile's CPU model** (design/034, t1; 2026-12-24).
+  The builder found them open or wrong in the design; I ruled: a very long
+  list starts at the clip that belongs to the topmost covering shape, as a short
+  list does (the design's sentence would skip that clip); the parts of a shape
+  split for size share one stretch of memory; and shapes are split by the tiles
+  they touch as well as by their edges. A second reader confirms all three. The
+  last one goes past design/034's sentence that only a shape over the edge limit
+  is split, and adds a second divisor to the count of GPU batches (D-84): the
+  number still follows from total size, never from the count of shapes.
+- [ ] **Old-rule numbers in the GPU path's tests** (design/034, r4; branch
+  `spinext-rule-metal`, 2026-12-24). Besides the files design/034 names, two
+  small edits: `piece_bound_bounds_the_pieces` in `spinext-metal/src/raster.rs`
+  wants the bound to be exact for over 3,800 of 5,000 segments, not 4,000
+  (the new rule leaves out empty pieces; 3,815 are exact), and
+  `model_narrow_coverage.rs` samples areas to 2,047, not 2,016.
+- [ ] **One more test line for design/035's step c2** (2026-12-24, branch
+  `spinext-cost2`): `reaches_at_the_limit` in
+  `spinext-effects/tests/edge_cases/mod.rs` expects the reason "size" for a blur
+  too strong to compute, where it said "transform". The approved design gives
+  that reason; its list of tests missed this one.
+- [ ] **design/036, two claims corrected while building** (2026-12-24, branch
+  `spinext-stroke`): (a) "ours never covers less than kurbo's outline beside a
+  curve" fails where the curve bends tighter than half the stroke's width, so
+  step s1 is compared with kurbo only on gentler curves; (b) the rule for
+  corners beside curves lost area in 7 of 4,200 model paths and got four more
+  conditions; it then mends fewer such corners, about 15 to 55% in the model.
+- [ ] **The demo's cost readout** (2026-12-24, design/035's step c3, branch
+  `spinext-cost2`). Shown in the title only when asked for (`--costs`), with
+  `--limit-area` and `--limit-passes`; all three are refused for scenes other
+  than `cards`. A frame that fails to release its shapes now counts as a failed
+  frame, so the next one is drawn whole.
+- [ ] **A CPU saving was kept against the rule set beforehand** (2026-12-24,
+  found by an agent reading this list). `cpu1-C` (curves counted once): the
+  step's own rule drops a saving when a row is established slower twice. Two
+  rows were, at 2048 x 2048: `early_window` of Paris `crossing` (1.037, 1.025)
+  and `gpu_gap` of `crossing-out` (1.32, 27.6, very unsteady). It was kept
+  because no whole frame was slower, a reason given after the result. Josh
+  answered (D-170): such a case is investigated first, with its full pros and
+  cons, and brought to him. In progress (`spinext/steps/ci1.md`).
+- [x] **design/036's stop for its second step was met** (settled: D-169) (2026-12-24): modelled
+  paths lost area. Asked: keep it, a path that holds a curve tighter than half
+  the width being left as kurbo makes it; or drop it.
+- [ ] **GPU failure recovery costs a little CPU time** (2026-12-24, `gf-1`): up
+  to 0.1 ms on Paris frames of 20 to 75 ms, in the work for early batches. No
+  whole frame is confirmed slower, so it passes design/030's rule and goes into
+  tonight's combined check. Not looked into.
+- [x] **Stroke corners beside curves: the count is in** (settled: D-169) (2026-12-24). On the
+  corpus (2,566 stroked paths) and the Tiger (52), ours loses area to kurbo on
+  no path; kurbo loses to ours on one Tiger path. Losses exist only in built
+  cases, about 1 in 1,000 random paths full of very tight curves. Falling back
+  to kurbo at tight curves would give up 80 of the Tiger's 155 mended corners
+  and gain nothing on this art. Pick now: keep the step with no fallback, write
+  the limit down, and leave tight curves to our own stroker (OQ-105).
+- [ ] **Two existing tests changed for gradients** (2026-12-24, branch
+  `spinext-paint-core`): `spinext-testkit/tests/images.rs` names the image check
+  by its number, since a new check now follows it; the conformance case of
+  `gpu_render.rs` turns the maps on first, as an app does. No check is looser.
+- [ ] **GPU failure recovery and the costs of effects joined by hand**
+  (2026-12-24, `demo/window.rs`): both had changed the demo's frame of effects.
+  It now waits so that a failure is reported, presents only a good frame, and
+  shows costs beside it; after a recovery the old costs are forgotten.
+- [ ] **`cpu1-C` investigated** (2026-12-24, D-170; `reports/cpu1-c-investigated.md`):
+  no clear winner before one more run. The two slower rows give no reason to drop
+  it. But ten frames that prepare nothing read about 0.1 ms slower both times,
+  perhaps from how the program is laid out in memory. Tonight: today's Spinext
+  against itself with only this step taken out. Fixed before the run: at least 8 of
+  those 10 rows higher in `frame_cpu` with the step, by a median above 0.05 ms,
+  means drop. It stays in meanwhile.
+- [ ] **A figure in design/029 is not general** (2026-12-24, found by a test
+  author): nine uneven stops with a gap of 0.0012 were said to be within 1.1 levels
+  at 2,000 px. That holds for some sets; right beside such a gap a correct ramp can
+  be 7 to 13 levels off, on one to three pixels. The tests hold what is true in
+  general: 1.06 levels everywhere else. The approved text is not edited.
