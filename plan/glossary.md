@@ -19,7 +19,7 @@ redraws only the damaged tiles.
 
 | Candidate | For | Against |
 |---|---|---|
-| **target** (proposed) | already the word in SPEC R6 and in the renderer's code; the common term is "render target" | says nothing about being kept |
+| **target** (proposed) | already the word in SPEC R6, in design/039 and in the renderer's code; the common term is "render target" | says nothing about being kept |
 | framebuffer | widely known; background.md uses it | often means what the display shows, which is the other thing here |
 | image | short | already what an app gives Spinext to draw with (design/024) |
 

@@ -1277,3 +1277,10 @@ section.
   (`spinext/reports/data/chain-times/`). The Mac uses one buffer. A phone that limits a
   buffer to 128 MB needs a cheaper choice (a table of buffer addresses, a chain that writes
   to one buffer only) or pays: decide with the port.
+- **OQ-110** Starting frame 2's coverage on the GPU while frame 1 still draws into the
+  target, with a barrier only before frame 2's own drawing (Josh, 2026-12-25). Today
+  Metal's tracking runs the two frames one after the other, since making coverage writes
+  the pool and the slot words that frame 1 reads: it needs ranges known to be apart, and
+  barriers of our own in place of the tracking. Steps side by side saved 8% in one probe
+  (`research/spinext-overlap.md` has the bounds within a frame). No use case asks for it
+  yet; the likeliest is a zoom that makes much new coverage while the GPU is the limit.
