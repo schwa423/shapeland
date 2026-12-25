@@ -37,10 +37,10 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-stroke` | Stroke outlines without overlaps at inner corners (design/036) | active | merges after the new coverage rule |
 | `probe-stroke` | Lines made directly from strokes, against kurbo (stroking study, P1 and P4) | probe | never merged |
 | `probe-levels` | How far pixels differ, and what a device's record would cost to store (D-158) | probe | never merged |
-| `spinext-dg1` | The comparison tool judges by parts when only the GPU's probe moved (D-166) | active | merges after its full check |
+| `spinext-dg1` | The comparison tool judges by parts when only the GPU's probe moved (D-166) | merged 2026-12-24 | Remove with its worktree |
 | `spinext-int3` | Loop skipping, the first frosted glass cost step and GPU failure recovery together, for one full check | merged 2026-12-24 | Remove with its worktree |
 | `spinext-cost` | Effects report their cost (design/035, D-155) | merged 2026-12-24 | Remove with its worktree |
-| `spinext-cost2` | Reports of what effects cost (design/035, c2) | active | merges after `spinext-cost` |
+| `spinext-cost2` | Reports of what effects cost (design/035, c2) | merged 2026-12-24 | Remove with its worktree |
 | `spinext-pt1` | The new coverage rule on the CPU renderers | waiting | decided (D-151, D-156): the source for `spinext-rule`, not merged itself |
 | `spinext-n4` | Skipping empty rows when drawing | parked | Two GPU failures stopped it; taken up again only if the GPU hang investigation clears it. Both patches are kept, not applied |
 | `spinext-h3` | Flattening curves on extra CPU threads (design/018, h3) | parked | Dropped (D-125): zoom hitches about 10% shorter, steady zooming 3 to 5% slower. The branch stays until the timing of `spinext-sl` is in |
