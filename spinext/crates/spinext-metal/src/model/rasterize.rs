@@ -527,14 +527,14 @@ pub fn item_points(s: &Segment, first: u32, cells: u32) -> Vec<(i64, i64)> {
 /// `cells` cells starting at cell `first` of `s`, in travel order: those
 /// of its band pieces ([`item_points`]) or, with the major axis x, those
 /// in its columns. A segment's items, in order, emit its
-/// [`segment_pieces`].
+/// `segment_pieces`.
 ///
 /// At most 2·`cells` pieces; an item may emit none (its pairs may all be
 /// (0, 0), where a band piece is very flat). With the major axis y a band
 /// piece has w ≤ 32, so at most one column line strictly inside and two
 /// columns. With the major axis x each of the item's columns counts once,
 /// and once more for each cut strictly inside it; the cuts strictly inside
-/// the item are at most `cells` ([`walk_item`]). The kernels' loop takes a
+/// the item are at most `cells` (`walk_item`). The kernels' loop takes a
 /// step for each pair and one for a first band piece that lies before the
 /// item, and then the cuts inside are at most `cells` − 1: 2·`cells` steps
 /// at most.
@@ -684,7 +684,7 @@ const NARROW_SLOPE: i64 = 255;
 ///
 /// The rest is 32-bit for every segment within R7: the anchored cuts (see
 /// [`anchored_item_points`]); K(c) ≤ 2^26 + 2^12 for the c used (R8);
-/// 64·xl + ⌈w / h⌉ + 1023 < 2^27 in [`Band::cover_column`]; and h·d² there,
+/// 64·xl + ⌈w / h⌉ + 1023 < 2^27 in `Band::cover_column`; and h·d² there,
 /// with d ≤ 32. Coordinates, covers and areas stay below 2^22.
 pub fn walk_fits_32(s: &Segment) -> bool {
     const M: i64 = 1 << 20;
