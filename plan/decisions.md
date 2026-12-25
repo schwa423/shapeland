@@ -2590,3 +2590,13 @@ frame that had finished before it. For now: what an application should see is lo
 again once there is a better model of one. And D-84's rule is widened: the number of
 coverage batches may follow the total of edge pieces and the total of tiles that shapes
 span, still never the number of shapes.
+
+## D-187 — Colours, the old GPU tests on per-tile, one reason for a refused effect (2026-12-25)
+
+- Spinext refuses a colour outside its range and Shapeland holds its colours to 0 to 1 when
+  it translates them. A colour that is not a number is refused by both (Spinext takes floats
+  for a gradient's stops only, and refuses there already; Shapeland's check is to be added).
+- A build option for tests, off by default, makes per-tile the default, so that the old GPU
+  tests run on both paths. It goes once per-tile is the default.
+- An effect that breaks several limits is refused with the first, in a fixed order. For now:
+  who is told, and why, waits for a model of an application (OQ-116).

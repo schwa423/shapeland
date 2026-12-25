@@ -1311,3 +1311,16 @@ section.
   most it could need (about 7 times the real size for Tiger), so near the limit a batch
   that would fit is refused or waits. Ways: tighter bounds, smaller batches, or a counting
   pass first and the room taken once the count is known.
+- **OQ-116** A model of an application (Josh, 2026-12-25). What an application sees of a
+  limit or a failure depends on it. Josh's case: room for two frosted panels of a size and
+  three applications that each ask for one. Today the two in front get theirs and the one
+  behind is told that there is no room, though it did nothing wrong. Focus, a share for each,
+  or the shell's choice? Applications will rarely handle a refusal themselves, so what
+  Shapeland passes on, and what it does by itself, matters more than the renderer's error.
+  Also what an application sees after a GPU failure (D-186).
+- **OQ-117** One way to allow small pixel differences in tests (Josh, 2026-12-25). Several
+  exist: against `resvg`, against Vello, the effects' tests, the cards' timing check, each
+  with an allowance of its own. D-158 has the shape: compare a stage that may differ right
+  after it, then demand equality of all that follows. For the cards: compare the shadows'
+  and the blur's images within a level, draw both renderers from the same images, and ask
+  for equal frames.

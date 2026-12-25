@@ -435,7 +435,7 @@ item when he has gone over it. He may undo any of them.
       set their list's size once again instead of growing it, and no render
       times are read once the GPU has failed. Merge follows its timing and the
       full check (approved, D-148).
-- [ ] **Effects report their cost (design/035), small openings settled for
+- [x] (D-187) **Effects report their cost (design/035), small openings settled for
       step c1** (`spinext/steps/c1.md`, "Rulings"): which limit is named when
       several do not fit (panels, area, passes, bytes), what "left" means
       when siblings share, that an embedder's sums cover everything below its
@@ -538,10 +538,10 @@ item when he has gone over it. He may undo any of them.
 - [x] **design/038, Spinext behind Shapeland's renderer interface** (approved, D-176) (2026-12-24,
   draft, reviewed and revised): eight picks, approval for steps s1 to s3 only. s1
   shows the harness's moving shapes drawn by Spinext, on the CPU and the GPU.
-- [ ] **Shapeland on Spinext, small rulings for step s1** (2026-12-24): a shape past
+- [x] (D-187) **Shapeland on Spinext, small rulings for step s1** (2026-12-24): a shape past
   the limits is refused by name until s2 cuts it; a colour outside 0 to 1 is held to
   that range; the two old calls still panic at a lost GPU, the new one returns it.
-- [ ] **How the old GPU tests run on per-tile** (2026-12-24, design/034 left it
+- [x] (D-187) **How the old GPU tests run on per-tile** (2026-12-24, design/034 left it
   open): 66 calls make a renderer without saying which path, so a build option,
   off by default, makes per-tile the default for one stage of the full check. No
   app is changed by a stray environment variable.
