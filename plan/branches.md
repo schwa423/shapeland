@@ -37,8 +37,8 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `probe-stroke` | Lines made directly from strokes, against kurbo (stroking study, P1 and P4) | probe | never merged |
 | `probe-levels` | How far pixels differ, and what a device's record would cost to store (D-158) | probe | never merged |
 | `spinext-dg1` | The comparison tool judges by parts when only the GPU's probe moved (D-166) | active | merges after its full check |
-| `spinext-int3` | Loop skipping, the first frosted glass cost step and GPU failure recovery together, for one full check | active | merges when that check passes |
-| `spinext-cost` | Effects report their cost (design/035, D-155) | active | merges when its steps pass |
+| `spinext-int3` | Loop skipping, the first frosted glass cost step and GPU failure recovery together, for one full check | merged 2026-12-24 | Remove with its worktree |
+| `spinext-cost` | Effects report their cost (design/035, D-155) | merged 2026-12-24 | Remove with its worktree |
 | `spinext-cost2` | Reports of what effects cost (design/035, c2) | active | merges after `spinext-cost` |
 | `spinext-pt1` | The new coverage rule on the CPU renderers | waiting | decided (D-151, D-156): the source for `spinext-rule`, not merged itself |
 | `spinext-n4` | Skipping empty rows when drawing | parked | Two GPU failures stopped it; taken up again only if the GPU hang investigation clears it. Both patches are kept, not applied |
@@ -54,9 +54,9 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `probe-run` | Whether a whole moving scene handed over as one list would halve a zooming frame (`steps/run0.md`) | experiment | Never merged |
 | `probe-cover` | How cheap a tile covered by one opaque shape can be (`steps/cov0.md`) | experiment | Never merged |
 | `spinext-fr0` | Timing groups for application windows and cards | merged 2026-12-24 | Can be removed |
-| `spinext-gf` | Recovering when the GPU fails (design/030, steps g1 to g4) | active | When its checks pass; design approved (D-148) |
+| `spinext-gf` | Recovering when the GPU fails (design/030, steps g1 to g4) | merged 2026-12-24 | Remove with its worktree |
 | `spinext-im` | Images from outside: the bookkeeping (design/028, steps o1 and o2) | merged 2026-12-24 | Can be removed |
-| `spinext-loops` | Skip closed loops that are off screen when a very large shape is clipped (D-150) | active | When timing shows at least 0.8 ms off Paris's deep zoom and nothing slower (approved, D-150) |
+| `spinext-loops` | Skip closed loops that are off screen when a very large shape is clipped (D-150) | merged 2026-12-24 | Remove with its worktree |
 | `probe-paint` | Speed probe for gradients and placed images (design/029, step p0) | active experiment | Never: a probe |
 | `spinext-paint` | Gradients and placed images (design/029, from step p1) | active | When its checks pass and Josh has seen the new rule text (D-144) |
 | `probe-chunks` | Count: working on only the part of a large outline in view (OQ-89) | active experiment | Never: a probe |
