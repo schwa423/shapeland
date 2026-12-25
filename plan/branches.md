@@ -30,8 +30,9 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-tr5` | Tracer slices for the fast CPU renderer (`steps/tr5.md`) | merged | In `spinext` since 2026-12-24; can be cleaned up |
 | `spinext-e6` | Blur in the demo, and shadows made on the GPU (design/022, step e6) | merged | In `spinext` since 2026-12-23; can be cleaned up |
 | `spinext-dmg` | Counts damaged tiles whose pixels do not change (OQ-69) | experiment | Counted; its findings are on `spinext`, the program stays here |
-| `spinext-rule` | The new coverage rule in the product (design/034, r0 to r5) | active | merges only after Josh has seen the final file list and the rule's text |
-| `spinext-rule-fast` | From `spinext-rule`: win back the 6 to 10% that the new coverage rule costs the sort-based path's GPU flush (brief `r4b.md`) | active | joins `spinext-rule` if it helps |
+| `spinext-rule` | The new coverage rule in the product (design/034, r0 to r5) | merged | In `spinext` since 2026-12-25 (dc516f48); can be cleaned up |
+| `spinext-rule-fast` | From `spinext-rule`: win back the 6 to 10% that the new coverage rule costs the sort-based path's GPU flush (brief `r4b.md`) | merged | In `spinext` since 2026-12-25 (dc516f48); can be cleaned up |
+| `spinext-r5` | The new coverage rule, its faster form, the clock rollback and the shorter check, joined for one full check (design/034, r5) | merged | In `spinext` since 2026-12-25 (dc516f48); can be cleaned up |
 | `spinext-rule-metal` | The sort-based GPU path on the new rule (design/034, r4) | active | merges back into `spinext-rule` |
 | `spinext-pt-model` | Per-tile's CPU model (design/034, t1) | active | merges after the rule has merged |
 | `spinext-chunks` | Per-tile's coverage memory in chunks, CPU model only (design/037, approved, D-174) | done, waits | Merges after the new coverage rule (step r5) |
@@ -43,9 +44,10 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-pt7` | Per-tile with images and effects (design/034 t7), on `spinext-pt5`; tests first | active | Merges with the later steps |
 | `spinext-pt8` | Per-tile with two frames on the GPU at once (design/034 t8), on `spinext-pt5`; tests first | active | Merges with the later steps |
 | `spinext-pt9` | Per-tile in the demo, the retention layer and the timing harness, markers, less work for pans past the guard (design/034 t9), on `spinext-pt7`; tests first | active | Merges with the later steps |
-| `spinext-tst` | The cards' picture check bounds each pixel; report on what `cpu` costs the GPU tests | active | Merges with the next full check |
+| `spinext-pt9b` | Fixes of the timing tool that the review of `spinext-pt9` asked for | active | Joins `spinext-pt9` |
+| `spinext-tst` | The cards' picture check bounds each pixel; report on what `cpu` costs the GPU tests | merged | In `spinext` since 2026-12-25 (dc516f48); can be cleaned up |
 | `spinext-pt8t` | The test author's tree beside `spinext-pt8` | active | Merged into `spinext-pt8` as it goes |
-| `spinext-unclk` | Takes the paired clock reading out of the tracer (D-180) | active | Merges with the next full check |
+| `spinext-unclk` | Takes the paired clock reading out of the tracer (D-180) | merged | In `spinext` since 2026-12-25 (dc516f48); can be cleaned up |
 | `spinext-sx1` | Shapeland draws with Spinext, step s1 (design/038, D-176), from `spinext-paint-core`; tests first | done, waiting | Merges after the gradients |
 | `spinext-stroke` | Stroke outlines without overlaps at inner corners (design/036) | active | merges after the new coverage rule |
 | `probe-stroke` | Lines made directly from strokes, against kurbo (stroking study, P1 and P4) | probe | never merged |

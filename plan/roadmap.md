@@ -83,8 +83,8 @@ detail):
 - Kernel steps that change no behaviour (D-83 item 1): atomics in the
   count and emit stages, a 32-bit segment walk.
 - [ ] Per-tile rendering and its coverage rule (design/034, approved, D-156):
-  the rule in one merge (r0 to r5), then the path behind a setting (t1 to
-  t10), then one judged comparison (c1). Its coverage memory is held in chunks
+  the rule in one merge (r0 to r5, merged 2026-12-25), then the path behind a
+  setting (t1 to t10), then one judged comparison (c1). Its coverage memory is held in chunks
   (design/037, approved, D-174), built in the CPU model before t2.
 - [ ] Shapeland draws with Spinext (design/038, approved, D-176): s1 to s3,
   after the gradients merge.
