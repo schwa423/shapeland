@@ -561,7 +561,7 @@ item when he has gone over it. He may undo any of them.
   turned shapes of more than 4,096 pieces are first counted by the CPU as well.
 - [ ] **The coverage rule's third timing compared the wrong pair** (2026-12-25): the
   older build lacked loop skipping. Mine; repeated with the right pair.
-- [ ] **When the coverage memory is full, wait once before refusing** (2026-12-25,
+- [x] (D-183) **When the coverage memory is full, wait once before refusing** (2026-12-25,
   `spinext-pt4`): design/037 lets a batch of shapes be refused while the GPU still works
   on earlier ones, so the same scene could pass or fail by timing. Ruled: wait for the
   GPU once, and only where that can make room; otherwise the answer is the same error.
@@ -577,7 +577,7 @@ item when he has gone over it. He may undo any of them.
   anything is drawn (about 500 million steps; the whole Tiger as one shape over the
   largest allowed box is 38 million). The CPU renderers do draw such a shape. The figure
   is an estimate and has not been timed.
-- [ ] **Per-tile's start costs more.** All kernels, with and without images, for all three tile
+- [x] (D-183) **Per-tile's start costs more.** All kernels, with and without images, for all three tile
   sizes, are compiled when the renderer is made, as design/024 asks (no hitch at the first
   image): about 0.6 s when macOS has nothing cached, a few ms after (rough, not a quiet run;
   not measured whether the cache holds for a new process).

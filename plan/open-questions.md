@@ -1304,3 +1304,10 @@ section.
   Studied (`research/spinext-metal4.md`): keep our queue, add one Metal 4 queue that only
   maps; memory goes back by the heap we map from, not by the page. Its probe (p1 to p8)
   runs after per-tile's comparison; its five questions are for Josh then.
+- **OQ-114** A shorter start for per-tile (Josh, 2026-12-25): compile piece by piece, or
+  save compiled kernels to disk (Metal: `MTLBinaryArchive`, macOS 11; Vulkan: a pipeline
+  cache). First measure whether macOS keeps them for a new process.
+- **OQ-115** Upper bounds under memory pressure (Josh, 2026-12-25): a batch reserves the
+  most it could need (about 7 times the real size for Tiger), so near the limit a batch
+  that would fit is refused or waits. Ways: tighter bounds, smaller batches, or a counting
+  pass first and the room taken once the count is known.

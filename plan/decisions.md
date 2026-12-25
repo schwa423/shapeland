@@ -2552,3 +2552,11 @@ page is looked into (OQ-113), and with it Metal 4's queue (`research/spinext-met
 not before per-tile's comparison. A single shape estimated at more than about 1 s of GPU
 time is refused before anything is drawn, one more of the "absurd refusals"; the figure is
 timed before per-tile merges.
+
+## D-183 — Per-tile waits once when its pool is full, and compiles everything at the start (2026-12-25)
+
+A batch of shapes that does not fit waits once for the coverage batches already handed to
+the GPU, since the real sizes then replace their upper bounds, and only where that could
+make room; after it the answer is an error with nothing changed. All of per-tile's kernels
+are compiled when the renderer is made, until the start is measured in a new process.
+Later, if needed: OQ-114, OQ-115.
