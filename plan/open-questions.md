@@ -1351,3 +1351,9 @@ section.
   buffer never is. That concerns the render target and large kept images most, and phones more
   than this Mac. By Arm's guide compression on Mali is lost where compute writes an image, so
   there it would also ask for the pass to be a render pass.
+  **The window image (Josh):** the copy into it is a render pass, which leaves the driver free
+  to compress it, and the display reads it at each refresh. `composite` drawing straight into
+  it saves the copy but writes from compute, which may cost that compression; so the option of
+  design/039's section 8 may gain nothing. The probe times both; GPU time does not show what
+  the display reads, so it also needs a figure for bandwidth or power, or says that it is
+  missing.

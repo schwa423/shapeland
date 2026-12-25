@@ -190,3 +190,7 @@ Goal: make "near-optimal" quantitative.
 - [ ] design/028 step o3, once a real producer exists: record how long a producer waits for
   the CPU's signal after the GPU is done (D-190).
 - [ ] Shared levels on against off once more under D-166, in a long quiet run (18 min).
+- [ ] After per-tile's comparison: the probe of images against buffers (D-192, OQ-120), before
+  anything is built that draws straight into the window image.
+- [ ] Vulkan and phones: choose image or buffer for the render target, a blur's steps and kept
+  images from timings on the device, compression included (OQ-120).

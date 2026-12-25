@@ -2632,3 +2632,10 @@ Josh approved both (`spinext/reports/test-reference.md`), about 11 of 36 minutes
   changed since it last passed on this machine.
 - `spinext-timing`'s tests run once, with the features; the few that only the default build has
   run there. Given up: seeing a fault that shows only without the features.
+
+## D-192 — A probe of images against buffers, after per-tile's comparison (2026-12-25)
+
+Approved as a throwaway, nothing merged (OQ-120): a blur with its in-between steps in buffers
+and in textures; a render target in a compressed texture; the window image by the copy and
+drawn straight into. The question stays a topic of its own for the Vulkan and phone versions,
+where bandwidth is scarcer and compute writes lose compression on Mali.
