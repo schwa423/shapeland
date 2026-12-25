@@ -581,3 +581,7 @@ item when he has gone over it. He may undo any of them.
   sizes, are compiled when the renderer is made, as design/024 asks (no hitch at the first
   image): about 0.6 s when macOS has nothing cached, a few ms after (rough, not a quiet run;
   not measured whether the cache holds for a new process).
+- [ ] **Metal 4's queue and memory by the page** (`research/spinext-metal4.md`,
+  2026-12-25): five questions with picks (no full switch of queues; copying stays as the
+  fallback; one probe row that times the new queue; OQ-110 on the old queue; a table of
+  what each step reads and writes). Wait until after per-tile's comparison.

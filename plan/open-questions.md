@@ -1301,3 +1301,6 @@ section.
   made on Metal 4's queue is ordered against our queue, whether an ordinary command buffer
   may use such a buffer, and which phones have Vulkan's counterpart. A probe, after the
   joined per-tile build is tested.
+  Studied (`research/spinext-metal4.md`): keep our queue, add one Metal 4 queue that only
+  maps; memory goes back by the heap we map from, not by the page. Its probe (p1 to p8)
+  runs after per-tile's comparison; its five questions are for Josh then.
