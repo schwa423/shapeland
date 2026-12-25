@@ -331,6 +331,8 @@ item when he has gone over it. He may undo any of them.
   takes 43 to 44, in three runs out of three (ratios 0.593, 0.578, 0.591), but
   the GPU's clock probe moved each time, so our rule never judged it. The other
   gains are each judged in at least one run (`spinext/reports/shared-levels.md`).
+  **Merged 2026-12-25** by D-148 item 4: the automatic form (`sl-merged-2`) has no
+  row slower than the form as built; Paris 1280 x 800 now takes 39 ms there.
 - [ ] **A test helper's key** (2026-12-24, branch `spinext-sl`, design/032): in
   the new test `two_entries_in_one_frame` one hand-made request used the same
   key as the helper's next one, so it now uses 1000. No check changed.

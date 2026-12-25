@@ -15,8 +15,8 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 
 | Branch | What it is | Status | What happens next |
 |---|---|---|---|
-| `spinext-sl` | Straight-edged paths shared across zoom levels: as built (design/027), then automatic (design/032) | waiting | Built and tested; the automatic form is timed against the one as built in the next quiet run (D-121, D-138), then Josh decides |
-| `spinext-sl-asked` | design/027 as first built, on today's `spinext`: the yardstick for design/032 | active experiment | Never: goes when `spinext-sl` is judged |
+| `spinext-sl` | Straight-edged paths shared across zoom levels, found by the renderer itself (design/027, 032) | merged | Merged 2026-12-25 (D-148): timed no slower than the form as built, full check passed on the joined tree. Can be removed |
+| `spinext-sl-asked` | design/027 as first built, on today's `spinext`: the yardstick for design/032 | done | `spinext-sl` is judged and merged: can be removed |
 | `spinext-pt0` | Per-tile rendering, panning and zooming (design/023) | experiment | Trimmed and timed: faster on all 12 zoom rows or level (`spinext/reports/per-tile-zoom-trimmed.md`). A memory count, a repeat of one row and a pan timing come before Josh decides |
 | `spinext-vk` | Whether independent GPU steps run faster side by side, on Metal (design/026, m1) | experiment | Measured and reported; the rest of the port waits for the per-tile decision (D-128) |
 | `probe-pad` | What one more dispatch costs in a real frame | throwaway measurement, never merged | `spinext/steps/pad.md` |
@@ -46,7 +46,7 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-cost2` | Reports of what effects cost (design/035, c2) | merged 2026-12-24 | Remove with its worktree |
 | `spinext-pt1` | The new coverage rule on the CPU renderers | waiting | decided (D-151, D-156): the source for `spinext-rule`, not merged itself |
 | `spinext-n4` | Skipping empty rows when drawing | parked | Two GPU failures stopped it; taken up again only if the GPU hang investigation clears it. Both patches are kept, not applied |
-| `spinext-h3` | Flattening curves on extra CPU threads (design/018, h3) | parked | Dropped (D-125): zoom hitches about 10% shorter, steady zooming 3 to 5% slower. The branch stays until the timing of `spinext-sl` is in |
+| `spinext-h3` | Flattening curves on extra CPU threads (design/018, h3) | parked | Dropped (D-125): zoom hitches about 10% shorter, steady zooming 3 to 5% slower. The timing it was kept for is in: can be removed |
 | `spinext-e1` | Probes for blur and soft shadows (design/022, e1 and e2) | kept as a record | Nothing; results are in the design and its notes |
 | `spinext-i0` | Probe for reading images on the GPU (design/024, i0) | kept as a record | Nothing; results are in the design's notes |
 | `probe-d2` | Per-tile coverage probe of 2026-12-21 | kept as a record | Holds uncommitted probe code; look before removing |
