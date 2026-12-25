@@ -32,7 +32,7 @@ proposed.**
 |---|---|
 | Q1. Several buffers from the start | yes; one buffer if t3's figure fails |
 | Q2. Chunk size | 64 KB |
-| Q3. Stock | by the bound only; part B waits until memory asks |
+| Q3. Stock (answered) | by the bound, plus a spare set at creation; by need refused until part B |
 | Q4. When | before t2, as a follow-up to the CPU model |
 
 ## Terms
@@ -52,13 +52,12 @@ proposed.**
 
 A chain already packs its blocks at base + rank; only base and end come from the
 CPU [R, model `per_tile/raster.rs`]. What remains is the reserved range, with its
-holes, compaction and copy at growth. t2 waits for the rule's merge: nothing built
-is lost.
+holes, compaction and copy at growth. t2 waits for the rule's merge.
 
 ## Goals / Non-goals
 
-Goals: part A, ready to build; what each step changes; the figures that judge it.
-Non-goals: a tighter bound; fewer bytes (OQ-84); building part B.
+Goals: part A, ready to build, and the figures that judge it. Non-goals: a
+tighter bound; fewer bytes (OQ-84); building part B.
 
 ## Design
 
@@ -99,6 +98,11 @@ pages       [ 0 ][ 1 ] ... at most 8, each at most 128 MiB;  words: a buffer apa
    `next` when the chain runs ≤ high, and high + bound ≤ the stock's end, which
    is the chain's limit.** If the stock is short the CPU polls, then appends free
    chunks, then grows. What a chain does not use stays stocked.
+   **The spare** is one setting, given when the renderer is made: bytes, rounded
+   up to chunks, kept free beyond the bound. Bytes, since a memory budget is
+   stated in them and they outlive a change of chunk size. The default, 0, covers the bound: no frame runs short. More means fewer growths
+   in mid-scene, for that much memory; a phone sets 0. The setting's other side,
+   stock by need, is refused at creation until part B exists.
 6. **When a chunk is free again.** A holding lists (first, count) for each chain
    that made it, once read; a chunk counts the holdings with blocks in it. It
    goes to the free list, once, when its count is 0 and `low` is past its last
@@ -134,10 +138,9 @@ pages       [ 0 ][ 1 ] ... at most 8, each at most 128 MiB;  words: a buffer apa
     reserve two bounds either way [I]; the sort-based pool with two in flight is
     not known. The four prepared rows have no figure.
 11. **The CPU model** (branch `spinext-pt-model`) [R, counted]: `pool.rs` (228
-    lines, 83 of tests) keeps ranges for words and gains chunks; 43 to 60 lines in
-    six other files name ranges, moves or pages; the pool section of
-    `per_tile_from_design.rs` is 209 lines. About 500 lines rewritten of 4,000,
-    and 150 for a queue that runs late, without which no totals are ever unread [I].
+    lines, 83 of tests) keeps ranges for words and gains chunks; 43 to 60 lines
+    in six other files; 209 lines of pool tests. About 500 lines rewritten of
+    4,000, and 150 for a queue that runs late [I].
 12. **Counters.** Added: chunks stocked, blocks held in chunks, pages.
     `FrameParams.blocks` goes.
 13. **Tests that pin places** compare through the word: each slot's kind and the
@@ -147,24 +150,23 @@ pages       [ 0 ][ 1 ] ... at most 8, each at most 128 MiB;  words: a buffer apa
     `per_tile_model_equals_cpu.rs`. New: the counter started 1,000 blocks below
     2^32; two frames in flight; a release before the read; a chunk shared by
     chains released apart; I12; a chain past its limit writes nothing and reports
-    its need (by a hook).
+    its need (by a hook); with a spare, the stock past `high` holds bound plus
+    spare after each chain while the pool can grow, and stock by need is refused.
 
-A model of items 3 to 7 (holdings of one to three chains, releases and reads at
-any moment, the counter starting below 2^32) ran 300 random histories of 400
-frames, 479,958 chains: no short chain, no block handed out twice. Four other
-readings (one count; `high` in item 6; a chunk listed at each 0; a plain
-`n < limit`) each failed in all 300 [C].
+A model of items 3 to 7 ran 300 random histories of 400 frames with no short
+chain and no block handed out twice; four other readings of the text each failed
+in all 300 [C].
 
 ### Part B, not proposed
 
 Stock by need: the bound times the highest use-to-bound ratio read, times 1.25.
 Tiger 2048 crossing falls to 31 MB, or 85 with the views in the other order and
 one redo; 7 of 1,102 logged frames run short [M]. The owner's policy: drop the
-frame and redo it with the exact need (the study, section 3). The blend is a
-direct dispatch [R, model `blend.rs`], so B would give it indirect arguments or a
-test of one word to skip it. **A holds ready, and nothing more:** `ERR_SHORT`
-apart from a wrong bound; a short chain writes no block and reports its whole
-need; a chain's inputs outlive the read of its totals.
+frame and redo it (the study, section 3). The blend is a direct dispatch [R,
+model `blend.rs`]; B would give it indirect arguments or a test of one word.
+**A holds ready, and nothing more:** `ERR_SHORT` apart from a wrong bound; a
+short chain writes no block and reports its whole need; a chain's inputs outlive
+the read of its totals.
 
 ### What decides it
 
@@ -183,16 +185,16 @@ Another agent writes each step's tests first (D-19), t1c's included.
 
 | Step | Loses | Gains | Lines [I] |
 |---|---|---|---|
-| t1c (new, on `spinext-pt-model`, before its merge) | block ranges and their moves | items 3 to 9; a late queue for tests | 650 |
+| t1c (new, on `spinext-pt-model`, before its merge) | block ranges and their moves | items 3 to 9, the spare; a late queue for tests | 650 |
 | t2 | base and end in a chain's parameters | `next`, the ring, `ERR_SHORT`, a totals word, the page chosen in `cover` (one a group); its timing | +80 |
 | t3 | | the page chosen in the blend; a hook to force pages; its timing | +60 |
-| t4 | growth by copy and compaction for blocks; "the replay gives the computed capacities" | free list, pages, a page enlarged, I12, the reset; "the replayed capacity, page rule included" | −100 |
+| t4 | growth by copy and compaction for blocks; "the replay gives the computed capacities" | free list, pages, a page enlarged, I12, the reset, the spare as an argument at creation; "the replayed capacity, page rule included" | −100 |
 | t5 | "all twelve rows within 0.02 of computed" | the eight placed rows not above the waited column by more than 0.02 | 0 |
 | t6 | | the page chosen in `resolve`; a split shape's holding of several chains | +30 |
 | t8 | | chunks shared by chains released apart; a paced row with two frames in flight | +120 |
 | t9, t10, c1 | the row "old and new pool together" | item 10's capacities: Tiger 2048 crossing up to 1.32 waited for, 1.54 paced | 0 |
 
-t7 does not change. design/034's recovery row reads "its holdings, and its bound
+design/034's recovery row reads "its holdings, and its bound
 leaves `high`".
 
 ## Portability notes
@@ -206,21 +208,19 @@ leaves `high`".
   nothing contends; chain k+1 must see chain k's sum, which on Vulkan needs a
   barrier. A switch over constant bindings always works; the number of pages
   compiled in (1, 2, 4, 8) lets a one-page pool pay nothing [I].
-- **Metal** gives buffer atomics the relaxed order only: `metal_atomic`, in the
-  system's runtime compiler, refuses any other [R].
+- **Metal** gives buffer atomics the relaxed order only [R, `metal_atomic` in the
+  system's runtime compiler].
 
 ## Testing plan
 
-Item 13; mutations on the CPU model only. The model's replay of the logged
-requests must give item 10's two columns.
+Item 13; mutations on the CPU model only; its replay of the logged requests must
+give item 10's two columns.
 
 ## Alternatives considered
 
 - **Ranges with the end returned; one counter in a range:** holes, waits in
-  mid-frame, copies of up to 3.4 GB over the logged frames [M].
-- **Joining eight pages:** passes 128 MiB; stocked ring entries would name pages
-  that are gone. **A chunk a shape:** 3,263 MB lost on Paris [M]. **A claim a
-  tile or a group:** up to 283,175 contended atomics a frame.
+  mid-frame, copies of up to 3.4 GB [M]. **Joining eight pages:** passes 128 MiB.
+  **A chunk a shape:** 3,263 MB lost on Paris [M].
 
 ## Questions for the owner
 
@@ -233,9 +233,8 @@ is refused. (b) One buffer on Metal, pages at a port: 4 GiB; growth copies up to
 **Q2. Chunk size.** (a) 64 KB (pick). (b) 16 KB: a kept block holds a quarter as
 much; the ring is four times as long. (c) 256 KB: the reverse. Not measured.
 
-**Q3. Stock.** (a) By the bound; part B only when a row asks (pick): no frame runs
-short; Tiger 2048 crossing stays an exception at 1.30, 1.52 with two frames in
-flight. (b) By need now: 0.45 on that row; the redo and the accounting first.
+**Q3. Stock: answered.** By the bound, with the spare of item 5 a setting at
+creation; stock by need is that setting's refused side until part B.
 
 **Q4. When.** (a) Before t2 (pick): one step on the model; t2 to t4 are built
 once. (b) After the comparison: it judges ranges, and t2 to t4 are built twice.
