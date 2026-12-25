@@ -172,11 +172,8 @@ impl Flats<'_> {
     /// id, or every flat taken. Turning the setting off and on frees the
     /// shared flats only. Panics in a frame without [`Layer::begin_frame`].
     // Inline, since it is not generic: otherwise it is compiled in this
-    // crate alone, and every placed miss of a caller elsewhere (each path
-    // of a zoom) pays for one more call, which saves and restores the
-    // registers the flattening of a path not held needs. The generic
-    // requests below are compiled in the caller's crate, where the
-    // compiler can already inline them.
+    // crate alone, a call its caller elsewhere cannot do without. See
+    // `request_flat_checked`.
     #[inline]
     pub fn request_path(
         &mut self,
@@ -220,14 +217,31 @@ impl Flats<'_> {
     /// held once for every level, under [`Flats::request_path`]'s contract
     /// on ids. [`CheckedFlat::flatten`] marks one; [`CheckedFlat::new`]
     /// never does. The figures returned carry the frame's level always.
+    // Only the hit is here, small enough to inline: every placed miss of a
+    // zoom is one. With the miss in the same function the compiler keeps
+    // it a call, which saves and restores, for each path, the registers
+    // that only the flattening of a path not held needs.
+    #[inline]
     pub fn request_flat_checked<E: From<Error>>(
         &mut self,
         path: u64,
         make: impl FnOnce(f64) -> Result<CheckedFlat, E>,
     ) -> Result<(FlatRef, FlatFigures), E> {
-        if let Some(found) = self.find(path) {
-            return Ok(found);
+        match self.find(path) {
+            Some(found) => Ok(found),
+            None => self.make_flat(path, make),
         }
+    }
+
+    /// The miss of [`Flats::request_flat_checked`]: `make`'s witness, if it
+    /// may be held, as the frame's next pending upload. Never inlined, so
+    /// that the hit stays small.
+    #[inline(never)]
+    fn make_flat<E: From<Error>>(
+        &mut self,
+        path: u64,
+        make: impl FnOnce(f64) -> Result<CheckedFlat, E>,
+    ) -> Result<(FlatRef, FlatFigures), E> {
         let level = self.level();
         let checked = make(level)?;
         let any_level = self.sharing && checked.every_level();
