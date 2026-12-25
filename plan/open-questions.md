@@ -1249,7 +1249,12 @@ section.
   in one form of G. For Josh, with the design.
 - **OQ-106 — Chunks held by shapes of mixed age (per-tile).** Raised by
   design/037 (draft): while typing or scrolling, a chunk stays taken as long as
-  one shape in it lives. How much stays half used is not known.
+  one shape in it lives. Counted: with chunks freed shape by shape (D-173), 39 to
+  49 MB stay held after Paris's pans, about 1 on the Tiger. Josh's idea for the
+  rest: move live blocks out of nearly empty chunks a little at a time while idle
+  (perhaps for imported pictures too). To settle: what counts as idle, what the
+  extra GPU work costs a phone's battery, and whether to copy the blocks or make
+  the shapes again.
 - **OQ-107 — Coverage memory by need (per-tile).** design/037's part B
   (draft): stock what recent frames used; on a miss drop the frame, redo it
   with the exact need, and name the client (Josh, OQ-83). Built only if a

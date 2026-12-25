@@ -2450,3 +2450,13 @@ Josh, on the draft design/038, which is not approved yet:
 - **Wanted as an option after that:** Spinext drawing straight into the window's
   image, for scenes such as games where most of the picture changes each frame.
   Nothing is known of what that image held, so such a frame draws everything.
+
+## D-173 — Coverage chunks: when, and what frees one (2026-12-24)
+
+Josh, on the draft design/037, which is not approved yet:
+
+- **Q4 (a):** built before per-tile's first GPU step.
+- **Q5 (a):** a chunk is free once every shape in it is gone.
+- **In addition, later:** move the live blocks out of nearly empty chunks a little
+  at a time while the renderer is idle. The same principle could serve imported
+  pictures. It adds to (a) and does not replace it (OQ-106).

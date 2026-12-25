@@ -151,7 +151,8 @@ pages       [ 0 ][ 1 ] ... at most 8, each at most 128 MiB;  words: a buffer apa
    unread totals, and sets `next` to 0.
 9. **Mixed ages.** One live block still holds its chunk: at worst an hour of
    such typing fills the pool [C]. The repair, later: where blocks held pass
-   twice the use and 16 MiB, the emptiest chunks' rasters are made again (OQ-106).
+   twice the use and 16 MiB, the emptiest chunks' rasters are made again, or
+   their blocks moved, a little at a time while idle (OQ-106).
 10. **Memory** [M, T]. Need, waited for: use(n−1) + bound(n), and both views'
     words. Two in flight: bound(n) + bound(n+1), the frame before being read and
     released by then; if it is not, its use is added (13 to 529 MB). Capacity is
@@ -244,10 +245,10 @@ rows; 16 KB would save 14 to 24 MB on Paris's pans for four times the ring.
 
 **Q3. Stock: answered.** By the bound, with item 5's spare.
 
-**Q4. When.** (a) The model's merge before t2 (pick): t2 to t4 are built once.
+**Q4. When: answered (a).** (a) The model's merge before t2 (pick): t2 to t4 are built once.
 (b) After the comparison: it judges ranges, and t2 to t4 are built twice.
 
-**Q5. What a chunk waits for.** Pans remake the shapes on the guard rectangle's
+**Q5. What a chunk waits for: answered (a).** Pans remake the shapes on the guard rectangle's
 edge and leave survivors in old chains [C, `spinext/reports/chunk-sizes.md`].
 (a) Every shape in it (pick): 39 to 49 MB dead after Paris's pans, about 1 on the
 Tiger; item 6's read-back, and at most 0.2 ms a frame of CPU [T]. (b) Every chain, with chains of their own
