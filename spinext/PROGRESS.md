@@ -1401,3 +1401,4 @@ them are in the log below (search for "S2").
 - 2026-12-24 21:46 PST: p6's review fixes are in (`spinext-paint-core`, 45ac3cbe; 453 passed): a turning gradient keeps its strip length. The last stop's colour for a gradient without extent waits as a patch for Josh's answer.
 - 2026-12-24 21:51 PST: chunks model has the new growth rule and one release pass a frame (`spinext-chunks`, 06d0e7cf); waits for design/037's approval.
 - 2026-12-24 21:58 PST: **design/037 approved** (D-174); design/029 amended, its colour change on `spinext-paint-core` (528 passed); design/038's first six picks answered (D-172, D-175); tests for per-tile's first GPU step being written on `spinext-pt2`.
+- 2026-12-24 21:59 PST: **the new coverage rule passed its full check joined with today's `spinext`** (958, 887, 1,926, 845 tests; 0 failed). Left before Josh's word: its judged time, tonight.
