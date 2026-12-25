@@ -141,38 +141,42 @@ fn drain(r: &mut MetalRenderer) {
     r.wait_until(last);
 }
 
-/// Asking for a frame's cost makes the passes and the waits that not asking
-/// makes. The first scene is there for what a renderer makes once.
+/// Asking for a frame's cost makes the passes, the command encoders and the
+/// waits that not asking makes. Two renderers draw the same four scenes, one
+/// after the other, and one is asked every time.
+///
+/// The scenes are compared by their place and not with each other: a renderer
+/// makes some things once, and one encoder more in every other scene, by what
+/// the scenes before it left in its pools, asked or not.
 ///
 /// Catches: a command buffer waited for to be timed; a pass, or a command
 /// encoder, that only frames asked for have.
 #[test]
 fn asking_makes_no_pass_and_no_wait() {
-    let Some((mut r, mut passes)) = metal("asking_makes_no_pass_and_no_wait") else {
+    let used = |is_asked: bool| {
+        let (mut r, mut passes) = metal("asking_makes_no_pass_and_no_wait")?;
+        let scenes = (0..4).map(|frame| {
+            let mut scene = Scene::new(&mut passes.on(&mut r));
+            // So that no frame waits for the one before.
+            drain(&mut r);
+            let start = tally();
+            if is_asked {
+                passes.start_frame(frame);
+            }
+            let step = scene.step(&mut passes.on(&mut r));
+            assert_eq!(passes.end_frame(step.work).is_some(), is_asked);
+            let _ = passes.take_costs().unwrap();
+            let used = tally().since(start);
+            scene.close(&mut passes.on(&mut r));
+            (step.log, used.encoders, used.waits)
+        });
+        Some(scenes.collect::<Vec<_>>())
+    };
+    let Some(unasked) = used(false) else {
         return;
     };
-    let mut seen = Vec::new();
-    for is_asked in [false, false, true] {
-        let mut scene = Scene::new(&mut passes.on(&mut r));
-        // So that no frame waits for the one before.
-        drain(&mut r);
-        let start = tally();
-        if is_asked {
-            passes.start_frame(1);
-        }
-        let step = scene.step(&mut passes.on(&mut r));
-        assert_eq!(passes.end_frame(step.work).is_some(), is_asked);
-        let _ = passes.take_costs().unwrap();
-        let used = tally().since(start);
-        let log = spinext_effects::PassLog {
-            // Kept from the one before.
-            scratch_bytes: 0,
-            ..step.log
-        };
-        seen.push((log, used.encoders, used.waits));
-        scene.close(&mut passes.on(&mut r));
-    }
-    assert_eq!(seen[1], seen[2]);
+    assert!(unasked.iter().all(|(log, ..)| log.passes() > 0));
+    assert_eq!(used(true), Some(unasked));
 }
 
 /// All shadows of a call have one time, for the kind. A blur that nobody
