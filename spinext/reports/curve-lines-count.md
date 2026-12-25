@@ -77,3 +77,35 @@ a new formula, at twice the error.)
   curves.
 - The meadow counts each shape once a level, not by how often it is drawn.
 - Predicted beforehand: Tiger c 30%, d 20%; meadow c 15%; Paris and text right.
+
+## Second round: P and G (fl2)
+
+Lines removed, Tiger at home; time a level, best of several on a busy machine:
+
+| | a | c | P | G |
+|-|-|-|-|-|
+| fills, stored lines | 0 | 55% | 42% | 52% |
+| fills, points of all curves | 0.14 ms | 1.11 | 1.04 | 1.70 |
+| strokes at 4 / 16 / 64 px a unit, against kurbo's edges | | | 37 / 42 / 46% | 49 / 53 / 55% |
+| strokes, whole set at 4 px (kurbo 1.27 ms) | | | 0.47 ms | 0.64 |
+
+Paris, P and G: 0.3%, 0.6%; text 3%, 3%; meadow 8%, 13%. The verdict for fills
+stands. Corpus strokes: G 25 to 27%, P 10 to 20%. Neither P nor G
+exceeds the tolerance.
+
+**By the rule G leaves, by 0.2 points:** 52.0 against P's 42.2 on the Tiger's
+fills. Searching each step to the end gives 10.6, at about twice the trials;
+zoomed in, the lead shrinks to 6. P is the rule's choice.
+
+**I would still take G into the stroker.** The rule was set on fills. On strokes
+P draws 20 to 24% more edges on the Tiger for a quarter to an eighth less time.
+P's strength, points known by number, is for a GPU. And P is fragile there: control
+legs of nearly no length first gave it millions of edges, and still cost it 10 ms
+on the corpus.
+
+**The stroke's bound needed four parts** (`stroke_split/split.rs`). The last
+explains the slivers the probe left: where the half width is about the radius of
+curvature, the inner edge runs forth and back within a step.
+
+**Open:** it is a sketch, not a proof. With G searched to the end, one corpus
+stroke was 2.7 tolerances off.

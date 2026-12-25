@@ -1240,6 +1240,13 @@ section.
   at a level's tolerance, no curve fit; a width-free part kept per path; six
   questions for Josh, none answered. Probe P1 (edges, time, error against
   kurbo) comes before a design.
+  Counted since (`spinext/reports/curve-lines-count.md`, second round): two ways
+  of uneven steps that never passed the tolerance on our sets. By the rule set
+  beforehand the pieces of equal steps (P) stay, and the longest safe step (G)
+  misses by 0.2 points; the agent that counted would still take G on a CPU: 17 to
+  19% fewer stroke edges, about a third more time, and P is fragile on tiny
+  control legs. The bound for strokes is a sketch and one corpus stroke broke it
+  in one form of G. For Josh, with the design.
 - **OQ-106 — Chunks held by shapes of mixed age (per-tile).** Raised by
   design/037 (draft): while typing or scrolling, a chunk stays taken as long as
   one shape in it lives. How much stays half used is not known.
