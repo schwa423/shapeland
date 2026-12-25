@@ -578,3 +578,7 @@ item when he has gone over it. He may undo any of them.
   anything is drawn (about 500 million steps; the whole Tiger as one shape over the
   largest allowed box is 38 million). The CPU renderers do draw such a shape. The figure
   is an estimate and has not been timed.
+- [ ] **Per-tile's start costs more.** All kernels, with and without images, for all three tile
+  sizes, are compiled when the renderer is made, as design/024 asks (no hitch at the first
+  image): about 0.6 s when macOS has nothing cached, a few ms after (rough, not a quiet run;
+  not measured whether the cache holds for a new process).
