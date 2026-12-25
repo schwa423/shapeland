@@ -2484,3 +2484,7 @@ Josh, on the draft design/038 (not approved yet):
   failed GPU and an error for a scene the renderer refuses. The list of items is
   still sent whole, damage stays rectangles.
 - **Q4 (a):** an owner above the renderers issues the names.
+- **Q5:** the renderer is chosen by a setting when Shapeland starts; a second one
+  may draw the same scene off screen. Spinext against `cpu` is byte for byte;
+  against Vello a histogram is measured first, then Josh sets the limits.
+- **Q6:** a shape past the coordinate limits is cut to about the surface's size.
