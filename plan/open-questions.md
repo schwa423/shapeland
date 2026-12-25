@@ -1086,7 +1086,9 @@ section.
   from 1.71 to about 0.52 of today's (approximate: requests scaled evenly).
   The price is not known: the outline must be walked on the CPU at its place
   on screen, or counted on the GPU and read back.
-
+  Josh (2026-12-24): why not hand out an index at once and let the GPU store
+  under it where the bytes went? Then no size is needed when the memory is
+  reserved. Studied in `spinext/steps/ra1.md`.
 - **OQ-84 — Coverage in fewer bytes (per-tile).** Raised by D-140, studied in
   `research/spinext-coverage-storage-findings.md`: keep only the 4 x 4 cells
   of a tile that an edge can touch. Exact, perhaps a quarter to half fewer
