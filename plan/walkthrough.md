@@ -489,4 +489,10 @@ item when he has gone over it. He may undo any of them.
   to 0.1 ms on Paris frames of 20 to 75 ms, in the work for early batches. No
   whole frame is confirmed slower, so it passes design/030's rule and goes into
   tonight's combined check. Not looked into.
-
+- [ ] **Stroke corners beside curves: the count is in** (2026-12-24). On the
+  corpus (2,566 stroked paths) and the Tiger (52), ours loses area to kurbo on
+  no path; kurbo loses to ours on one Tiger path. Losses exist only in built
+  cases, about 1 in 1,000 random paths full of very tight curves. Falling back
+  to kurbo at tight curves would give up 80 of the Tiger's 155 mended corners
+  and gain nothing on this art. Pick now: keep the step with no fallback, write
+  the limit down, and leave tight curves to our own stroker (OQ-105).
