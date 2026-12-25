@@ -130,7 +130,7 @@ to 4.1 levels at worst; the smallest margin below is 17.
   every corpus file draws, (1,1) to (198,198): 255 against an exact 191. The
   old rule gives the same bytes there. So D-153's condition, read pixel by
   pixel, holds on all 75 pixels of the curve and fails on those four;
-  read by sums it holds. He accepted it (D-162).
+  read by sums it holds. The owner accepted it (D-162).
 - Over all 2,350 partly covered pixels of `M-A-trimmed.svg` the mean error
   is 1.22 levels, 1.31 under the old rule, 5.17 for resvg.
 - `M-C.svg` and `invalid-transform.svg` pass at exactly the limit, 80 of 80.
