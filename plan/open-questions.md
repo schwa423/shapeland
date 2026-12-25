@@ -897,6 +897,8 @@ section.
   7, D-156).**
 - **OQ-56 — A coverage pool in pages under a 128 MiB binding:** page
   size, how the blend selects a binding, what it costs.
+  **Resolved (2026-12-24, D-174):** design/037 keeps coverage in chunks of 64 KB in
+  up to eight buffers of at most 128 MiB each.
 - **OQ-57 — Slots when a frame issues several renders:** design/024
   section 2 proposes one slot a frame, as design/025.
   Status: **Resolved** by design/025 (approved, D-122); the renderer's
@@ -1098,6 +1100,8 @@ section.
   stored place is a chunk number and an offset in it. Worst case in bytes:
   Paris at 2048 reserves about 441 MB and uses about 133 MB. The same table
   of chunks might answer OQ-56.
+  **Resolved in part (2026-12-24, D-174):** design/037. The bound itself stays; what
+  it costs is only spare chunks. The rest is OQ-107.
   When the chunks run out in the middle of a frame (Josh): drop the frame and
   do it again with a larger allowance, so that it shows only as a hitch, which
   the app and the system should have avoided; ideally the accounting names the

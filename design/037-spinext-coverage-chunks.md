@@ -1,5 +1,5 @@
 # 037 — Spinext: per-tile's coverage memory in chunks
-Status: Draft
+Status: Approved (2026-12-24, D-174), each question as its option (a)
 Answers: OQ-56; OQ-83 in part. Amends design/034: section 4 ("Memory"), "Kept for a
 port", section 5's recovery row, and steps t2 to t6, t8 to t10 and c1 as "Steps"
 says; design/014 gains one invariant. Basis:

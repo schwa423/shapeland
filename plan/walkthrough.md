@@ -512,18 +512,18 @@ item when he has gone over it. He may undo any of them.
   against itself with only this step taken out. Fixed before the run: at least 8 of
   those 10 rows higher in `frame_cpu` with the step, by a median above 0.05 ms,
   means drop. It stays in meanwhile.
-- [ ] **A figure in design/029 is not general** (2026-12-24, found by a test
+- [x] **A figure in design/029 is not general** (2026-12-24, found by a test
   author): nine uneven stops with a gap of 0.0012 were said to be within 1.1 levels
   at 2,000 px. That holds for some sets; right beside such a gap a correct ramp can
   be 7 to 13 levels off, on one to three pixels. The tests hold what is true in
   general: 1.06 levels everywhere else. The approved text is not edited.
   The review agrees: with random colours all 25 sets passed 1.1. Asked: correct
-  the design's figure to what the test holds.
-- [ ] **A squashed radial gradient jumps in colour** (2026-12-24, review of p6):
+  the design's figure to what the test holds. Done (D-174).
+- [x] **A squashed radial gradient jumps in colour** (2026-12-24, review of p6):
   when an ellipse gets thinner than half a pixel, design/029 says to paint its
   middle colour; just before, the picture shows its last stop, so a disc squashed
   through zero flashes. Asked: paint the last stop instead, as Vello does. Amends
-  the approved design's section 5 and two tests.
+  the approved design's section 5 and two tests. Done (D-174).
 - [ ] **Failure recovery and the new coverage rule joined** (2026-12-24, branch
   `spinext-rule`): the rule added counts that the GPU reports late; a recovery did
   not know them and the next frame would have crashed on old ones. Now it forgets

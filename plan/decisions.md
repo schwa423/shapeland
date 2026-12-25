@@ -2460,3 +2460,27 @@ Josh, on the draft design/037, which is not approved yet:
 - **In addition, later:** move the live blocks out of nearly empty chunks a little
   at a time while the renderer is idle. The same principle could serve imported
   pictures. It adds to (a) and does not replace it (OQ-106).
+
+## D-174 — design/037 approved; design/029 amended in two places (2026-12-24)
+
+- **design/037** (per-tile's coverage memory in chunks) is approved by Josh with
+  each question as its option (a), D-173's included: growth by exactly what is
+  missing while a new page can be made, then in sixteenths of the pool; Tiger's
+  crossing at 2048 may take 1.31 of today's memory waited for and 1.53 with two
+  frames in flight, each with 0.02 (D-140 allowed 1.71); at most 1 GiB; one buffer
+  if several slow the drawing past the design's stop. Not covered: stock by need
+  with a dropped frame (OQ-107), moving blocks while idle (OQ-106).
+- **design/029, section 3:** the figure for uneven stops was true of some colours
+  only; the text now states the bound the tests hold.
+- **design/029, section 5:** a gradient that has no map shows its last stop's
+  colour, not the middle one, so a disc squashed through nothing does not flash.
+  Two tests change with it.
+
+## D-175 — Shapeland names shapes; two errors reach the caller (2026-12-24)
+
+Josh, on the draft design/038 (not approved yet):
+
+- **Q3:** what the interface gains is a lasting name for a shape, an error for a
+  failed GPU and an error for a scene the renderer refuses. The list of items is
+  still sent whole, damage stays rectangles.
+- **Q4 (a):** an owner above the renderers issues the names.

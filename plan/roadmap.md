@@ -84,7 +84,8 @@ detail):
   count and emit stages, a 32-bit segment walk.
 - [ ] Per-tile rendering and its coverage rule (design/034, approved, D-156):
   the rule in one merge (r0 to r5), then the path behind a setting (t1 to
-  t10), then one judged comparison (c1).
+  t10), then one judged comparison (c1). Its coverage memory is held in chunks
+  (design/037, approved, D-174), built in the CPU model before t2.
 - Research: GPU scaling and a per-tile probe (D-92, D-100;
   `research/spinext-gpu-scaling-findings.md`,
   `research/spinext-gpu-scaling-followup.md`); three application
