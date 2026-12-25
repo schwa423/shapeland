@@ -2437,3 +2437,16 @@ It stays in until its investigation is with Josh.
 Preparing the next detail level ahead of a zoom is not built now. It is looked at
 again after per-tile has landed at the earliest, since per-tile changes how the
 frame that crosses a level is prepared.
+
+## D-172 — How Spinext reaches Shapeland's screen (2026-12-24)
+
+Josh, on the draft design/038, which is not approved yet:
+
+- **Q1 (a):** a new crate for Spinext, on one new trait in `crates/render` that
+  names no graphics library.
+- **Q2 (a):** finished pixels are copied and uploaded first. **Spinext putting its
+  own picture in the window is the definite next step**, with a design of its own;
+  it no longer depends on what the copies cost, which is still measured.
+- **Wanted as an option after that:** Spinext drawing straight into the window's
+  image, for scenes such as games where most of the picture changes each frame.
+  Nothing is known of what that image held, so such a frame draws everything.
