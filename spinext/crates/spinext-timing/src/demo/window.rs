@@ -40,6 +40,8 @@
 //! frame it draws only what differs. Its shadows' images and its blurred
 //! and glass panels are made by the passes of `spinext-effects`: on `metal`
 //! the GPU's. Key `a` steps through its animations ([`crate::cards::show`]).
+//! If asked, the title tells what its effects cost ([`crate::cards::cost`],
+//! design/035); a frame nobody asks about is drawn without a word to it.
 //!
 //! The demo reads no other process's state and writes no file (D-41).
 
@@ -65,6 +67,7 @@ use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key as WKey, NamedKey};
 use winit::window::{Window, WindowId};
 
+use super::Effects;
 use super::frame::{DemoRenderer, DemoScene, Preparation, Stage, load_scene, multiapp_scene};
 use super::scenes::{self, KeyedScene, Source, stroke_level};
 use super::view::{
@@ -72,6 +75,7 @@ use super::view::{
     next_tile,
 };
 use crate::cards;
+use crate::cards::cost::{Costed, Costs, Report, Timers};
 use crate::cards::show::Stop;
 use crate::meadow::{self, RATE};
 use crate::window::PREFERRED_HZ;
@@ -151,6 +155,8 @@ struct Job {
     size: (u32, u32),
     /// The preparation the stage draws with (`--preparation`).
     preparation: Preparation,
+    /// What is asked of the cards' effects.
+    effects: Effects,
 }
 
 /// The event loop's state on the main thread.
@@ -438,13 +444,37 @@ impl CardPasses {
     }
 }
 
+impl Costed for Player {
+    fn timers(&mut self) -> Option<&mut dyn Timers> {
+        match self {
+            Player::Cards(_, CardPasses::Metal(passes)) => Some(&mut **passes),
+            Player::Cards(_, CardPasses::Cpu(_)) | Player::Meadow(_) => None,
+        }
+    }
+
+    fn report(&self) -> Option<&Report> {
+        match self {
+            Player::Meadow(_) => None,
+            Player::Cards(p, _) => p.report(),
+        }
+    }
+}
+
 impl Player {
-    /// The scene of `source`, the cards or else the meadow, on `r`.
-    fn new(source: Source, r: &mut DemoRenderer, size: SurfaceSize) -> Result<Player, String> {
+    /// The scene of `source`, the cards or else the meadow, on `r`, with
+    /// `effects` asked of the cards.
+    fn new(
+        source: Source,
+        r: &mut DemoRenderer,
+        size: SurfaceSize,
+        effects: Effects,
+    ) -> Result<Player, String> {
         Ok(match source {
             Source::Cards => {
                 let mut passes = CardPasses::new(r)?;
-                let cards = passes.on(r, |on| cards::play::Player::with_glass(on, size))?;
+                let mut cards = passes.on(r, |on| cards::play::Player::with_glass(on, size))?;
+                cards.set_limits(effects.area, effects.passes);
+                cards.keep_report(effects.costs);
                 Player::Cards(Box::new(cards), passes)
             }
             _ => Player::Meadow(Box::new(meadow::play::Player::new(r.flat(), size)?)),
@@ -548,6 +578,11 @@ struct Playing {
     /// The scene with what it holds on the stage's renderer; `None` before
     /// the first frame on it.
     player: Option<Player>,
+    /// What the frames of that player cost; `None` unless asked for. It goes
+    /// with the player, whose passes hold the times it waits for.
+    costs: Option<Costs>,
+    /// Whether the last frame failed, on the renderer that is still there.
+    has_failed: bool,
     /// Whether the scene could not be made on that renderer: it is not
     /// tried again there.
     is_lost: bool,
@@ -569,6 +604,8 @@ impl Playing {
     fn new() -> Playing {
         Playing {
             player: None,
+            costs: None,
+            has_failed: false,
             is_lost: false,
             frame: 0,
             origin: None,
@@ -576,6 +613,28 @@ impl Playing {
             stop: None,
             is_owed: false,
         }
+    }
+
+    /// Forgets the player with all that was on its renderer, which is gone.
+    /// The next frame tries the scene on the new one, and if it cannot be
+    /// made there, no costs of the old one stand beside the error.
+    fn forget_player(&mut self) {
+        (self.player, self.costs) = (None, None);
+        (self.has_failed, self.is_lost) = (false, false);
+    }
+
+    /// Of the GPU time `read` in a frame that `failed` or did not, what the
+    /// title shows: nothing in the first frame after one that failed. Such a
+    /// frame may leave a render of a blur's input on the GPU, whose time is
+    /// read with those of the next frame, since the renderer gives all that
+    /// have finished and does not say whose they are. The sum would be of
+    /// two frames, and the effects' times no longer all of it but the frame's
+    /// own render. That one reading takes what was left, so the frame after
+    /// it is right again. To wait here for what a failed frame left would
+    /// need no gap, but would wait for a GPU that may be what failed.
+    fn gpu_shown(&mut self, read: Option<f64>, failed: bool) -> Option<f64> {
+        let is_after_failure = std::mem::replace(&mut self.has_failed, failed);
+        read.filter(|_| !is_after_failure)
     }
 
     /// The next animation from its start, of a scene that has some. Time
@@ -667,6 +726,8 @@ struct Render {
     retile: bool,
     readout: Readout,
     titles: Titles,
+    /// What is asked of the cards' effects.
+    effects: Effects,
     /// The missing or different file of the scene asked for at start: in
     /// the title until another scene is shown.
     notice: Option<String>,
@@ -757,6 +818,7 @@ impl Render {
                 error: job.error.clone(),
                 ..Readout::default()
             },
+            effects: job.effects,
             notice: job.error,
             failures: Failures::default(),
             titles: Titles {
@@ -833,9 +895,9 @@ impl Render {
         self.failures = Failures::default();
         // Its rasters went with the renderer.
         if let Content::Playing(p) = &mut self.shown_scene.content {
-            p.player = None;
-            p.is_lost = false;
+            p.forget_player();
         }
+        self.readout.costs = None;
         if let DemoRenderer::Metal(r) = self.stage.renderer()
             && !self.presenter.is_on(r.device())
         {
@@ -905,7 +967,7 @@ impl Render {
         self.controller = Controller::with_freedom(home, self.size, freedom_of(keyed));
         self.controller.set_fractional(fractional);
         self.readout.scene = keyed.name.to_string();
-        self.readout.animation = None;
+        (self.readout.animation, self.readout.costs) = (None, None);
         self.shown = None;
     }
 
@@ -975,50 +1037,70 @@ impl Render {
         let stop = playing.stop.unwrap_or_default();
         let size = SurfaceSize::new(self.size.0, self.size.1);
         let tile = self.tile;
+        let effects = self.effects;
         let mut gpu_ms = None;
         let mut blur_made = None;
         let presented = (|| {
             let stage = self.stage.renderer();
             let player = match &mut playing.player {
                 Some(p) => p,
-                none => none.insert(Player::new(source, stage, size)?),
+                none => {
+                    let player = none.insert(Player::new(source, stage, size, effects)?);
+                    playing.costs = effects.costs.then(Costs::default);
+                    player
+                }
             };
             if retiled {
                 player.redraw();
             }
-            let shown = (|| {
-                if !matches!(stage, DemoRenderer::Metal(_)) {
-                    player.draw(stage, f, stop, tile, &mut self.target)?;
+            // All of the frame that can fail, for one place to decide by
+            // whether it did: its costs, if they are asked for, and here.
+            let mut draw = |player: &mut Player| {
+                let shown = (|| {
+                    if !matches!(stage, DemoRenderer::Metal(_)) {
+                        player.draw(stage, f, stop, tile, &mut self.target)?;
+                        self.readout.cpu_ms = t0.elapsed().as_secs_f64() * 1e3;
+                        self.shared.write(self.target.as_bytes())?;
+                        return present(&self.presenter, &self.shared.buffer);
+                    }
+                    let frame = player.build(stage, f, stop)?;
+                    let DemoRenderer::Metal(r) = &mut *stage else {
+                        unreachable!("the stage is not metal's");
+                    };
+                    let token = r
+                        .render_in_place(frame, tile, &frame.damage)
+                        .map_err(|e| format!("render: {e:?}"))?;
+                    token.try_wait().map_err(|e| format!("render: {e}"))?;
                     self.readout.cpu_ms = t0.elapsed().as_secs_f64() * 1e3;
-                    self.shared.write(self.target.as_bytes())?;
-                    return present(&self.presenter, &self.shared.buffer);
-                }
-                let frame = player.build(stage, f, stop)?;
-                let DemoRenderer::Metal(r) = &mut *stage else {
-                    unreachable!("the stage is not metal's");
-                };
-                let token = r
-                    .render_in_place(frame, tile, &frame.damage)
-                    .map_err(|e| format!("render: {e:?}"))?;
-                token.try_wait().map_err(|e| format!("render: {e}"))?;
-                self.readout.cpu_ms = t0.elapsed().as_secs_f64() * 1e3;
-                let times = r.take_render_times();
-                let renders: f64 = times.iter().map(|t| t.gpu_seconds).sum();
-                let passes = player.pass_seconds()?;
-                gpu_ms = (!times.is_empty()).then_some((renders + passes) * 1e3);
-                present(&self.presenter, r.in_place_buffer(&token))
-            })();
+                    // The renders of a blur's input are among these, and the
+                    // passes' times are of everything else: the sum has all
+                    // of the frame once. The costs read the same command
+                    // buffers again, so they are parts of it.
+                    let times = r.take_render_times();
+                    let renders: f64 = times.iter().map(|t| t.gpu_seconds).sum();
+                    let passes = player.pass_seconds()?;
+                    gpu_ms = (!times.is_empty()).then_some((renders + passes) * 1e3);
+                    present(&self.presenter, r.in_place_buffer(&token))
+                })();
+                // Also what a frame that failed no longer needs.
+                shown.and(player.release(stage))
+            };
+            let shown = match &mut playing.costs {
+                Some(costs) => costs.frame(player, draw),
+                None => draw(player),
+            };
             if shown.is_err() {
                 player.start_over(stage);
             }
             self.readout.prepared = player.made();
             blur_made = player.blur_made();
-            shown.and(player.release(stage))
+            shown
         })();
         playing.is_lost = playing.player.is_none();
+        self.readout.costs = playing.costs.as_ref().and_then(Costs::text);
         self.readout.animation = playing.stop.map(|stop| stop.label(blur_made));
         (self.readout.clipped, self.readout.shortened) = (0, 0);
-        self.readout.gpu_ms = gpu_ms;
+        self.readout.gpu_ms = playing.gpu_shown(gpu_ms, presented.is_err());
         self.readout.error = presented.err().or_else(|| self.notice.clone());
     }
 
@@ -1055,8 +1137,7 @@ impl Render {
         if self.failures.note(begun) {
             // Its rasters and images go with the recovery.
             if let Content::Playing(p) = &mut self.shown_scene.content {
-                p.player = None;
-                p.is_lost = false;
+                p.forget_player();
             }
             match self.stage.recover() {
                 Ok(()) => {
@@ -1224,13 +1305,14 @@ fn render_main(
 /// a file, and `error` in the title from the start, if any) in a window
 /// of `size` physical pixels on the calling thread, which must be the
 /// main thread, until escape or the window's close; its stage draws by
-/// `preparation`.
+/// `preparation`, and `effects` is asked of the scene `cards`.
 pub fn run(
     scene: &'static KeyedScene,
     bytes: Option<Vec<u8>>,
     error: Option<String>,
     size: (u32, u32),
     preparation: Preparation,
+    effects: Effects,
 ) -> Result<(), String> {
     let text = bytes
         .map(|b| String::from_utf8(b).map_err(|e| format!("scene {}: {e}", scene.name)))
@@ -1246,6 +1328,7 @@ pub fn run(
             error,
             size,
             preparation,
+            effects,
         }),
         window: None,
         input: None,
@@ -1323,6 +1406,90 @@ mod tests {
         assert!(p.is_moving());
     }
 
+    /// The cards on `cpu`, without the window: a frame that nobody asks about
+    /// leaves no report. Asked, the costs are those of the frame, and say
+    /// that the CPU made the effects. A frame that fails after it was built, as
+    /// in its present, is given up: the title has nothing of it, and the next
+    /// one is told as usual. A limit of no pass shows both panels without
+    /// their blur, and says so.
+    ///
+    /// Catches: a report kept unasked; the costs of a failed frame shown; the
+    /// options lost on their way to the player.
+    #[test]
+    fn the_costs_of_the_cards() {
+        let size = SurfaceSize::new(320, 200);
+        let mut r = DemoRenderer::new(RendererKind::Cpu).unwrap();
+        let mut target = Target::new(size);
+        let mut frame = |player: &mut Player, r: &mut DemoRenderer, f| {
+            player.draw(r, f, Stop::OwnPlay, TILE, &mut target)
+        };
+
+        let mut unasked = Player::new(Source::Cards, &mut r, size, Effects::default()).unwrap();
+        frame(&mut unasked, &mut r, 0).unwrap();
+        assert_eq!(unasked.report(), None);
+        unasked.close(&mut r).unwrap();
+
+        let effects = Effects {
+            costs: true,
+            passes: Some(0),
+            ..Effects::default()
+        };
+        let mut player = Player::new(Source::Cards, &mut r, size, effects).unwrap();
+        let mut costs = Costs::default();
+        let first = costs.frame(&mut player, |p| frame(p, &mut r, 0));
+        assert_eq!(first, Ok(()));
+        let text = costs.text().expect("a frame that was drawn");
+        for part in [
+            "the blurred panel without its blur: needs ",
+            "the frosted glass without its blur: needs ",
+            " passes, 0 left of the limit; ",
+            "; effects made by the CPU; made in this frame: 0 px, 0 passes, ",
+            "; charged, drawn or not: ",
+        ] {
+            assert!(text.contains(part), "{text:?} lacks {part:?}");
+        }
+        let failed = costs.frame(&mut player, |p| {
+            frame(p, &mut r, 1)?;
+            Err::<(), _>("present".to_string())
+        });
+        assert_eq!(failed, Err("present".to_string()));
+        assert_eq!(costs.text(), None);
+        player.start_over(&mut r);
+        costs.frame(&mut player, |p| frame(p, &mut r, 0)).unwrap();
+        assert_eq!(costs.text(), Some(text), "all is made anew again");
+        player.close(&mut r).unwrap();
+    }
+
+    /// With the renderer go the player, its costs and the word that a frame
+    /// failed there, and the scene is tried anew.
+    ///
+    /// Catches: the costs of the renderer before beside the error of the new
+    /// one; a scene that was lost on one renderer lost on all.
+    #[test]
+    fn a_new_renderer_starts_without_costs() {
+        let mut p = Playing::new();
+        p.costs = Some(Costs::default());
+        (p.has_failed, p.is_lost) = (true, true);
+        p.forget_player();
+        assert!(p.player.is_none() && p.costs.is_none() && !p.is_lost);
+        assert_eq!(p.gpu_shown(Some(1.0), false), Some(1.0));
+    }
+
+    /// The first frame after a failed one shows no GPU time, also if it fails
+    /// itself, and the one after it does.
+    ///
+    /// Catches: a time that is two frames'; a time that stays away.
+    #[test]
+    fn no_gpu_time_right_after_a_failure() {
+        let mut p = Playing::new();
+        assert_eq!(p.gpu_shown(Some(1.0), false), Some(1.0));
+        assert_eq!(p.gpu_shown(None, true), None);
+        assert_eq!(p.gpu_shown(Some(2.0), true), None);
+        assert_eq!(p.gpu_shown(Some(3.0), false), None);
+        assert_eq!(p.gpu_shown(Some(4.0), false), Some(4.0));
+        assert_eq!(p.gpu_shown(None, false), None);
+    }
+
     /// A title set at every update of 120 Hz for two seconds goes out four
     /// times a second, each the last one set.
     ///
@@ -1376,6 +1543,7 @@ mod tests {
             error: None,
             size: (640, 400),
             preparation: Preparation::Second,
+            effects: Effects::default(),
         };
         let device = MTLCreateSystemDefaultDevice().expect("a Metal device");
         Some(Render::new(job, &device, Box::new(|_| ())).expect("the demo"))

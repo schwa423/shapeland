@@ -1013,6 +1013,7 @@ impl ErrorWords {
 pub(crate) struct Unwaited {
     /// Its value.
     pub(crate) value: TimelineValue,
+    pub(crate) command_buffer: Retained<CommandBuffer>,
     frame_slot: usize,
     pub(crate) error: ErrorWords,
 }
@@ -1840,6 +1841,7 @@ impl MetalRenderer {
         let at = generation.load(Ordering::Acquire);
         Ok(Some(Unwaited {
             value: issued.value,
+            command_buffer: issued.command_buffer,
             frame_slot: issued.frame_slot,
             error: ErrorWords {
                 counts: issued.counts,

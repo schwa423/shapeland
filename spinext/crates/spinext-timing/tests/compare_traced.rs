@@ -77,9 +77,10 @@ fn header<'a>(file: &'a CompareFile, key: &str) -> Option<&'a str> {
 
 /// One traced run of 16, of either side, or one of each: every row is
 /// `traced`, the probe's, the paced block's, the near-zero and the
-/// established one too, and nothing else of any row changes (figures,
-/// ratio, interval, paced counts); the header has the item; the counts
-/// line ends `, traced N` with no other verdict counted.
+/// established one too, by the rule before D-166 as well (`verdict_d45`),
+/// and nothing else of any row changes (figures, ratio, interval, paced
+/// counts); the header has the item; the counts line ends `, traced N` with
+/// no other verdict counted.
 #[test]
 fn one_traced_run_leaves_no_row_judged() {
     let plain = compared(None, None);
@@ -102,6 +103,7 @@ fn one_traced_run_leaves_no_row_judged() {
             .iter()
             .map(|r| CompareRecord {
                 verdict: Verdict::Traced,
+                verdict_d45: Verdict::Traced,
                 ..r.clone()
             })
             .collect();
