@@ -1,4 +1,4 @@
-# Rule I: the final list as of step r4
+# Rule I: the final list, joined with today's `spinext`
 
 design/034 section 1's table with counts filled in, on branch
 `spinext-rule`, with `cpu`, `simd` and, from `spinext-rule-metal`, `metal`
@@ -128,7 +128,11 @@ to 4.1 levels at worst; the smallest margin below is 17.
 
 ## Failing tests
 
-None. Measured at the end of r4 in the release build, each GPU test in a
+None, in the full check of the rule joined with `spinext` (2026-12-24, 21:58
+PST; 958, 887, 1,926 and 845 tests in its four stages, some in more than one).
+The join added two tests to `gpu_failure.rs` and changed `raster.rs` and
+`renderer.rs`: after a failed GPU is recovered, overflow counts from before it are
+forgotten. The table below was measured at the end of r4 in the release build, each GPU test in a
 process of its own; ignored tests were not run.
 
 | Crates | Pass | Fail |
@@ -171,6 +175,7 @@ at levels kept 1 and 2.
   (D-162).
 
 `spinext-cpu`'s own tests were also run in a debug build, for its overflow
-checks: the same 2 failures and no others. One target, `tests/images.rs`,
+checks, at the end of r2: the same 2 failures as then in the release build, both
+gone since, and no others. One target, `tests/images.rs`,
 was stopped there after 8 minutes, in the counters' tile map, which the
 rule does not touch; it passes in the release build.

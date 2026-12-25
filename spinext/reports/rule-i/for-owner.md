@@ -1,4 +1,4 @@
-# Rule I, for the owner (step r0)
+# Rule I, for the owner
 
 **What changes.** How much of a pixel a slanted edge covers. Today a
 straight segment of an outline is cut wherever it crosses a pixel-row
@@ -15,12 +15,12 @@ pixel's own two sides, with no ordering of cuts and no 64-bit
 arithmetic. A GPU can work out any 16 × 16 square of pixels alone,
 which the per-tile path needs (D-151).
 
-**What a reader of pictures will notice.** Probably nothing by eye; no
-one has compared pictures yet. The figures below are from the study, a
-trial of the rule on the CPU (branch `spinext-pt1`), as design/034
-section 1 cites them. 292 of 729 reference scenes change, only in
-pixels a slanted or curved edge passes, by at most 7 of the 255 steps
-of coverage, 1.4 on average. Against the true area the new rule is
+**What a reader of pictures will notice.** Nothing by eye in the three
+scenes enlarged 12 times side by side (a sharp corner, an ellipse's
+edge, a round letter: `../data/rule-i-pictures/before-after.png` on
+`spinext`). 292 of 729 reference scenes change, only in pixels a
+slanted or curved edge passes, by at most 7 of the 255 steps of
+coverage, 1.4 on average; 59,301 of 26.8 million pixels. Against the true area the new rule is
 closer on average in every set measured. It is not closer at every
 pixel, and on random polygons its worst pixel was worse: about 8.2 of
 the 255 steps off, where today's rule was 6.8 off (the study's table
@@ -52,9 +52,16 @@ properties, 3 examples, as design/034 counts):
   numbers change: 84, 94, 11 and 104, 207, 193, 107, 17.
 - `COUNTERS.md`: `pieces` counts what stretches add to pixels.
 
-Outside the text (`files.md`): fixtures and goldens made anew; stored
-hashes in `image_sources/mod.rs` and `demo_second_checked.rs`; 24 test
-files whose wording names today's pieces.
+Outside the text (`final-list.md`, every file by name): fixtures and
+goldens made anew; stored hashes in `image_sources/mod.rs` and
+`demo_second_checked.rs`; the tests whose wording names today's pieces;
+one corpus exception in and two out (D-153, D-162, D-168).
+
+**State.** All three renderers follow the rule and agree byte for byte.
+The full check passed on the rule joined with today's `spinext`
+(2026-12-24, 21:58 PST): 958 tests on the CPU, 887 with all features,
+1,926 with the GPU, 845 with the GPU and the debug checks; none failed.
+Its speed on the GPU and on the CPU is still to be judged.
 
 **The clause "i = r".** Proved implied, and dropped; the proof is in
 R26. A second reader wrote a renderer from the text alone: all 26 hand
@@ -62,11 +69,7 @@ cases agree.
 
 **What I am unsure of.**
 
-- R36's "Observed" paragraph is a marked gap: its figures need the
-  rewritten second implementation (step r1).
 - R36's proof rests in one part on a computation (every case of a
   full-height stretch at most 2 pixels wide), made by the second
   reader and repeated by me, not on an argument.
 - `pieces` could count stretches instead; I followed the study.
-- I compared the hand cases with the study's code by reading it, not
-  by running it.
