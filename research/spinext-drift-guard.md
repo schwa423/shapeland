@@ -138,6 +138,18 @@ clock [G for the bound; medians do not add exactly]. No constant is new.
 | established slower | 42 | 9 |
 | not established / stays `drift` | 154 | 202 (90 of them established by the plain rule) |
 
+Corrected 2026-12-24 [S]: in `019-bench`, `f4-straddle` and `f0-bench` only one build had
+`gpu_frame`, so the `frame_wall` counts above used a GPU row that leaves out the flushes. Under
+the corrected rule those blocks' wall rows are withheld, which gives `frame_wall` 32 faster, 4
+slower and 207 withheld (95 of them established by the plain rule). The five rows that change
+are all `f0-bench`'s, slower; finding 5's 41 and 51 become 36 and 46, and no verdict called
+confirmed below changes.
+
+What the 243 leaves out [S]: a count over every committed table gives 250 such blocks, all 7 more
+of them withheld on `frame_wall` and not established on `frame_cpu`. Four are `p35-frame`'s, two
+sides of one build, counted in the table below instead; three are `j7-direct-2`'s, a table
+committed together with this study and not among its 76.
+
 | Checked against [S] | Result |
 |---|---|
 | Identical builds, 6 wall-only blocks | 0 of 4 `frame_cpu` rows established; their 4 `frame_wall` rows have no GPU row and stay withheld. No GPU-class block exists to test |
