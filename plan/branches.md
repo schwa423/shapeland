@@ -35,6 +35,7 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-pt-model` | Per-tile's CPU model (design/034, t1) | active | merges after the rule has merged |
 | `spinext-chunks` | Per-tile's coverage memory in chunks, CPU model only (design/037, approved, D-174) | done, waits | Merges after the new coverage rule (step r5) |
 | `spinext-pt2` | Per-tile's first GPU step (design/034 t2): the chunks model joined with the new rule; tests first | active | Merges after the new coverage rule (step r5) |
+| `spinext-sx1` | Shapeland draws with Spinext, step s1 (design/038, D-176), from `spinext-paint-core`; tests first | active | Merges after the gradients |
 | `spinext-stroke` | Stroke outlines without overlaps at inner corners (design/036) | active | merges after the new coverage rule |
 | `probe-stroke` | Lines made directly from strokes, against kurbo (stroking study, P1 and P4) | probe | never merged |
 | `probe-levels` | How far pixels differ, and what a device's record would cost to store (D-158) | probe | never merged |
