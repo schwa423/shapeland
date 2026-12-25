@@ -571,3 +571,8 @@ item when he has gone over it. He may undo any of them.
   random order; choosing among several buffers cost 4 to 10% of making coverage and up to
   8% of drawing Paris. Growing then copies the buffer. Several buffers stay built and
   tested for phones that limit a buffer to 128 MB.
+- [ ] **A limit on the work of one shape in per-tile** (2026-12-25, `spinext-pt6`): a
+  shape that would take more than about 1 s of GPU time by itself is refused before
+  anything is drawn (about 500 million steps; the whole Tiger as one shape over the
+  largest allowed box is 38 million). The CPU renderers do draw such a shape. The figure
+  is an estimate and has not been timed.
