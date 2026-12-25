@@ -18,8 +18,8 @@
 //! [`frame_kind`] names what a change of view costs (design/012's frame
 //! kinds), [`map_clip`] maps a multi-app window rectangle, [`Guard`] is
 //! the guard rectangle G that culling and clipping use, [`Command`]
-//! names the keys that switch scene, renderer and tile size, and
-//! [`Readout`] is the window title's text.
+//! names the keys that switch scene, renderer, tile size and animation,
+//! and [`Readout`] is the window title's text.
 
 use std::f64::consts::PI;
 use std::fmt;
@@ -625,10 +625,12 @@ pub enum Command {
     Renderer(RendererKind),
     /// `t`: the next tile size ([`next_tile`]).
     Tile,
+    /// `a`: the next animation of the scene `cards`; nothing in another.
+    Animation,
 }
 
 impl Command {
-    /// The command a character names: `1` to `5`, `c`, `s`, `m`, `t`
+    /// The command a character names: `1` to `5`, `c`, `s`, `m`, `t`, `a`
     /// (and their capitals); `None` for any other.
     pub fn from_char(s: &str) -> Option<Command> {
         Some(match s {
@@ -641,6 +643,7 @@ impl Command {
             "s" | "S" => Command::Renderer(RendererKind::Simd),
             "m" | "M" => Command::Renderer(RendererKind::Metal),
             "t" | "T" => Command::Tile,
+            "a" | "A" => Command::Animation,
             _ => return None,
         })
     }
@@ -884,6 +887,9 @@ impl Controller {
 pub struct Readout {
     /// The scene's name, with `(loading)` while it is parsed.
     pub scene: String,
+    /// What is shown of it and what became of its blur, for a scene with
+    /// animations to choose from (`crate::cards::show`).
+    pub animation: Option<String>,
     /// The renderer's name.
     pub renderer: String,
     /// The tile size, px.
@@ -895,8 +901,12 @@ pub struct Readout {
     /// Wall time from the frame's start to `wait()` returning, ms: the CPU's
     /// work and the GPU's. The title calls it `frame`.
     pub cpu_ms: f64,
-    /// The render's GPU time (seam H1), ms; `None` when not reported.
+    /// The render's GPU time (seam H1), ms; `None` when not reported. Of the
+    /// scene `cards` it is that of every render and every pass of the frame.
     pub gpu_ms: Option<f64>,
+    /// What the effects cost (`crate::cards::cost`); `None` unless the demo
+    /// was asked (`--costs`).
+    pub costs: Option<String>,
     /// The zoom as a multiple of the home view's.
     pub zoom: f64,
     /// The rotation, degrees.
@@ -922,7 +932,15 @@ impl Readout {
     /// The title: `spinext-timing demo: SCENE | RENDERER T16 | KIND, N
     /// prepared | frame X ms (gpu Y ms) | zoom Zx, rotation R deg`, then `|
     /// error: E` when there is one. When the last frame drew clipped
-    /// fills, `N prepared` is followed by `, C clipped (S shortened)`.
+    /// fills, `N prepared` is followed by `, C clipped (S shortened)`. An
+    /// animation is `| ANIMATION` right after the scene.
+    ///
+    /// With the effects' costs, which only the scene `cards` has: `SCENE |
+    /// ANIMATION | RENDERER T16 | frame X ms (gpu Y ms)`, then the error and
+    /// last `| COSTS`. A window shows some 200 characters and cuts off the
+    /// rest, so the costs, which are long, must not push out an error, and
+    /// what says nothing of that scene makes room: it has no view to zoom or
+    /// turn, and its rasters are in no cost.
     pub fn title(&self) -> String {
         let kind = self.kind.map_or("no frame".to_string(), |k| k.to_string());
         let gpu = self
@@ -933,20 +951,33 @@ impl Readout {
         } else {
             String::new()
         };
-        let mut t = format!(
-            "spinext-timing demo: {} | {} T{} | {kind}, {} prepared{clipped} | frame {:.2} ms \
-             (gpu {gpu}) | zoom {}x, rotation {:.1} deg",
-            self.scene,
-            self.renderer,
-            self.tile,
-            self.prepared,
-            self.cpu_ms,
-            show_zoom(self.zoom),
-            self.rotation_deg,
-        );
+        let animation = self.animation.as_ref();
+        let animation = animation.map_or(String::new(), |a| format!(" | {a}"));
+        let mut t = if self.costs.is_some() {
+            format!(
+                "{}{animation} | {} T{} | frame {:.2} ms (gpu {gpu})",
+                self.scene, self.renderer, self.tile, self.cpu_ms,
+            )
+        } else {
+            format!(
+                "spinext-timing demo: {}{animation} | {} T{} | {kind}, {} prepared{clipped} | \
+                 frame {:.2} ms (gpu {gpu}) | zoom {}x, rotation {:.1} deg",
+                self.scene,
+                self.renderer,
+                self.tile,
+                self.prepared,
+                self.cpu_ms,
+                show_zoom(self.zoom),
+                self.rotation_deg,
+            )
+        };
         if let Some(e) = &self.error {
             t.push_str(" | error: ");
             t.push_str(e);
+        }
+        if let Some(costs) = &self.costs {
+            t.push_str(" | ");
+            t.push_str(costs);
         }
         t
     }
@@ -1545,6 +1576,34 @@ mod tests {
             assert_eq!(g.rect(&changed), None);
             assert!(!g.holds(&changed, SIZE));
         }
+    }
+
+    /// With the costs the title is short, and they come last, after an error;
+    /// unasked, it is as it was, the error last.
+    ///
+    /// Catches: an empty field in the title of every scene; an error that the
+    /// costs push out of the window.
+    #[test]
+    fn the_title_has_the_costs_if_asked() {
+        let mut r = Readout {
+            scene: "cards".into(),
+            renderer: "metal".into(),
+            tile: 16,
+            zoom: 1.0,
+            animation: Some("still: panel blur kept".into()),
+            cpu_ms: 5.0,
+            gpu_ms: Some(3.0),
+            error: Some("render".into()),
+            ..Readout::default()
+        };
+        let without = r.title();
+        assert!(without.ends_with("rotation 0.0 deg | error: render"));
+        r.costs = Some("made in this frame".into());
+        let start = "cards | still: panel blur kept | metal T16 | frame 5.00 ms (gpu 3.00 ms)";
+        let with = format!("{start} | error: render | made in this frame");
+        assert_eq!(r.title(), with);
+        r.error = None;
+        assert_eq!(r.title(), format!("{start} | made in this frame"));
     }
 
     /// The title's counter: clipped fills and shortened segments follow

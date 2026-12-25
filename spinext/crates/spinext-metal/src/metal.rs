@@ -510,59 +510,93 @@ pub fn completion(status: MTLCommandBufferStatus, error: Option<&str>) -> Result
 }
 
 /// Whether to keep waiting for a flush command buffer last seen with
-/// `status` (and with `error`'s text if it has one): true while it has not
-/// finished, false once it completed.
-///
-/// # Panics
-///
-/// If it ended in error: the pool it writes may be half written.
-pub fn keep_flush(status: MTLCommandBufferStatus, error: Option<&str>) -> bool {
-    match status {
-        MTLCommandBufferStatus::Completed => false,
-        MTLCommandBufferStatus::Error => {
-            let e = completion(status, error).expect_err("an error status");
-            panic!(
-                "internal error: a flush's or a joined render's command buffer did not complete: {e}"
-            );
-        }
-        _ => true,
-    }
+/// `status` (and with `error`'s text if it has one, which does not
+/// matter): true while it has not finished, false once it has. Whether it
+/// then completed or ended in error, [`completion`] tells.
+pub fn keep_flush(status: MTLCommandBufferStatus, _error: Option<&str>) -> bool {
+    !matches!(
+        status,
+        MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error
+    )
 }
+
+/// The error's text of a command buffer that a test asked to be reported
+/// failed ([`Statuses::fail_commit`]).
+const HOOK_ERROR: &str = "reported failed by a test hook";
 
 /// Completion over Metal command buffers, for the renderer's timeline
 /// (`crate::model::timeline`, design/014 "The counter", pick (A)): a
 /// command buffer's status polled on the caller's thread, and
 /// `waitUntilCompleted`. Neither counts in the [`Tally`]: the timeline's
 /// owner counts one wait per `wait_until` call ([`count_wait`]).
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Statuses;
+///
+/// A test may ask for one of the command buffers committed later to be
+/// reported failed (design/030, section 5, hook 1): it runs as any other,
+/// and is reported so only once it has really finished.
+#[derive(Default)]
+pub(crate) struct Statuses {
+    /// The commits left up to and including the one to report failed; 0
+    /// when none is asked for.
+    until_failure: u64,
+    /// The command buffers to report failed.
+    failing: Vec<Retained<CommandBuffer>>,
+}
+
+impl Statuses {
+    /// Asks for the `n`-th command buffer committed from now to be
+    /// reported failed; 0 for none.
+    pub(crate) fn fail_commit(&mut self, n: u64) {
+        self.until_failure = n;
+    }
+
+    /// Counts a commit, of `buffer`, for [`Self::fail_commit`].
+    pub(crate) fn committed(&mut self, buffer: &Retained<CommandBuffer>) {
+        if self.until_failure > 0 {
+            self.until_failure -= 1;
+            if self.until_failure == 0 {
+                self.failing.push(buffer.clone());
+            }
+        }
+    }
+
+    /// Whether `buffer`, finished with `status`, completed; its error's
+    /// text if it did not.
+    fn outcome(
+        &self,
+        buffer: &Retained<CommandBuffer>,
+        status: MTLCommandBufferStatus,
+    ) -> Result<(), String> {
+        let same = |b: &Retained<CommandBuffer>| Retained::as_ptr(b) == Retained::as_ptr(buffer);
+        if self.failing.iter().any(same) {
+            return Err(HOOK_ERROR.to_owned());
+        }
+        let error = (status == MTLCommandBufferStatus::Error)
+            .then(|| buffer.error().map(|e| e.localizedDescription().to_string()))
+            .flatten();
+        completion(status, error.as_deref())
+    }
+}
 
 impl crate::model::timeline::Completion for Statuses {
     type Buffer = Retained<CommandBuffer>;
 
-    /// Running while [`keep_flush`] keeps it, completed once it drops it.
-    ///
-    /// # Panics
-    ///
-    /// As [`keep_flush`], at a command buffer that ended in error, with
-    /// the text the timeline's poll gives one.
+    /// Running while [`keep_flush`] keeps it; then whether it completed.
     fn status(&mut self, buffer: &Self::Buffer) -> crate::model::timeline::Status {
+        use crate::model::timeline::Status;
         let status = buffer.status();
-        let error = (status == MTLCommandBufferStatus::Error)
-            .then(|| buffer.error().map(|e| e.localizedDescription().to_string()))
-            .flatten();
-        if keep_flush(status, error.as_deref()) {
-            crate::model::timeline::Status::Running
-        } else {
-            crate::model::timeline::Status::Completed
+        if keep_flush(status, None) {
+            return Status::Running;
+        }
+        match self.outcome(buffer, status) {
+            Ok(()) => Status::Completed,
+            Err(e) => Status::Failed(e),
         }
     }
 
     /// As [`wait`], without counting in the [`Tally`].
     fn wait(&mut self, buffer: &Self::Buffer) -> Result<(), String> {
         buffer.waitUntilCompleted();
-        let error = buffer.error().map(|e| e.localizedDescription().to_string());
-        completion(buffer.status(), error.as_deref())
+        self.outcome(buffer, buffer.status())
     }
 }
 
@@ -675,16 +709,16 @@ mod tests {
         assert!(!keep_flush(MTLCommandBufferStatus::Completed, None));
     }
 
-    /// A flush that ended in error panics with its error's text.
+    /// A flush that ended in error is not waited for again, and its
+    /// error's text is reported, not a panic.
     ///
-    /// Mutation checked: `keep_flush` returning false for `Error` fails
-    /// this test (no panic).
+    /// Wrong model caught: `keep_flush` returning true for `Error`, which
+    /// would poll it for ever.
     #[test]
-    #[should_panic(
-        expected = "internal error: a flush's or a joined render's command buffer did not complete: boom"
-    )]
-    fn keep_flush_panics_on_an_error() {
-        keep_flush(MTLCommandBufferStatus::Error, Some("boom"));
+    fn keep_flush_drops_a_flush_that_ended_in_error() {
+        let status = MTLCommandBufferStatus::Error;
+        assert!(!keep_flush(status, Some("boom")));
+        assert_eq!(completion(status, Some("boom")), Err("boom".to_owned()));
     }
 
     /// A flush that has not finished is kept.

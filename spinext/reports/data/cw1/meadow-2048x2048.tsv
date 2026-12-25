@@ -1,0 +1,22 @@
+use	600 frames	frames 600	made in all 550.51	worst frame 0: 12.31, bound 40.93, chains 1	frames that make 600
+row	600 frames	4	shapes	12.464	12.468	0.004	0.0	0.003	0.001	28.46	40.93	11.480	0.005	0.0	134401	3006	420
+row	600 frames	4	holdings	12.464	13.300	0.836	6.3	0.003	0.833	27.63	40.93	11.480	0.837	6.8	134401	3006	420
+row	600 frames	16	shapes	12.451	12.485	0.034	0.3	0.014	0.020	28.46	40.94	11.480	0.022	0.2	33601	752	416
+row	600 frames	16	holdings	12.451	13.320	0.869	6.5	0.014	0.855	27.62	40.94	11.480	0.857	6.9	33601	752	416
+row	600 frames	32	shapes	12.445	12.517	0.072	0.6	0.022	0.050	28.44	40.96	11.480	0.054	0.5	16801	376	115
+row	600 frames	32	holdings	12.445	13.337	0.891	6.7	0.022	0.870	27.62	40.96	11.480	0.873	7.1	16801	376	115
+row	600 frames	64	shapes	12.402	12.583	0.181	1.4	0.064	0.118	28.38	40.96	11.480	0.120	1.0	8401	188	98
+row	600 frames	64	holdings	12.402	13.369	0.968	7.2	0.064	0.904	27.59	40.96	11.480	0.906	7.3	8401	188	98
+row	600 frames	128	shapes	12.402	12.714	0.312	2.5	0.129	0.183	28.31	41.03	11.480	0.185	1.6	4201	94	98
+row	600 frames	128	holdings	12.402	13.500	1.099	8.1	0.129	0.969	27.53	41.03	11.480	0.972	7.8	4201	94	98
+row	600 frames	256	shapes	12.318	12.845	0.527	4.1	0.220	0.307	28.31	41.16	11.480	0.316	2.7	2101	47	1
+row	600 frames	256	holdings	12.319	13.631	1.312	9.6	0.255	1.057	27.53	41.16	11.480	1.103	8.8	2101	47	5
+row	600 frames	1024	shapes	12.318	13.631	1.314	9.6	0.482	0.831	28.31	41.94	11.480	1.103	8.8	526	12	1
+row	600 frames	1024	holdings	12.324	14.680	2.356	16.1	0.687	1.669	27.26	41.94	11.480	2.151	15.8	526	12	2
+claims	600 frames	4	a chain 1	groups with a block 7304	chunks by group 8624	their waste 23.01	a tile 48092
+claims	600 frames	16	a chain 1	groups with a block 7304	chunks by group 7304	their waste 107.36	a tile 48092
+claims	600 frames	32	a chain 1	groups with a block 7304	chunks by group 7304	their waste 227.03	a tile 48092
+claims	600 frames	64	a chain 1	groups with a block 7304	chunks by group 7304	their waste 466.36	a tile 48092
+claims	600 frames	128	a chain 1	groups with a block 7304	chunks by group 7304	their waste 945.04	a tile 48092
+claims	600 frames	256	a chain 1	groups with a block 7304	chunks by group 7304	their waste 1902.39	a tile 48092
+claims	600 frames	1024	a chain 1	groups with a block 7304	chunks by group 7304	their waste 7646.49	a tile 48092

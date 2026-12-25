@@ -82,6 +82,12 @@ detail):
   merged; the committed runs and the report (a10) remain.
 - Kernel steps that change no behaviour (D-83 item 1): atomics in the
   count and emit stages, a 32-bit segment walk.
+- [ ] Per-tile rendering and its coverage rule (design/034, approved, D-156):
+  the rule in one merge (r0 to r5), then the path behind a setting (t1 to
+  t10), then one judged comparison (c1). Its coverage memory is held in chunks
+  (design/037, approved, D-174), built in the CPU model before t2.
+- [ ] Shapeland draws with Spinext (design/038, approved, D-176): s1 to s3,
+  after the gradients merge; then Spinext presents its own picture (a design).
 - Research: GPU scaling and a per-tile probe (D-92, D-100;
   `research/spinext-gpu-scaling-findings.md`,
   `research/spinext-gpu-scaling-followup.md`); three application
@@ -134,8 +140,10 @@ Goal: make "near-optimal" quantitative.
     - [x] t1a + t1b (recorder, harness slices, `trace-diff`)
     - [x] t2 (renderer's CPU-side slices; the replay as acceptance)
     - [x] t3 (GPU tracks and flows)
-    - [ ] t5 (`spinext-simd` slices, lent threads)
-    - [ ] t6 (overhead comparisons, report)
+    - [x] t5 (`spinext-simd` slices; lent threads dropped, D-125)
+    - [ ] t6 (report drafted, `spinext/reports/tracing.md`; the cost of a
+      traced frame still to be measured)
+    - [x] t7 (GPU stages placed by paired clock readings, D-129)
 - Threshold heuristics and overlapping-rect handling (OQ-6).
 - Culling of subtrees that are fully clipped or otherwise hidden (e.g.
   fully occluded by an opaque layer above) even when internally dirty.
@@ -153,7 +161,7 @@ Goal: make "near-optimal" quantitative.
   (OQ-10). Must compose around the renderer, not inside it (Forma
   constraint).
 - Effects attached to scene-graph nodes (blur, group opacity; OQ-8, OQ-11).
-  Design: design/022 (approved, D-111, amended by D-114); its probes e1
+  Design: design/022 (approved, D-111, amended by D-114 and by design/035, D-155); its probes e1
   and e2 are done. The image item (e3): design/024 (approved, D-116);
   steps i0 to i5 are merged: images on all renderers, the GPU's
   included. Opaque is said per use (D-130). Next: Shapeland's

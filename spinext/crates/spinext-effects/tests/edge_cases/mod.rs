@@ -341,8 +341,8 @@ pub fn reaches_at_the_limit(make: Make) {
     for (sigma, verdict) in [
         ([1.0, 85.3], Verdict::Drawn),
         ([85.3, 1.0], Verdict::Drawn),
-        ([1.0, 85.4], Verdict::FallsBack(Reason::Transform)),
-        ([85.4, 1.0], Verdict::FallsBack(Reason::Transform)),
+        ([1.0, 85.4], Verdict::FallsBack(Reason::Size)),
+        ([85.4, 1.0], Verdict::FallsBack(Reason::Size)),
     ] {
         let mut blur = marks(Blur::new(1, [10, 15], 1.0));
         blur.sigma = sigma;
@@ -390,7 +390,7 @@ impl Stage {
         };
         let decisions = Decisions {
             nodes: vec![(node.node, Verdict::Drawn)],
-            sessions: Vec::new(),
+            ..Decisions::default()
         };
         let blurs = &mut self.blurs;
         let shown = rig
@@ -828,7 +828,7 @@ pub fn the_allowance_holds(on: &mut dyn Passes, percent: u64) -> Met {
     let mut blurs = Blurs::new(surface, Limits::DEFAULT);
     let charge = |blurs: &Blurs, node: &BlurNode| match &blurs.entries(node)[..] {
         [] => 0,
-        [Entry::Effect(effect)] => effect.bytes,
+        [Entry::Effect(effect)] => effect.charge.bytes(),
         entries => panic!("one blur is one entry, not {entries:?}"),
     };
     let most = frames.iter().flatten().map(|n| charge(&blurs, n)).max();

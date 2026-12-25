@@ -1,0 +1,22 @@
+use	600 frames	frames 600	made in all 256.70	worst frame 0: 4.69, bound 14.21, chains 1	frames that make 600
+row	600 frames	4	shapes	4.761	4.768	0.007	0.2	0.000	0.007	9.45	14.22	4.289	0.008	0.2	62672	1145	269
+row	600 frames	4	holdings	4.761	5.165	0.404	7.8	0.000	0.404	9.05	14.22	4.289	0.405	8.6	62672	1145	269
+row	600 frames	16	shapes	4.752	4.784	0.032	0.7	0.016	0.016	9.44	14.22	4.289	0.020	0.5	15668	287	256
+row	600 frames	16	holdings	4.752	5.194	0.442	8.5	0.016	0.426	9.03	14.22	4.289	0.430	9.1	15668	287	256
+row	600 frames	32	shapes	4.752	4.817	0.065	1.3	0.032	0.033	9.40	14.22	4.289	0.036	0.8	7834	144	256
+row	600 frames	32	holdings	4.752	5.243	0.491	9.4	0.032	0.459	8.98	14.22	4.289	0.462	9.7	7834	144	256
+row	600 frames	64	shapes	4.752	4.915	0.163	3.3	0.065	0.098	9.31	14.22	4.289	0.102	2.3	3917	72	256
+row	600 frames	64	holdings	4.752	5.308	0.557	10.5	0.065	0.492	8.91	14.22	4.289	0.495	10.3	3917	72	256
+row	600 frames	128	shapes	4.688	4.981	0.293	5.9	0.129	0.164	9.31	14.29	4.289	0.167	3.8	1959	36	26
+row	600 frames	128	holdings	4.688	5.374	0.686	12.8	0.129	0.557	8.91	14.29	4.289	0.561	11.6	1959	36	26
+row	600 frames	256	shapes	4.682	5.243	0.561	10.7	0.161	0.401	9.18	14.42	4.289	0.430	9.1	980	18	1
+row	600 frames	256	holdings	4.673	5.505	0.833	15.1	0.178	0.654	8.91	14.42	4.289	0.692	13.9	980	18	3
+row	600 frames	1024	shapes	4.681	7.340	2.659	36.2	0.708	1.951	7.34	14.68	4.289	2.002	31.8	245	5	5
+row	600 frames	1024	holdings	4.681	7.340	2.659	36.2	0.708	1.951	7.34	14.68	4.289	2.002	31.8	245	5	5
+claims	600 frames	4	a chain 1	groups with a block 1874	chunks by group 2453	their waste 5.36	a tile 18319
+claims	600 frames	16	a chain 1	groups with a block 1874	chunks by group 1874	their waste 26.01	a tile 18319
+claims	600 frames	32	a chain 1	groups with a block 1874	chunks by group 1874	their waste 56.72	a tile 18319
+claims	600 frames	64	a chain 1	groups with a block 1874	chunks by group 1874	their waste 118.12	a tile 18319
+claims	600 frames	128	a chain 1	groups with a block 1874	chunks by group 1874	their waste 240.94	a tile 18319
+claims	600 frames	256	a chain 1	groups with a block 1874	chunks by group 1874	their waste 486.57	a tile 18319
+claims	600 frames	1024	a chain 1	groups with a block 1874	chunks by group 1874	their waste 1960.34	a tile 18319

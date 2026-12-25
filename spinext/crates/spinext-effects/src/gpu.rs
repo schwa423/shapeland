@@ -13,19 +13,22 @@
 //! again: Metal orders the passes that touch it.
 
 use std::f64::consts::FRAC_1_SQRT_2;
+use std::fmt;
 
 use objc2::Message;
 use objc2::rc::Retained;
-use objc2_metal::{MTLBuffer, MTLCommandBuffer, MTLCommandEncoder};
+use objc2_metal::{MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder};
 use shapeland_damage::PixelRect;
+use shapeland_effects::{Decisions, FrameCost, NodeId, NodeWork, Timed};
 use spinext_core::{Error, Frame, ImageId, Renderer, TexelRect};
-use spinext_metal::images::{ImagePass, ImageRegion};
+use spinext_metal::images::{ImagePass, ImageRegion, ImageRender};
 use spinext_metal::metal::{
     Buffer, CommandBuffer, ComputeEncoder, Device, Pipeline, compile, compute_encoder, dispatch_in,
-    pipeline, private_buffer, shared_buffer, wait,
+    is_finished, pipeline, private_buffer, shared_buffer, wait,
 };
 use spinext_metal::renderer::MetalRenderer;
 
+use crate::costs::{CostError, FrameTimers, Timer};
 use crate::coverage::Outline;
 use crate::cpu::tiles;
 use crate::geometry::{BlurStages, MOST_REACH, SCRATCH_TEXEL, Stage, grown_scratch};
@@ -43,11 +46,54 @@ pub struct MetalPasses {
     halve: Retained<Pipeline>,
     blur: Retained<Pipeline>,
     shadow: Retained<Pipeline>,
-    /// Of `log.scratch_bytes` bytes, or of the least a buffer has.
+    /// Of `log.scratch_bytes` bytes, or of one texel: a kernel's argument is
+    /// at least that long, also in a pass that reads none of it.
     scratch: Retained<Buffer>,
     /// The command buffers since the last [`Self::take_times`], if they are
-    /// timed.
+    /// timed. A record of its own beside `frames`, because it answers another
+    /// question: a benchmark's, for the sum of all the passes, now, for which
+    /// it waits, and which it adds to the renders of the renderer's own
+    /// probe. `frames` is a running display's: it never waits, it holds the
+    /// renders itself, and it knows whose each time is. One record for both
+    /// would count the renders twice in the benchmark's sum.
     timed: Option<Vec<(PassKind, Retained<CommandBuffer>)>>,
+    /// Of the frames asked for by [`Self::start_frame`].
+    frames: FrameTimers<Committed>,
+}
+
+/// What a frame asked for committed, kept for its time.
+enum Committed {
+    /// A command buffer of [`MetalPasses`].
+    Pass(Retained<CommandBuffer>),
+    /// A fragment, or what is beneath a panel.
+    Render(ImageRender),
+}
+
+impl fmt::Debug for Committed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Pass(_) => "Pass",
+            Self::Render(_) => "Render",
+        })
+    }
+}
+
+impl Timer for Committed {
+    fn seconds(&self) -> Result<Option<f64>, String> {
+        match self {
+            Self::Render(render) => render.gpu_seconds(),
+            Self::Pass(commands) if !is_finished(commands) => Ok(None),
+            Self::Pass(commands) => {
+                if commands.status() == MTLCommandBufferStatus::Error {
+                    // It has finished, so this returns at once, with the
+                    // driver's text. It counts as a wait, which is why the
+                    // good ones do not come here.
+                    wait(commands)?;
+                }
+                Ok(Some(commands.GPUEndTime() - commands.GPUStartTime()))
+            }
+        }
+    }
 }
 
 /// What a command buffer of [`MetalPasses`] was for.
@@ -226,8 +272,9 @@ impl MetalPasses {
             halve: pipeline(&device, &library, "effect_halve")?,
             blur: pipeline(&device, &library, "effect_blur")?,
             shadow: pipeline(&device, &library, "effect_shadow")?,
-            scratch: private_buffer(&device, 0),
+            scratch: private_buffer(&device, SCRATCH_TEXEL as usize),
             timed: None,
+            frames: FrameTimers::default(),
             device,
         })
     }
@@ -258,11 +305,86 @@ impl MetalPasses {
         committed.into_iter().map(time).collect()
     }
 
+    /// Asks for the cost of `frame`, a number of the caller's: whatever is
+    /// asked of the passes from here on belongs to it, up to
+    /// [`Self::end_frame`] if the frame was made, or to
+    /// [`Self::give_up_frame`] if anything of it ended in an error. One of
+    /// the two follows every start: until then the command buffers are kept,
+    /// also those of later frames that nobody asked for. A start gives up
+    /// what an earlier one left.
+    ///
+    /// Asking adds no pass and no wait. Of a frame not asked for nothing is
+    /// recorded or kept.
+    ///
+    /// There is no guard that would give the frame up when dropped: it would
+    /// borrow the passes for the length of the frame, and since a caller asks
+    /// for some frames and not for others, it would draw each frame in two
+    /// ways, through the guard and without it. With two calls the frame is
+    /// drawn in one way, and its one `Result` picks the call that follows.
+    pub fn start_frame(&mut self, frame: u64) {
+        self.frames.start(frame);
+    }
+
+    /// Gives up the frame started, as after an error of
+    /// [`crate::Blurs::frame`] or of [`crate::Backdrops::frame`]: its command
+    /// buffers are let go of, it is never told of, and nothing is recorded
+    /// until the next start. Nothing if no frame was started. Frames that
+    /// were ended are not touched.
+    pub fn give_up_frame(&mut self) {
+        self.frames.give_up();
+    }
+
+    /// Ends the frame started, and tells of it: with the `work` it made, as
+    /// [`crate::BlurFrame::work`] and [`crate::BackdropFrame::work`] give it
+    /// and the caller adds for its shadows, and with its times pending. If it
+    /// asked for nothing on the GPU, its times are known: none. `None` if no
+    /// frame was started.
+    ///
+    /// Every frame told as pending is to be taken by [`Self::take_costs`],
+    /// also after the last one asked for: until then its command buffers are
+    /// kept, without a bound on how many. None is dropped to make one,
+    /// because its owner would wait for its times for ever.
+    pub fn end_frame(&mut self, work: Vec<NodeWork>) -> Option<FrameCost> {
+        self.frames.end(work)
+    }
+
+    /// The frames ended whose times have become known since the last call,
+    /// oldest first, each once and with its work again. Never waits: a frame
+    /// that the GPU has not finished comes with a later call, and those
+    /// behind it as well.
+    ///
+    /// The times are in commit order: one for each second render, each
+    /// fragment's render and each node's blur, by node and session. All
+    /// shadows of a call of [`Passes::shadows`] share one time, and so do the
+    /// copies of a call of [`Passes::copy`]: it is told as it is, for the
+    /// kind, and divided among no nodes. What had nothing to do has no time.
+    ///
+    /// Each is the time of a whole command buffer, and that also holds what
+    /// waited for the next one, whoever asked for it: the copy of all images
+    /// into a pool that has grown, the uploads into the images it uses and,
+    /// for a render, the fills that were queued. So the first pass after a
+    /// growth, whatever node it is of, is charged for moving everybody's
+    /// images. The GPU gives one time a command buffer, so the parts cannot
+    /// be told apart here.
+    ///
+    /// # Errors
+    ///
+    /// For the oldest frame that waits, if one of its command buffers failed
+    /// or it has a render or a blur of no known node
+    /// ([`Passes::start_node`]). The error has the frame's number and, of a
+    /// command buffer, the driver's text. That frame is told no more; the
+    /// others come with the next calls, those with good times as ever. (The
+    /// renderer's own calls still panic at a command buffer that failed.)
+    pub fn take_costs(&mut self) -> Result<Vec<FrameCost>, CostError> {
+        self.frames.take()
+    }
+
     /// Holds `bytes` of scratch. A buffer that a command buffer still uses
     /// lives as long as that one.
     fn hold_scratch(&mut self, bytes: u64) {
         if bytes != self.log.scratch_bytes {
-            self.scratch = private_buffer(&self.device, bytes as usize);
+            let length = bytes.max(SCRATCH_TEXEL) as usize;
+            self.scratch = private_buffer(&self.device, length);
             self.log.scratch_bytes = bytes;
         }
     }
@@ -286,6 +408,14 @@ impl MetalPasses {
     fn commit(&mut self, pass: ImagePass<'_>, kind: PassKind) {
         if let Some(timed) = &mut self.timed {
             timed.push((kind, pass.command_buffer().retain()));
+        }
+        if let Some(frame) = self.frames.open() {
+            let of = match kind {
+                PassKind::Blur => frame.blur(),
+                PassKind::Shadows => Some(Timed::Shadows),
+                PassKind::Copy => Some(Timed::Copies),
+            };
+            frame.add(of, Committed::Pass(pass.command_buffer().retain()));
         }
         pass.commit();
     }
@@ -328,12 +458,32 @@ impl Passes for OnMetal<'_> {
         self.r
     }
 
+    fn start_node(&mut self, node: NodeId, is_backdrop: bool, decisions: &Decisions) {
+        if let Some(frame) = self.passes.frames.open() {
+            frame.start_node(node, is_backdrop, decisions);
+        }
+    }
+
+    fn end_node(&mut self) {
+        if let Some(frame) = self.passes.frames.open() {
+            frame.end_node();
+        }
+    }
+
     fn render_fragment(&mut self, frame: &Frame, input: ImageId) -> Result<(), Error> {
         let tiles = tiles(frame);
-        // Dropped without a wait: the passes that read it run after it.
-        let _ = self
+        // Never waited for: the passes that read it run after it.
+        let render = self
             .r
             .render_to_image(frame, FRAGMENT_TILE, &frame.damage, input)?;
+        // Without a damaged tile nothing was committed. A time of 0 for it
+        // would make a frame that asked for nothing on the GPU wait for its
+        // times, and name a render that the log and the work do not count.
+        if tiles > 0
+            && let Some(asked) = self.passes.frames.open()
+        {
+            asked.add(asked.render(), Committed::Render(render));
+        }
         self.passes.log.fragment_renders += u64::from(tiles > 0);
         self.passes.log.fragment_tiles += tiles;
         Ok(())

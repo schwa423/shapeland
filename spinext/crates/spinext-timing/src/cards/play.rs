@@ -7,17 +7,24 @@
 //! A [`Player::new`] draws the cards, their shadows' images made on the CPU
 //! ([`Player::build`]). A [`Player::with_panel`] draws the panel in front of
 //! them as well, and the images of both are made by an effect crate's passes
-//! ([`Player::build_on`]): on `metal` those of the GPU.
+//! ([`Player::build_on`]): on `metal` those of the GPU. A
+//! [`Player::with_glass`] draws the glass panel in front of all that.
 
-use shapeland_effects::{Conditions, Entry, Limits, SessionId, decide};
+use shapeland_effects::{Conditions, Decisions, Entry, Limits, NodeId, SessionId, Verdict, decide};
 use spinext_core::{
-    Color, Error, Fill, FillRule, Frame, Instance, RasterId, Rect, Renderer, SurfaceSize, Target,
-    TileSize, Transform, prepare,
+    Color, Error, Fill, FillRule, Frame, GroupClip, Instance, RasterId, Rect, Renderer,
+    SurfaceSize, Target, TileSize, Transform, prepare,
 };
-use spinext_effects::{BlurFrame, BlurNode, Blurs, Content, Passes};
+use spinext_effects::{
+    BackdropFrame, BackdropNode, BackdropRegion, Backdrops, Beneath, BlurFrame, BlurNode, Blurs,
+    Content, Made, Passes,
+};
 
+use super::cost::Report;
+use super::glass::Glass;
 use super::panel::Panel;
-use super::shadow::{ShadowFrame, ShadowNode, Shadows, join, meet, on_grid};
+use super::shadow::{RoundRect, ShadowFrame, ShadowNode, Shadows, join, meet, on_grid};
+use super::show::Stop;
 use super::{Card, Cards};
 use crate::meadow::shapes::Outline;
 
@@ -184,6 +191,8 @@ fn on_surface(card: &Card) -> Spot {
 struct Blurred {
     blurs: Blurs,
     placed: Vec<Placed>,
+    /// The rasters made for the last frame.
+    made: u64,
 }
 
 impl Blurred {
@@ -208,6 +217,7 @@ impl Blurred {
         let spots: Vec<Spot> = panel.shapes.iter().map(spot).collect();
         let bounds = spots.iter().map(Spot::area).reduce(join);
         let changed = place(r, &mut self.placed, spots, stale)?;
+        self.made = changed.made;
         let content = self.placed.iter().map(|p| p.instance(p.spot.area()));
         Ok(BlurNode {
             node: panel.node,
@@ -222,6 +232,134 @@ impl Blurred {
             content: content.map(Content::Instance).collect(),
             damage: changed.damage,
         })
+    }
+}
+
+/// The glass panel's backdrop blur and the rasters of its clip and, after
+/// it, of its shapes, whose places are from the panel's first corner.
+#[derive(Debug)]
+struct Glazed {
+    backdrops: Backdrops,
+    placed: Vec<Placed>,
+}
+
+/// The glass panel in a frame, its rasters made.
+struct Pane {
+    node: BackdropNode,
+    /// Its shapes, on the surface.
+    content: Vec<Instance>,
+    /// Damage of the frame but not of what is beneath: where the shapes
+    /// differ.
+    damage: Vec<Rect>,
+    /// Damage of the frame and of what is beneath: what
+    /// [`Backdrops::start`] gave.
+    owed: Vec<Rect>,
+}
+
+/// The surface's own root: the glass panel's backdrop root, and none of the
+/// scene's nodes.
+const ROOT: NodeId = NodeId(u64::MAX);
+
+impl Glazed {
+    /// Starts a frame with `glass`. Whatever ends the frame before
+    /// [`Self::glaze`] is through, the next one makes all again.
+    fn start(
+        &mut self,
+        r: &mut dyn Renderer,
+        glass: &Glass,
+        stale: &mut Vec<RasterId>,
+    ) -> Result<Pane, String> {
+        let owed = self.backdrops.start(&[glass.node]);
+        let spot = |outline: RoundRect, at, color| Spot {
+            shape: Shape {
+                size: outline.size,
+                radius: outline.radius,
+                fraction: [0, 0],
+            },
+            at,
+            color,
+        };
+        let shapes = glass.shapes.iter();
+        let shapes = shapes.map(|s| spot(s.outline, s.at, s.color));
+        let clip = spot(glass.outline, [0, 0], Color::WHITE);
+        let spots = [clip].into_iter().chain(shapes).collect();
+        let changed = place(r, &mut self.placed, spots, stale)?;
+
+        let [x, y] = glass.origin;
+        let landed = |r: Rect| Rect::new(r.x0 + x, r.y0 + y, r.x1 + x, r.y1 + y);
+        let [clip, shapes @ ..] = &self.placed[..] else {
+            return Err("a glass panel without its clip".into());
+        };
+        let instance = |shape: &Placed| {
+            let instance = shape.instance(meet(landed(shape.spot.area()), glass.clip));
+            Instance {
+                dx: instance.dx + x,
+                dy: instance.dy + y,
+                ..instance
+            }
+        };
+        let region = BackdropRegion {
+            // Another outline has another raster, and no id comes twice.
+            path: (glass.node.0, clip.raster.0.into()),
+            clip: GroupClip {
+                raster: clip.raster,
+                dx: x,
+                dy: y,
+            },
+            bounds: landed(clip.spot.area()),
+        };
+        Ok(Pane {
+            node: BackdropNode {
+                node: glass.node,
+                sigma: glass.sigma,
+                scale: 1.0,
+                origin: glass.origin,
+                fraction: [0.0; 2],
+                opacity: glass.opacity,
+                region: Some(region),
+                clip: glass.clip,
+                visible: true,
+            },
+            content: shapes.iter().map(instance).collect(),
+            damage: changed.damage.into_iter().map(landed).collect(),
+            owed,
+        })
+    }
+
+    /// Puts `pane` in front of `frame`, which holds all that is beneath it,
+    /// `nodes` from back to front, damaged where that differs. Gives what
+    /// was drawn, for who asks what that took.
+    fn glaze(
+        &mut self,
+        on: &mut dyn Passes,
+        pane: Pane,
+        nodes: impl Iterator<Item = NodeId>,
+        frame: &mut Frame,
+        decisions: &Decisions,
+        room: u64,
+    ) -> Result<BackdropFrame, String> {
+        // Only a change of order reads the bounds, and there is none.
+        let surface = Rect::of_surface(frame.size);
+        let items: Vec<(NodeId, Rect)> = nodes.map(|node| (node, surface)).collect();
+        frame.damage.extend(&pane.owed);
+        let beneath = Beneath {
+            root: ROOT,
+            root_has_effect: false,
+            grant: 0,
+            items: &items,
+            frame: &*frame,
+            damage: &frame.damage,
+        };
+        let shown = self.backdrops.frame(on, &pane.node, &beneath, decisions)?;
+        self.backdrops.finish(on, room)?;
+        if let Some(group) = shown.push(frame, 0) {
+            let content = pane.content.into_iter();
+            let content = content.map(|instance| Instance { group, ..instance });
+            frame.instances.extend(content);
+        }
+        frame.damage.extend(&shown.damage);
+        frame.damage.extend(pane.damage);
+        Ok(shown)
     }
 }
 
@@ -247,12 +385,25 @@ pub struct Player {
     counts: Counts,
     /// The panel; `None` for a player without one.
     panel: Option<Blurred>,
+    /// The glass panel; `None` for a player without one.
+    glass: Option<Glazed>,
+    /// How much of the panel's blur the last frame made; `None` if that drew
+    /// none.
+    blur_made: Option<Made>,
+    /// Whether a report is kept of every frame, and the last frame's.
+    keeps_report: bool,
+    report: Option<Report>,
 }
 
 impl Player {
     /// The scene for a surface of `size`, with design/022's limits.
     pub fn new(r: &mut dyn Renderer, size: SurfaceSize) -> Result<Self, String> {
-        let cards = Cards::new(size);
+        Self::of(r, Cards::new(size))
+    }
+
+    /// [`Self::new`] of `cards`.
+    fn of(r: &mut dyn Renderer, cards: Cards) -> Result<Self, String> {
+        let size = cards.size();
         let whole = [0.0, 0.0, f64::from(size.width), f64::from(size.height)];
         let [cover] = rasterize(r, &[fill(Outline::new().slab(whole, 0.0))])?[..] else {
             return Err("a raster for one fill".into());
@@ -268,6 +419,10 @@ impl Player {
             whole: true,
             counts: Counts::default(),
             panel: None,
+            glass: None,
+            blur_made: None,
+            keeps_report: false,
+            report: None,
             cards,
         })
     }
@@ -277,12 +432,37 @@ impl Player {
     /// [`Self::close_on`] take the place of [`Self::build`],
     /// [`Self::drop_images`] and [`Self::close`].
     pub fn with_panel(on: &mut dyn Passes, size: SurfaceSize) -> Result<Self, String> {
-        let mut player = Self::new(on.renderer(), size)?;
+        Self::with_panel_of(on, Cards::new(size))
+    }
+
+    /// [`Self::with_panel`] of `cards`.
+    pub(crate) fn with_panel_of(on: &mut dyn Passes, cards: Cards) -> Result<Self, String> {
+        let size = cards.size();
+        let mut player = Self::of(on.renderer(), cards)?;
         player.panel = Some(Blurred {
             blurs: Blurs::new(size, Limits::DEFAULT),
             placed: Vec::new(),
+            made: 0,
         });
         Ok(player)
+    }
+
+    /// The scene with its panel and with the glass panel ([`Cards::glass`])
+    /// in front of both. The calls are those of a player with a panel. The
+    /// cards' shadows, the blur and the backdrop share one allowance, by one
+    /// `decide`.
+    pub fn with_glass(on: &mut dyn Passes, size: SurfaceSize) -> Result<Self, String> {
+        let mut player = Self::with_panel(on, size)?;
+        player.glass = Some(Glazed {
+            backdrops: Backdrops::new(size, player.limits),
+            placed: Vec::new(),
+        });
+        Ok(player)
+    }
+
+    /// The glass panel's backdrop blur, of a player that has one.
+    pub fn backdrops(&self) -> Option<&Backdrops> {
+        self.glass.as_ref().map(|glass| &glass.backdrops)
     }
 
     /// The panel's blur, of a player that has one.
@@ -290,17 +470,66 @@ impl Player {
         self.panel.as_ref().map(|panel| &panel.blurs)
     }
 
-    /// As [`Self::build`], with the panel, by the passes of `on`. The
-    /// cards' shadows and the panel share one session's allowance, by one
-    /// `decide`.
+    /// How much of the panel's blur the last frame built made; `None` if it
+    /// drew no blur, or failed.
+    pub fn blur_made(&self) -> Option<Made> {
+        self.blur_made
+    }
+
+    /// Sets the most pixels that a frame may draw again for its effects and
+    /// the most passes it may run for them, `None` for no such limit, as
+    /// whoever owns the display does (`shapeland_effects::Limits`). An effect
+    /// whose charge does not fit is not drawn from the next frame on, whether
+    /// or not it is kept. They are read for a player with a panel; a shadow
+    /// is charged neither.
+    pub fn set_limits(&mut self, area: Option<u64>, passes: Option<u64>) {
+        self.limits = Limits {
+            area,
+            passes,
+            ..self.limits
+        };
+    }
+
+    /// Keeps a [`Report`] of every frame from here on, or none. None is kept
+    /// at first: a report copies the decisions and lists the work, which a
+    /// frame that is timed must not pay for.
+    pub fn keep_report(&mut self, on: bool) {
+        self.keeps_report = on;
+        self.report = None;
+    }
+
+    /// What the last frame built was charged and made; `None` if it failed,
+    /// if no report is kept, or for a frame of [`Self::build`], whose shadows
+    /// are decided without one.
+    pub fn report(&self) -> Option<&Report> {
+        self.report.as_ref()
+    }
+
+    /// As [`Self::build`], with the panel and the glass panel if it has one,
+    /// by the passes of `on`. The cards' shadows and the panels share one
+    /// session's allowance, by one `decide`.
     pub fn build_on(&mut self, on: &mut dyn Passes, f: u64) -> Result<&Frame, String> {
         let panel = self.cards.panel(f);
         self.build_with(on, f, &panel, [0, 0])
     }
 
+    /// Frame `f` of `stop`: [`Self::build_on`] in the scene's own play, else
+    /// with the cards as in frame 0. Any may follow any other.
+    pub fn build_shown(
+        &mut self,
+        on: &mut dyn Passes,
+        f: u64,
+        stop: Stop,
+    ) -> Result<&Frame, String> {
+        match stop.shot(&self.cards, f) {
+            Some(shot) => self.build_with(on, 0, &shot.panel, shot.fraction),
+            None => self.build_on(on, f),
+        }
+    }
+
     /// As [`Self::build_on`], the panel being `shown` and not that of frame
     /// `f`, its first corner `fraction` 256ths of a pixel beyond its origin.
-    pub(super) fn build_with(
+    pub(crate) fn build_with(
         &mut self,
         on: &mut dyn Passes,
         f: u64,
@@ -308,15 +537,25 @@ impl Player {
         fraction: [u8; 2],
     ) -> Result<&Frame, String> {
         let whole = self.start(f);
-        let shadows = self.shadow_nodes();
+        let nodes = self.shadow_nodes();
+        // First of all that may fail: it then knows that the frame did.
+        let mut pane = None;
+        if let Some(glass) = &mut self.glass {
+            let shown = self.cards.glass(f);
+            pane = Some(glass.start(on.renderer(), &shown, &mut self.stale)?);
+        }
         let Some(panel) = &mut self.panel else {
             return Err("a player without its panel".into());
         };
         let blur = panel.node(on.renderer(), shown, fraction, &mut self.stale)?;
 
-        // Back to front: the panel is in front of every card.
-        let entries = shadows.iter().filter_map(|n| self.shadows.entry(n));
-        let entries: Vec<Entry> = entries.chain(panel.blurs.entries(&blur)).collect();
+        // Back to front: the panel is in front of every card, and the glass
+        // in front of the panel.
+        let entries = nodes.iter().filter_map(|n| self.shadows.entry(n));
+        let mut entries: Vec<Entry> = entries.chain(panel.blurs.entries(&blur)).collect();
+        if let (Some(glass), Some(pane)) = (&self.glass, &pane) {
+            entries.extend(glass.backdrops.entry(&pane.node)?);
+        }
         let SurfaceSize { width, height } = self.frame.size;
         let conditions = Conditions {
             image_item: true,
@@ -329,20 +568,53 @@ impl Player {
         let allowance: u64 = decisions.sessions.iter().map(|s| s.held.bytes).sum();
 
         // What is hidden makes room for what is drawn: scratch first, then
-        // the panel's levels, then the shadows' images.
-        let room = allowance.saturating_sub(self.shadows.wanted(&shadows, &decisions));
+        // the panel's levels, then the shadows' images. The scratch is one for
+        // both panels: as much as the one that needs more of it.
+        let mut glass_scratch = 0;
+        let mut allowed = allowance;
+        if let (Some(glass), Some(pane)) = (&self.glass, &pane)
+            && decisions.nodes.contains(&(pane.node.node, Verdict::Drawn))
+        {
+            let [images, scratch] = glass.backdrops.needs(&pane.node)?;
+            glass_scratch = scratch;
+            allowed = allowed.saturating_sub(images);
+        }
+        panel.blurs.reserve_scratch(glass_scratch);
+        let room = allowed.saturating_sub(self.shadows.wanted(&nodes, &decisions));
         // Right after the panel's rasters: their damage is told only once.
         let blurred = panel.blurs.frame(on, &[blur], &decisions, room)?;
-        let held = panel.blurs.bytes() + on.log().scratch_bytes;
-        let room = allowance.saturating_sub(held);
-        let shadows = self.shadows.frame_on(on, &shadows, &decisions, room)?;
-        self.compose(on.renderer(), whole, &shadows, Some(&blurred))
+        let made = blurred.made.first().map(|(_, made)| *made);
+        let held = panel.blurs.bytes() + on.log().scratch_bytes.max(glass_scratch);
+        let room = allowed.saturating_sub(held);
+        let shadows = self.shadows.frame_on(on, &nodes, &decisions, room)?;
+        let held = self.shadows.bytes() + panel.blurs.bytes();
+        self.compose(on.renderer(), &shadows, Some(&blurred))?;
+        let mut glazed = None;
+        if let (Some(glass), Some(pane)) = (&mut self.glass, pane) {
+            let beneath = self.now.iter().map(|card| card.node).chain([shown.node]);
+            let room = allowance.saturating_sub(held);
+            let frame = &mut self.frame;
+            glazed = Some(glass.glaze(on, pane, beneath, frame, &decisions, room)?);
+        }
+        // Told only of a frame that did not fail.
+        self.blur_made = made;
+        if self.keeps_report {
+            // The effects tell of their own; the shadows are the scene's.
+            let mut work = shadows.work(&nodes, &decisions);
+            work.extend(blurred.work(&decisions));
+            work.extend(glazed.and_then(|glazed| glazed.work(&decisions)));
+            self.report = Some(Report { decisions, work });
+        }
+        Ok(self.taken(whole))
     }
 
-    /// Lets go of every shadow's image and of both levels of the panel's
-    /// blur. The damage is as without this.
+    /// Lets go of every shadow's image and of both levels of the panels'
+    /// blurs. The damage is as without this.
     pub fn drop_kept_on(&mut self, on: &mut dyn Passes) -> Result<(), String> {
         self.shadows.drop_images_on(on)?;
+        if let Some(glass) = &mut self.glass {
+            glass.backdrops.drop_kept(on)?;
+        }
         match &mut self.panel {
             Some(panel) => panel.blurs.drop_kept(on),
             None => Ok(()),
@@ -355,6 +627,10 @@ impl Player {
         if let Some(panel) = self.panel.take() {
             self.stale.extend(panel.placed.iter().map(|p| p.raster));
             panel.blurs.close(on)?;
+        }
+        if let Some(glass) = self.glass.take() {
+            self.stale.extend(glass.placed.iter().map(|p| p.raster));
+            glass.backdrops.close(on)?;
         }
         self.release_all(on.renderer())
     }
@@ -369,6 +645,12 @@ impl Player {
         &self.shadows
     }
 
+    /// The rasters of the panel's shapes made for the last frame built;
+    /// [`Counts::rasters_made`] has the cards' alone.
+    pub fn panel_rasters_made(&self) -> u64 {
+        self.panel.as_ref().map_or(0, |panel| panel.made)
+    }
+
     /// Composes frame `f`, which it gives: under each card its shadow. Its
     /// damage is what differs from the frame built before, whatever that
     /// one's number was; all of the surface for the first, and for the
@@ -378,7 +660,8 @@ impl Player {
         let whole = self.start(f);
         let nodes = self.shadow_nodes();
         let shadows = self.shadows.frame(r, &nodes)?;
-        self.compose(r, whole, &shadows, None)
+        self.compose(r, &shadows, None)?;
+        Ok(self.taken(whole))
     }
 
     /// Starts frame `f`: takes its cards, and gives whether its damage is
@@ -386,6 +669,8 @@ impl Player {
     /// all of it.
     fn start(&mut self, f: u64) -> bool {
         self.cards.at(f, &mut self.now);
+        self.blur_made = None;
+        self.report = None;
         std::mem::replace(&mut self.whole, true)
     }
 
@@ -403,14 +688,13 @@ impl Player {
     }
 
     /// The frame of the cards taken, each over its shadow, and of the panel
-    /// in front of them.
+    /// in front of them, damaged where they differ.
     fn compose(
         &mut self,
         r: &mut dyn Renderer,
-        whole: bool,
         shadows: &ShadowFrame,
         panel: Option<&BlurFrame>,
-    ) -> Result<&Frame, String> {
+    ) -> Result<(), String> {
         let surface = Rect::of_surface(self.frame.size);
         let spots = self.now.iter().map(on_surface).collect();
         let cards = place(r, &mut self.placed, spots, &mut self.stale)?;
@@ -424,14 +708,18 @@ impl Player {
             if let Some(shadow) = shadow {
                 shadow.push(&mut self.frame, self.cover);
             }
-            self.frame.instances.push(placed.instance(surface));
+            // As tight as it can be, for the glass panel's second render. The
+            // cut by the surface, here and in the damage above, is right as
+            // long as nothing the glass reads is beyond the edge
+            // ([`Cards::glass`]): one that reaches past it needs both uncut.
+            let clip = meet(placed.spot.area(), surface);
+            self.frame.instances.push(placed.instance(clip));
         }
         if let Some(panel) = panel {
             panel.push(0, &mut self.frame);
             damage.extend(&panel.damage);
         }
-        self.frame.damage = if whole { vec![surface] } else { damage };
-        self.whole = false;
+        self.frame.damage = damage;
         self.counts = Counts {
             cards: self.now.len() as u64,
             shadows: shadows.items.iter().flatten().count() as u64,
@@ -439,7 +727,16 @@ impl Player {
             image_bytes: self.shadows.bytes(),
             rasters_made: cards.made,
         };
-        Ok(&self.frame)
+        Ok(())
+    }
+
+    /// The frame composed, all of it damaged if it is to be drawn `whole`.
+    fn taken(&mut self, whole: bool) -> &Frame {
+        if whole {
+            self.frame.damage = vec![Rect::of_surface(self.frame.size)];
+        }
+        self.whole = false;
+        &self.frame
     }
 
     /// The last frame built.
@@ -493,6 +790,20 @@ impl Player {
         self.render(on.renderer(), tile, target)
     }
 
+    /// As [`Self::draw_on`], the frame being that of
+    /// [`Self::build_shown`].
+    pub fn draw_shown(
+        &mut self,
+        on: &mut dyn Passes,
+        f: u64,
+        stop: Stop,
+        tile: TileSize,
+        target: &mut Target,
+    ) -> Result<(), String> {
+        self.build_shown(on, f, stop)?;
+        self.render(on.renderer(), tile, target)
+    }
+
     /// The frame built drawn into `target`; then [`Self::release`].
     fn render(
         &mut self,
@@ -540,6 +851,8 @@ fn rasterize(r: &mut dyn Renderer, fills: &[Fill]) -> Result<Vec<RasterId>, Stri
 
 #[cfg(test)]
 mod allowance;
+#[cfg(test)]
+mod stops;
 
 #[cfg(test)]
 mod tests {

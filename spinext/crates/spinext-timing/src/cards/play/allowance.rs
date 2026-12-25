@@ -97,3 +97,85 @@ fn the_hidden_make_room_for_the_drawn() {
     assert!(images + levels <= allowance, "{images} and {levels}");
     player.close_on(on).unwrap();
 }
+
+/// The same with the glass panel, whose images and scratch are counted
+/// too: the blurred panel is hidden while the shadows grow, and then the
+/// glass falls back while they do and the panel is drawn. What is hidden is
+/// held only within the allowance, and stays while there is room beside what
+/// is drawn, that "counted as if everything missed" (section 4).
+///
+/// The glass falls back under an area that the display's owner sets. It is
+/// served first, so it must need more than the panel. By hand: the glass is
+/// 72 by 64 with a reach of 9 at sigma 2.8, its input 92 by 84 texels, 7728.
+/// The panel is 80 by 71. At sigma 0.6 its reach is 2, which it is grown by
+/// for what it shows and again for what it reads, with a texel between: 90
+/// by 81, 7290. At its own sigma it would need more than the glass.
+///
+/// Catches: the glass's bytes left out of the room for the others; its
+/// images' rounding not counted; its levels kept past the allowance once it
+/// is not drawn; what is hidden let go too early.
+#[test]
+fn the_hidden_make_room_for_the_glass() {
+    let size = SurfaceSize::new(256, 256);
+    let mut r = CpuRenderer::new();
+    let mut passes = CpuPasses::new();
+    let on = &mut passes.on(&mut r);
+    let mut player = Player::with_glass(on, size).unwrap();
+    player.limits.display_areas = 1;
+    let allowance = 4 * 256 * 256;
+    let glass = |player: &Player| player.backdrops().unwrap().bytes();
+
+    for is_glass_drawn in [true, false] {
+        let mut shown = player.cards.panel(0);
+        if !is_glass_drawn {
+            shown.sigma = 0.6;
+        }
+        let mut hidden = shown.clone();
+        hidden.opacity = 0;
+        let area = (!is_glass_drawn).then_some(7290);
+        let panel = if is_glass_drawn { &hidden } else { &shown };
+        let (mut kept, mut gone) = (0, 0);
+        // The scratch of what is drawn, all of it made anew.
+        player.limits.area = area;
+        player.limits.display_areas = 6;
+        player.drop_kept_on(on).unwrap();
+        on.release_scratch();
+        let [_, levels, needed] = show(&mut player, on, panel);
+        assert!(needed > 0);
+        let drawn = [glass(&player) > 0, levels > 0];
+        assert_eq!(drawn, [is_glass_drawn, !is_glass_drawn]);
+        for side in 10..120u32 {
+            // All held anew, as without shadows.
+            player.limits.area = None;
+            player.limits.display_areas = 6;
+            resize(&mut player, 1.0);
+            player.drop_kept_on(on).unwrap();
+            show(&mut player, on, &shown);
+            let all = player.blurs().unwrap().bytes() + glass(&player);
+
+            player.limits.area = area;
+            player.limits.display_areas = 1;
+            resize(&mut player, f64::from(side));
+            let [images, levels, scratch] = show(&mut player, on, panel);
+            if player.counts().shadows < 15 {
+                break;
+            }
+            let held = images + levels + glass(&player) + scratch;
+            let spare = if is_glass_drawn {
+                levels
+            } else {
+                glass(&player)
+            };
+            assert!(held <= allowance || spare == 0, "{side}: {held}, {spare}");
+            if levels + glass(&player) == all {
+                kept += 1;
+            } else {
+                let whole = images + all + needed;
+                assert!(whole > allowance, "{side}: all fits, with {whole}");
+                gone += 1;
+            }
+        }
+        assert!(kept > 0 && gone > 0, "{kept} and {gone}");
+    }
+    player.close_on(on).unwrap();
+}

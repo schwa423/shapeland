@@ -40,10 +40,12 @@
 //! Paris at 1280 × 800 paced at 100 ms (the `flush-apart` and
 //! `bench-paced` blocks, design/019 section 8), the `bench` move frame of
 //! Paris under one instance that covers the surface, a fill or an image
-//! (the `image-cover` blocks, design/024 prediction 9), and level crossings
-//! of Tiger and Paris with the paths without curves held once for all levels
+//! (the `image-cover` blocks, design/024 prediction 9), level crossings of
+//! Tiger and Paris with the paths without curves held once for all levels
 //! or not (the `shared-levels` blocks, design/027 section 5,
-//! [`shared_levels`]); [`run_units`] runs them.
+//! [`shared_levels`]), and the test kit's desktop with eight windows and the
+//! demo's cards with shadows and a blur (the `windows` and `cards` blocks);
+//! [`run_units`] runs them.
 //! design/017's counts, CPU only, are the subcommand [`flat_counts`]
 //! (macOS), its bounds and R in [`flat_bounds`].
 //! The types and functions here that hold no GPU state are plain Rust on
@@ -76,6 +78,8 @@ mod bench_blocks;
 #[cfg(target_os = "macos")]
 mod bench_second;
 pub mod busy;
+#[cfg(all(target_os = "macos", feature = "app-blocks"))]
+mod cards;
 #[cfg(target_os = "macos")]
 mod churn;
 #[cfg(target_os = "macos")]
@@ -120,6 +124,8 @@ mod trace_clock;
 mod trace_glyph;
 #[cfg(all(test, target_os = "macos"))]
 mod trace_gpu;
+#[cfg(all(target_os = "macos", feature = "app-blocks"))]
+mod windows;
 #[cfg(target_os = "macos")]
 mod xform;
 
@@ -325,6 +331,18 @@ pub enum Unit {
     /// with its own blocks. With the feature `app-blocks` only, else the run
     /// is refused.
     Game(&'static str),
+    /// The test kit's desktop with eight windows, glyph by glyph, `metal` in
+    /// place (the `windows` group): one window moved by whole pixels, and
+    /// one page scrolled, each back to back and paced at 60 Hz. The surface
+    /// size its name gives, not the parameters'. With the feature
+    /// `app-blocks` only, else the run is refused.
+    Windows(&'static str),
+    /// The demo's cards with soft shadows, one of them moving, `metal` in
+    /// place (the `cards` group): alone, with the panel drawn from its kept
+    /// blur, and with the blur made again each frame, each back to back and
+    /// paced at 60 Hz. The surface size its name gives, not the parameters'.
+    /// With the feature `app-blocks` only, else the run is refused.
+    Cards(&'static str),
     /// design/019 section 8 (step f0): `bench-second`'s zoom frame of a
     /// bench unit (`tiger-2048x2048`), no markers, in two blocks: the
     /// flush joined to the render (`joined`), and the flush apart
@@ -392,6 +410,8 @@ impl Unit {
             Unit::TextBaselines(s) => format!("text-baselines:{s}"),
             Unit::FirstHeavy(s) => format!("first-heavy:{s}"),
             Unit::Game(s) => format!("game:{s}"),
+            Unit::Windows(s) => format!("windows:{s}"),
+            Unit::Cards(s) => format!("cards:{s}"),
             Unit::FlushApart(s) => format!("flush-apart:{s}"),
             Unit::BenchPaced(s) => format!("bench-paced:{s}"),
             Unit::ImageCover(s) => format!("image-cover:{s}"),
@@ -500,6 +520,24 @@ pub const GAME_UNITS: [Unit; 5] = [
 /// `app-blocks`.
 pub const GAME_NEEDS_FEATURE: &str =
     "the game blocks need spinext-timing built with --features app-blocks";
+
+/// The `windows` units. Not in the default set, not in [`PACED_UNITS`]; run
+/// only in a build with the feature `app-blocks`.
+pub const WINDOWS_UNITS: [Unit; 2] = [Unit::Windows("1280x800"), Unit::Windows("3840x2160")];
+
+/// Why a `windows` unit is refused in a build without the feature
+/// `app-blocks`.
+pub const WINDOWS_NEEDS_FEATURE: &str =
+    "the windows blocks need spinext-timing built with --features app-blocks";
+
+/// The `cards` units. Not in the default set, not in [`PACED_UNITS`]; run
+/// only in a build with the feature `app-blocks`.
+pub const CARDS_UNITS: [Unit; 2] = [Unit::Cards("1920x1080"), Unit::Cards("3840x2160")];
+
+/// Why a `cards` unit is refused in a build without the feature
+/// `app-blocks`.
+pub const CARDS_NEEDS_FEATURE: &str =
+    "the cards blocks need spinext-timing built with --features app-blocks";
 
 /// design/019 section 8: the `flush-apart` unit, Tiger at
 /// 2048 × 2048. Not in the default set.
@@ -1197,7 +1235,9 @@ pub struct Params {
     /// (default): every kind, both blocks.
     pub bench_only: Option<bench::BenchKind>,
     /// With `bench_only`, the `bench` units run the kind's block with
-    /// markers too (`run --bench-markers`). Default false.
+    /// markers too (`run --bench-markers`). The `windows` and `cards` units
+    /// then run one more block of each kind, with markers, with or without
+    /// `bench_only`. Default false.
     pub bench_markers: bool,
     /// The units that take it ([`Unit::takes_image_form`]) draw every frame
     /// with the image form of `metal`'s composite, as a frame with an image
@@ -1409,6 +1449,21 @@ pub struct BlockResult {
     ///   for each steady frame `fills_in_view` (without the cover),
     ///   `candidates`, `keys` (the render's keys) and `keys_skipped` (those
     ///   under the cover, all but one a tile);
+    /// - the `windows` and `cards` blocks: `pixels`; `untimed`, the work done
+    ///   for the frames outside their timed part; then a value for each
+    ///   frame of the pixel check, joined by commas. `windows`: `change`, what a frame
+    ///   changes, `instances`, `groups`, `fills`, `rasters_made`,
+    ///   `rasters_held`, `candidates`, `keys_skipped`, `key_passes`; and
+    ///   after the host's items, over every frame run after the check,
+    ///   `run_frames` and `run_rasters_made`.
+    ///   `cards`: `instances`, `cards`, `shadows`, `shadow_images_made`,
+    ///   `shadow_passes`, `card_rasters_made`, `panel_rasters_made`,
+    ///   `blurs_made`, `blur_inputs_rendered`, `blur_input_tiles`, `blur_halvings`,
+    ///   `copies`, `shadow_bytes`, `blur_bytes`, `blur_scratch_bytes`,
+    ///   `candidates`, `keys_skipped`, `cpu_diff_px`, `cpu_diff_over_1_px`,
+    ///   `cpu_diff_max`; and after the host's items, as above, `run_frames`,
+    ///   `run_blurs_made`, `run_blur_inputs_rendered`, `run_shadow_passes`,
+    ///   `run_card_rasters_made`, `run_panel_rasters_made` and `run_copies`;
     /// - `time_constraint_set` (V2): the policy set, `{policy} (set)` or
     ///   `{policy} ({error})`;
     /// - `workgroup_join` (V2, paced): `joined` or the error;
@@ -1637,7 +1692,7 @@ pub fn summarize(samples: &[SampleRecord], slow: &SlowThresholds) -> Vec<Summary
             });
             let total: u64 = rows.iter().filter_map(|s| s.process_cpu_ns).sum();
             let p: u64 = rows.iter().filter_map(|s| s.process_p_cpu_ns).sum();
-            (e, (total > 0).then(|| p as f64 / total as f64))
+            (e, (total > 0).then_some(p as f64 / total as f64))
         } else {
             (None, None)
         };

@@ -1,5 +1,5 @@
 # 029 — Paints: gradients, and images at any scale and rotation
-Status: Approved (2026-12-24)
+Status: Approved (2026-12-24); the error beside a narrow gap (section 3) and the colour of a gradient without a map (section 5) amended by D-174
 Answers: OQ-25 (what design/024 left: linear and radial gradients, and
 images at any position, scale and rotation). Bears on OQ-26, OQ-52,
 OQ-69, OQ-70. Basis: `research/spinext-gradients-findings.md` (GF),
@@ -174,11 +174,13 @@ with a cache, makes them. No rule of Spinext names a stop.**
 - **Error.** Stops on a grid: within about one level (0.5 for a
   texel's rounding, 0.5 for the pixel's, 0.06 for P's step). A hard
   stop stays one pixel wide at lengths of 40 to 6,000 px; a fixed K
-  of 257 would spread it over 8 pixels of 2,000 [C]. Nine uneven
-  stops with a smallest gap of 0.0012: within 1.1 levels at 2,000 px
-  and 2.0 at 6,000, where a fixed 257 gives 23 to 50 [C; GF section 3
-  has 33, 11 and 2.1 at K = 256, 1,024 and 4,096]. **What remains:**
-  stops closer than a pixel, or than a texel past 4,096 px, are off
+  of 257 would spread it over 8 pixels of 2,000 [C]. **Uneven stops**
+  cost at most a quarter of a texel times the change of slope more,
+  beside the stop where the slope changes (D-174). Nine of them with
+  a smallest gap of 0.0012 and random colours are 4 to 13 levels off at
+  2,000 px and up to 6 at 6,000, on one to three pixels beside that
+  gap, and within about one level elsewhere [C]; a fixed 257 gives 23
+  to 50. **What remains:** stops closer than a pixel, or than a texel past 4,096 px, are off
   by tens of levels (41 seen at 200 px) on the one or two pixels they
   fall in [C]. A stop table would not sharpen those pixels either;
   how common uneven stops are is not known [N].
@@ -255,7 +257,9 @@ transform, by one pure function in `spinext-core`.**
   rounded afresh can change a byte); and
   where no valid map exists (a transform with no inverse, a shape
   below one sixteenth of its image, a number past a limit) returns
-  the constant map of the source's centre texel: one colour. A shape
+  the constant map of the source's centre texel: one colour; for a
+  gradient, of its last texel, the last stop's colour, which is what an
+  ellipse shows as it shrinks to nothing (D-174). A shape
   of no area draws no pixel anyway.
 - **Fixed to the shape** costs a 2 × 2 inverse and 64 bytes a paint a
   frame on the CPU [I]. **Fixed to the screen** leaves the rows equal

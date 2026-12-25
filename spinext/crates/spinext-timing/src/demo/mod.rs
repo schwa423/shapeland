@@ -14,6 +14,8 @@
 //!   the file check, the stroke outlines' levels. Every host.
 //! - `clip` (macOS): the clipper of oversized fills, with its copy of R18
 //!   to R20. Pure: no window, no GPU.
+//! - `loops` (macOS): a box for each closed loop of an oversized fill, so
+//!   that the clipper walks only the loops near the guard rectangle.
 //! - `frame` (macOS): the scene loader's use (tolerance, anchoring), the
 //!   multi-app scenes, the frame builder with culling and clipping against
 //!   the guard rectangle, and the renderers with their rasters
@@ -32,6 +34,8 @@ pub mod frame;
 #[cfg(all(test, target_os = "macos"))]
 mod frame_oracle;
 #[cfg(target_os = "macos")]
+pub mod loops;
+#[cfg(target_os = "macos")]
 pub mod window;
 
 use scenes::KeyedScene;
@@ -40,6 +44,7 @@ use scenes::KeyedScene;
 pub const HELP: &str = "\
 usage: spinext-timing demo [--scene glyph|line|paragraph|tiger|paris|meadow|cards]
                           [--size WxH] [--preparation first|second]
+                          [--costs] [--limit-area PIXELS] [--limit-passes N]
 
 An interactive viewer (design/013): the scene in a window of WxH physical
 pixels (default 1280x800; each side 256 to 4096; not resizable) drawn by
@@ -65,6 +70,7 @@ spinext/scripts/make-app.sh makes starts it as a foreground app:
   1 2 3 4 5                      scene: glyph, line, paragraph, tiger, paris
   c s m                          renderer: cpu, simd, metal
   t                              tile size 16, 8, 4
+  a                              in the scene cards: the next animation
   escape                         quit
 
 The scene meadow is a side scroller that plays by itself; it has no key, and
@@ -72,8 +78,28 @@ only --scene shows it. In it space stops and starts time, and the keys and
 gestures that move the view do nothing. --size 1920x1080 shows it best.
 
 The scene cards is cards with soft shadows (design/022), each moving or
-changing in one way, and a blurred panel in front of them. It plays by itself
-as the meadow does, with no key.
+changing in one way, and a blurred panel and one of frosted glass in front of
+them. It plays by itself as the meadow does, with no key. In it the key a goes
+on from this play to the blurred panel still, then to its fade, slide, slide
+under a clip, fractional slide and radius, each there and back in four seconds,
+and to the play again; the cards and the glass rest meanwhile. Space stops and
+starts time. The title names what is shown and says whether the last frame's
+blur of that panel, not of the glass, was kept, made in part, made whole or not
+drawn.
+
+--costs, in the scene cards only, puts in the title what its effects cost, and
+leaves out the frame's kind, zoom and rotation for it. First come the effects
+that do not fit and are shown without their blur, or not at all; then the GPU's
+time for each panel, for all shadows together and for copies of images. These
+times are parts of the title's gpu time and are not to be added to it; what
+remains is the render of the frame itself. On cpu and simd there are none. Then
+comes what this frame made anew, and last what the effects are charged, drawn or
+not, as if nothing were kept from the frame before: pixels drawn a second time,
+passes over images, and megabytes of memory.
+Without --costs nothing of this is computed or kept. --limit-area and
+--limit-passes, in that scene too, are the most pixels drawn a second time and
+the most passes that a frame may be charged: a panel that does not fit is shown
+without its blur.
 
 The multi-app scenes (1 to 3) take pans and zoom only: rotation, shear and
 spin are refused there.
@@ -81,7 +107,8 @@ spin are refused there.
 The title shows the scene, renderer, tile size, the last frame's kind, fills
 prepared (with fills clipped to the guard rectangle and the kept segments
 shortened to the vertex range, when there are any), CPU time to wait()
-returning, GPU time, zoom, rotation, last error.
+returning, GPU time, zoom, rotation, last error. In the first frame after one
+that failed it shows no GPU time.
 ";
 
 /// The window's surface when `--size` is not given, physical pixels.
@@ -105,6 +132,19 @@ pub enum Preparation {
     Second,
 }
 
+/// What is asked of the effects of the scene `cards` (design/035, step c3).
+/// The default asks for nothing: no cost is computed, and nothing but the
+/// display's bytes limits them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Effects {
+    /// Whether the title tells what they cost (`--costs`).
+    pub costs: bool,
+    /// The most pixels drawn again in a frame (`--limit-area`).
+    pub area: Option<u64>,
+    /// The most passes in a frame (`--limit-passes`).
+    pub passes: Option<u64>,
+}
+
 /// The `demo` subcommand's arguments.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DemoArgs {
@@ -114,6 +154,9 @@ pub struct DemoArgs {
     pub size: (u32, u32),
     /// The preparation the window's stage draws with (`--preparation`).
     pub preparation: Preparation,
+    /// What is asked of the effects of the scene, which is `cards` if this is
+    /// not the default.
+    pub effects: Effects,
 }
 
 /// Parses `--size`'s value `WxH`: two decimal integers joined by `x`,
@@ -135,14 +178,27 @@ pub fn parse_size(value: &str) -> Result<(u32, u32), String> {
     Ok((side(w)?, side(h)?))
 }
 
+/// Parses the value of `option`, a limit: a decimal integer; otherwise a
+/// one-line error.
+fn parse_limit(option: &str, value: &str) -> Result<u64, String> {
+    // A number's own parser would take a sign.
+    let is_decimal = value.bytes().all(|b| b.is_ascii_digit());
+    let limit = value.parse::<u64>().ok().filter(|_| is_decimal);
+    limit.ok_or_else(|| format!("{option} {value:?}: want a whole number from 0"))
+}
+
 /// Parses `demo`'s arguments (after `demo`): `--scene NAME` (default
-/// `tiger`), `--size WxH` ([`parse_size`], default [`DEFAULT_SIZE`]) and
-/// `--preparation first|second` (default [`Preparation::Second`]), each at
-/// most once. `--help` is the caller's.
+/// `tiger`), `--size WxH` ([`parse_size`], default [`DEFAULT_SIZE`]),
+/// `--preparation first|second` (default [`Preparation::Second`]), `--costs`,
+/// `--limit-area PIXELS` and `--limit-passes N`, each at most once. The last
+/// three ([`Effects`]) are refused for any scene but `cards`: no other has
+/// effects, and none leads to it by a key, so they could never do anything.
+/// `--help` is the caller's.
 pub fn parse_demo_args(args: &[String]) -> Result<DemoArgs, String> {
     let mut scene = None;
     let mut size = None;
     let mut preparation = None;
+    let mut effects = Effects::default();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -174,13 +230,36 @@ pub fn parse_demo_args(args: &[String]) -> Result<DemoArgs, String> {
                     _ => return Err(format!("--preparation {v:?}: want first or second")),
                 });
             }
+            "--costs" => {
+                if effects.costs {
+                    return Err("--costs given twice".into());
+                }
+                effects.costs = true;
+            }
+            option @ ("--limit-area" | "--limit-passes") => {
+                let limit = match option {
+                    "--limit-area" => &mut effects.area,
+                    _ => &mut effects.passes,
+                };
+                if limit.is_some() {
+                    return Err(format!("{option} given twice"));
+                }
+                let v = it.next();
+                let v = v.ok_or_else(|| format!("{option} needs a value"))?;
+                *limit = Some(parse_limit(option, v)?);
+            }
             other => return Err(format!("unknown argument {other:?}")),
         }
     }
+    let scene = scene.unwrap_or(scenes::by_key(4).expect("Tiger's key"));
+    if effects != Effects::default() && scene.source != scenes::Source::Cards {
+        return Err("--costs, --limit-area, --limit-passes: only with --scene cards".into());
+    }
     Ok(DemoArgs {
-        scene: scene.unwrap_or(scenes::by_key(4).expect("Tiger's key")),
+        scene,
         size: size.unwrap_or(DEFAULT_SIZE),
         preparation: preparation.unwrap_or(Preparation::Second),
+        effects,
     })
 }
 
@@ -212,7 +291,13 @@ pub fn run(args: &DemoArgs) -> Result<(), String> {
             (args.scene, None, None)
         }
     };
-    window::run(scene, bytes, error, args.size, args.preparation)
+    let DemoArgs {
+        size,
+        preparation,
+        effects,
+        ..
+    } = *args;
+    window::run(scene, bytes, error, size, preparation, effects)
 }
 
 #[cfg(test)]
@@ -282,6 +367,64 @@ mod tests {
         }
         assert!(args(&["--size", "640x480", "--size", "640x480"]).is_err());
         assert!(args(&["--size"]).is_err());
+    }
+
+    /// The options of the effects' costs, each alone and all together, with
+    /// the scene before or after them; a limit of 0 is a limit.
+    ///
+    /// Catches: costs shown unasked; one limit taken for the other; a limit
+    /// of 0 taken for none; an option that silently does nothing.
+    #[test]
+    fn the_costs_are_asked_for() {
+        assert_eq!(
+            args(&["--scene", "cards"]).unwrap().effects,
+            Effects::default()
+        );
+        assert_eq!(args(&[]).unwrap().effects, Effects::default());
+        let effects = |costs, area, passes| Effects {
+            costs,
+            area,
+            passes,
+        };
+        for (given, want) in [
+            (&["--costs"][..], effects(true, None, None)),
+            (
+                &["--limit-area", "7290"][..],
+                effects(false, Some(7290), None),
+            ),
+            (&["--limit-passes", "0"][..], effects(false, None, Some(0))),
+            (
+                &["--limit-passes", "5", "--costs", "--limit-area", "9"][..],
+                effects(true, Some(9), Some(5)),
+            ),
+        ] {
+            let before = [&["--scene", "cards"][..], given].concat();
+            let after = [given, &["--scene", "cards"]].concat();
+            for all in [before, after] {
+                assert_eq!(args(&all).unwrap().effects, want, "{all:?}");
+            }
+            for all in [given.to_vec(), [given, &["--scene", "meadow"]].concat()] {
+                let e = args(&all).unwrap_err();
+                assert!(e.contains("--scene cards"), "{all:?}: {e}");
+            }
+        }
+        for bad in [
+            &["--costs", "--costs"][..],
+            &["--limit-area"],
+            &["--limit-area", "1", "--limit-area", "1"],
+            &["--limit-passes", "1", "--limit-passes", "2"],
+            &["--limit-passes", "+5"],
+            &["--limit-passes", "-5"],
+            &["--limit-area", ""],
+            &["--limit-area", "1.5"],
+            &["--limit-area", "99999999999999999999"],
+        ] {
+            let e = args(&[&["--scene", "cards"][..], bad].concat()).unwrap_err();
+            assert!(!e.contains('\n') && e.contains(bad[0]), "{bad:?}: {e}");
+        }
+        for option in ["--costs", "--limit-area", "--limit-passes"] {
+            assert!(HELP.contains(option), "{option}");
+        }
     }
 
     /// `--scene meadow` is accepted; it needs no file and has no key.

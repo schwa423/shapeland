@@ -22,8 +22,10 @@ use alloc::vec::Vec;
 ///
 /// A raster id is never reused within a renderer's lifetime: after
 /// [`Renderer::release`], no later [`Renderer::rasterize`] returns that id
-/// again. Failures outside those `SPEC.md` defines, such as device loss or
-/// allocation failure, panic; [`Error`] has no variant for them.
+/// again. A batch of GPU work that ends in error, a lost device included,
+/// is [`Error::GpuFailed`] (design/030). Any other failure outside those
+/// `SPEC.md` defines, such as an allocation failure, panics; [`Error`] has
+/// no variant for it.
 ///
 /// This trait is unrelated to Shapeland's own `Renderer` trait. It has no
 /// per-stage interfaces: `metal`'s stage seams are in

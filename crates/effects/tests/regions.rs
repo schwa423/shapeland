@@ -173,7 +173,7 @@ fn an_effect_out_of_view_needs_nothing() {
         assert!(r.visible.is_empty());
         assert!(r.output.0.is_empty());
         assert!(r.input.is_empty());
-        assert_eq!(blur_charge(&r, 1), 0);
+        assert_eq!(blur_charge(&r, 1).bytes(), 0);
     }
 }
 
@@ -228,12 +228,12 @@ fn a_blurs_charge() {
     let r = frame(rect(10, 20, 50, 60), [10, 20], [5.0, 5.0], 1).regions();
     // Input 108 × 108 pixels, output 38 × 38 texels, one halving 54 × 54.
     assert_eq!(
-        blur_charge(&r, 1),
+        blur_charge(&r, 1).bytes(),
         108 * 108 * 4 + 38 * 38 * 4 + 38 * 54 * 8 + 54 * 54 * 8
     );
     // At m = 0 there is no halving.
     let r = frame(rect(0, 0, 8, 8), [0, 0], [4.0, 0.0], 0).regions();
-    assert_eq!(blur_charge(&r, 0), 58 * 10 * 4 + 34 * 10 * 12);
+    assert_eq!(blur_charge(&r, 0).bytes(), 58 * 10 * 4 + 34 * 10 * 12);
 
     // Each halving of the input counts once.
     let r = frame(rect(0, 0, 256, 512), [0, 0], [20.0, 20.0], 3).regions();
@@ -243,7 +243,7 @@ fn a_blurs_charge() {
     let first = columns * ((r.input.y1 - r.input.y0) / 8) as u64;
     assert!(first > output);
     assert_eq!(
-        blur_charge(&r, 3),
+        blur_charge(&r, 3).bytes(),
         4 * input + 4 * output + 8 * (first + input / 4 + input / 16 + input / 64)
     );
 }
@@ -369,7 +369,7 @@ fn a_very_large_sigma_covers_everything() {
                 assert!(!changed.output.0.is_empty(), "{what}");
                 // A charge that wrapped would pass for a small one.
                 let least = r.input.area().saturating_mul(4);
-                assert!(blur_charge(&r, level) >= least, "{what}");
+                assert!(blur_charge(&r, level).bytes() >= least, "{what}");
 
                 let slot = Slot {
                     effect: NodeId(1),

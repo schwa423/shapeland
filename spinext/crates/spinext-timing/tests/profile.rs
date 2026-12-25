@@ -437,7 +437,14 @@ fn core_map_against_sysctl() {
     let p = sysctl("hw.perflevel0.logicalcpu").expect("hw.perflevel0.logicalcpu");
     let e = sysctl("hw.perflevel1.logicalcpu").unwrap_or(0);
     assert_eq!(p + e, n);
-    let map = profile::core_map().unwrap();
+    let map = match profile::core_map() {
+        // A virtual machine need not say which core type a CPU has.
+        Err(e) if sysctl("kern.hv_vmm_present") == Some(1) => {
+            eprintln!("skipped on a virtual machine: {e}");
+            return;
+        }
+        map => map.unwrap(),
+    };
     assert_eq!(map.cpus.len() as u32, n);
     assert!(map.cpus.keys().copied().eq(0..n));
     assert_eq!(map.counts(), (p, e));

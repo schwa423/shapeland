@@ -36,7 +36,7 @@ impl Projection {
     /// `receiver`; `None` unless receiver < caster < the light's height.
     pub fn new(light: Light, caster: f64, receiver: f64) -> Option<Self> {
         let in_order = receiver < caster && caster < light.height;
-        in_order.then(|| Self {
+        in_order.then_some(Self {
             scale: (light.height - receiver) / (light.height - caster),
             about: light.at,
         })

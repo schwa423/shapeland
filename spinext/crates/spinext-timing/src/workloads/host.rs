@@ -877,6 +877,14 @@ pub(crate) fn run_units_in(
             Unit::Game(u) => super::game::game_part(&mut host, u)?,
             #[cfg(not(feature = "app-blocks"))]
             Unit::Game(_) => return Err(super::GAME_NEEDS_FEATURE.to_string()),
+            #[cfg(feature = "app-blocks")]
+            Unit::Windows(u) => super::windows::windows_part(&mut host, u)?,
+            #[cfg(not(feature = "app-blocks"))]
+            Unit::Windows(_) => return Err(super::WINDOWS_NEEDS_FEATURE.to_string()),
+            #[cfg(feature = "app-blocks")]
+            Unit::Cards(u) => super::cards::cards_part(&mut host, u)?,
+            #[cfg(not(feature = "app-blocks"))]
+            Unit::Cards(_) => return Err(super::CARDS_NEEDS_FEATURE.to_string()),
             #[cfg(all(feature = "app-blocks", feature = "baselines"))]
             Unit::TextBaselines(u) => super::app_text_baselines::text_baselines_part(&mut host, u)?,
             #[cfg(not(all(feature = "app-blocks", feature = "baselines")))]

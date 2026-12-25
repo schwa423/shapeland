@@ -2141,3 +2141,366 @@ wants to **revisit 1, 3 and 4 later** (`plan/walkthrough.md`):
    automatic form, as mended, is judged no slower in its next timing. He was
    told that one main row was never officially judged, though three runs
    agree on about 40% less.
+
+## D-149 — design/029 goes on after its speed probe (2026-12-24)
+
+Josh saw both readings of p0 (`spinext/reports/paints-probe.md`): a
+full-screen gradient costs what a flat colour does, a see-through gradient
+layer in a stack 2.5 to 3 times a flat one, about 0.2 ms more at 2048 x 2048.
+"Yes build gradients further." So steps p1 to p7 are built as approved in
+D-146; the new rule text is still shown to him before any merge (he is
+reading it). His idea for the layered cost, bringing a tile's colour stops
+into the kernel once a tile and not reading them for every pixel, is tried as
+one more form of the probe before p5.
+
+## D-150 — Skip closed loops that are off screen, on a side branch (2026-12-24)
+
+Josh approved building, on a side branch, a box for each closed loop of a
+shape too large for the renderer's grid, in the demo's clipper only: a loop
+whose box misses the prepared area is not walked
+(`spinext/reports/outline-chunks-count.md`; computed, about 1.2 ms of
+Paris's 7.6 ms deep zoom; scenes without such shapes test no box). Cutting
+long outlines with straight lines standing in stays parked (OQ-89). His
+approval includes the merge, without asking again, if a judged timing shows
+Paris's deep zoom at least 0.8 ms faster and nothing else slower.
+
+## D-151 — Per-tile rendering is adopted, with the new coverage rule (2026-12-24)
+
+"Yes, adopt per-tile." The new coverage rule (rule I of design/023) goes
+into `SPEC.md` and the reference images it changes are made anew; per-tile is
+built behind a setting; the sort-based path stays the default until one
+judged side-by-side comparison (design/023, section 5). It settles which path
+the Vulkan port follows (design/026, D-128).
+
+Josh asked whether both paths can follow the new rule once the goldens
+change: they can (design/023, section 2), so both draw the same pixels and
+share the goldens. He was told the cost only in outline before his yes (most
+images change; more memory on one Tiger row; measured on one Mac), and in
+figures after it: 292 of 729 goldens by up to 7 levels, 128 of 171 raster
+fixtures, `simd` 6 to 12% slower in a rough run, and one corpus image past its
+limit, which is asked of him separately (D-13). The build beyond the probes
+gets its own design document first (D-1), and he sees the rule text before
+any merge.
+
+Added the same day: Josh wants the sort-based path given one last piece of
+work, the new rule, before it is parked or removed. What becomes of it is
+decided after the side-by-side comparison.
+
+## D-152 — Frosted glass is never dropped to save time; its cost is reported (2026-12-24)
+
+Josh turned down a limit in time or area inside Spinext: it is tied to the GPU
+it was measured on, and clients should not be given wrong output. Agreed in
+its place, changing design/022 (section 1 "Allowances" and section 6
+"Fallback", as far as they limit a backdrop blur by cost): Spinext draws what
+it is asked to draw; it reports what each frosted panel costs (the area drawn
+again, and measured GPU time); the layer above decides what to ask for, and a
+compositor may hold clients it does not trust to limits of its own. Memory
+stays a hard limit, and running out is reported, not hidden. The amendment is
+written as a design of its own (design/035).
+
+## D-153 — `M-A-trimmed.svg` may become a corpus exception (2026-12-24)
+
+Under the new coverage rule this image has 83 pixels beyond the tolerance
+against resvg, where 80 are allowed (0.2% of 200 x 200). Josh approved listing
+it as an exception if our pixels are at least as close to the exact shape as
+resvg's; if they are not, it comes back to him. The two exceptions that the
+rule makes unnecessary leave the list.
+
+## D-154 — The three habits of design/025 stay; a false "opaque" is defined on Spinext only (2026-12-24)
+
+1. Callers announce a frame, hand over all its shapes before its first
+   drawing, and expect its drawings to run in the order called (design/025,
+   confirmed after D-122). Josh's reason: strict rules can be relaxed later,
+   for example by keeping more sets of tables, and no caller breaks; adding
+   them later would break callers.
+2. An image marked opaque that is not: Spinext reads every pixel as opaque
+   (D-130); Vello blends as usual and is left alone. The promise is written
+   down as Spinext's only. A possible security side is noted as OQ-99, not
+   pursued now.
+
+## D-155 — design/035 approved: effects report their cost, and only memory and nesting limit them (2026-12-24)
+
+design/035 is approved with its steps c1 to c3, the rewriting of the effects
+tests its Appendix A lists, and one call in `spinext-metal` that gives a
+finished image render's GPU time. The four questions:
+
+- **Q1 (a):** the limit of 16 effects a display goes. Nesting stays at 4
+  deep, and an effect it drops is reported.
+- **Q2 (a):** over a limit set by the layer above, the frame is drawn with
+  the effect's fallback, and the client is told in that same frame.
+- **Q3 (a):** only the session that owns the display gets the measured GPU
+  time and what a frame in fact redrew; it may pass figures on. This part is
+  Shapeland's (a compositor's), not Spinext's: Spinext only says how long a
+  finished render took.
+- **Q4 (a):** effects may hold 6 times the display's own size in memory, with
+  the shared working memory (scratch) charged once a session. The layer above
+  may change the number; what does not fit is drawn as its fallback and
+  reported.
+
+## D-156 — design/034 approved: the new coverage rule, then per-tile, then one comparison (2026-12-24)
+
+design/034 is approved within the limits it names. Three things come back to
+Josh: the final list of changed files, with the rule's text, before the rule
+is merged (r5); making per-tile the default; what becomes of the sort-based
+path. The six questions:
+
+- **Q1 (a):** per-tile's CPU model starts on a branch of its own as soon as
+  `cpu` is on the new rule; its kernels wait until the rule is merged.
+- **Q2 (a):** per-tile becomes the default by design/023's rule with the four
+  changes of design/034 section 8 (Tiger's memory row up to 1.73; a row slower
+  without more work goes to Josh; rows for images, effects, text, typing and
+  first frames; pans that leave the guard judged with their fix in).
+- **Q4 (a):** a frame with more than 2,048 shapes gets three merge dispatches,
+  others none; one more dispatch a chain finishes slots crowded with edges.
+- **Q5 (a):** the slow frame in long pans is mended in two stages: keep the
+  prepared outlines at the edge; remake those shapes ahead only if a steady
+  pan still shows a bad frame. A row that still loses goes to Josh.
+- **Q6 (a):** the Vulkan port's table and planner start once per-tile's first
+  GPU step exists (t2); per-tile shaders in GLSL wait for the comparison.
+- **Q3 (a), a leaning, decided after the comparison:** the sort-based path is
+  removed, with a tag. Suggested to Josh with it: not before per-tile has run
+  on a phone, which cannot be measured now.
+
+## D-157 — Where pixels may differ between renderers (2026-12-24)
+
+Of `research/spinext-graded-identity.md`'s questions:
+- **Q1:** coverage of ordinary shape edges stays exact for now, identical on
+  every backend. Josh expects that a float form will be wanted at some point;
+  deferred, not refused.
+- **Q2:** differences are allowed first in coverage made from distance
+  formulas (OQ-61), on paper and on the CPU only.
+- How differences are controlled (Q4 to Q7): D-158.
+
+## D-158 — How allowed pixel differences are controlled (2026-12-24)
+
+For a stage that may differ (D-157), each test scene keeps one record per
+device, from Josh's idea: a fingerprint of the exact result (the daily check,
+equality), the histogram of differences from the reference renderer, and a
+compressed list of the exact differences. **A record is stamped with the OS
+and driver version it was made on** (Josh). A device must give the same bytes
+on every run.
+
+Limits judge only a new record, as after a driver update: a few numbers per
+stage, never one per picture, raised only by Josh with the cause named.
+Differences are compared right after coverage; everything later stays exact.
+Next: a count on the CPU after quiet run 9, with the size of the lists of
+differences. Nothing is built before that.
+
+## D-159 — Test edits for design/035's step c1 beyond its Appendix A (2026-12-24)
+
+Four hand-made `Decisions` in `spinext-effects`' tests take the new fields'
+defaults (`common/cases.rs`, `glass/cases.rs` twice, `edge_cases/mod.rs`), and
+`the_hidden_make_room_for_the_glass` uses an area limit, with sigma 0.6 on its
+panel where the glass falls back.
+
+## D-160 — Images in Shapeland's interface, and absurd shapes (2026-12-24)
+
+- A colour on a colour image stays refused while nothing needs it. Multiplying
+  is the natural meaning if tinting is added later; refusing now keeps that
+  open.
+- An empty source rectangle draws nothing and is no error.
+- Images are resent whole for now; later only what changed (OQ-101).
+- **Shapes that are not finite, and huge circles: as built, gaps included.**
+  A scene with an infinite or undefined number is refused, and the error names
+  the item and the reason. The class of such refusals is documented, with the
+  two gaps, in `crates/render`.
+
+## D-161 — An image's use is stated by the caller, later; shadows and blur as built (2026-12-24)
+
+- **Images (OQ-102):** the caller will say whether an image is fixed or
+  changeable, and the renderer picks the place. Built when something draws
+  many small images; until then every image is changeable, and each Vello
+  image is a texture of its own. Every renderer that draws images cuts them
+  to a shape.
+- **Soft shadows:** the CPU form and the GPU form both stay.
+- **Blur:** the first pass is counted at its real size; its working memory
+  counts towards the effects' memory limit; its strength is held to 1% on
+  average and 2% at any edge.
+
+## D-162 — `M-A-trimmed.svg` is listed as a corpus exception (2026-12-24)
+
+D-153's condition holds on the curve (ours closer to the exact shape on all 75
+pixels) and by sums, but on 4 of the picture's 83 pixels resvg is closer: inner
+corners of the 1-pixel frame, which the old rule draws the same. Josh approved
+listing it all the same. It is edited in step r2's tree with the rule, and the
+two exceptions the rule makes unnecessary leave the list. To come back to:
+OQ-103.
+
+## D-163 — design/036: inner corners of strokes made well by our own function (2026-12-24)
+
+Josh approved the five picks: our own inner corners (his word: for now);
+corners beside curves as a second step under its stop; a module of the test
+kit that needs kurbo alone; after the coverage rule merges (r5), both steps
+together, goldens made once; fonts with overlapping contours later (OQ-104).
+The protected files of its section 5 change; Josh sees the final list before
+the merge.
+
+Beyond it, Josh wants a standard stroker of our own, of high quality and good
+speed: stroking is not part of the renderer, but it is standard vector
+graphics. Dashes can wait. A width that varies along the stroke, or a brush
+that follows an animation curve, may interest him later, not now (OQ-105).
+
+## D-164 — Code says why, not only what (2026-12-24)
+
+Josh: it is annoying when authors do not document their reasons (kurbo's inner
+joins were the occasion). New code gives the reason at each choice a reader
+would question: what was the alternative, why it lost, what would break. Some
+day everything should read like literate code; that is not an immediate goal,
+and nothing is rewritten for it now.
+
+## D-165 — Loop skipping merges on its first timing (2026-12-24)
+
+Josh approved the merge into `spinext` of loop skipping (D-150) on the result
+of `loops-1`, once its full check passes: Paris zoomed far in 3.1 ms a frame
+faster at both sizes, no row established slower. He was told that both far-zoom
+blocks are marked `drift` (only the GPU's probe moved) and that other rows are
+marked too, so that "nothing slower" is not fully confirmed. No recorded
+verdict changes.
+
+## D-166 — A block whose GPU probe alone moved is judged by parts (2026-12-24)
+
+Amends D-45. Josh's choice, from now on: when only GPU-time or wall probe rows
+of a block meet the established rule, (1) its GPU-time rows stay `drift`;
+(2) its rows of thread CPU time are judged by the ordinary rule; (3) a wall row
+is judged with its interval widened on both sides by the change of the block's
+GPU time a frame, over the row's median, and is established only if the widened
+interval lies wholly outside 0.98 to 1.02. A CPU-loop probe that moves still
+withholds the whole block. D-66 stands: a slower verdict must repeat before a
+step is reverted for it.
+
+It holds for comparisons started after this decision (15:22 PST): not for
+`loops-1` or `gf-1`. The table shows what the old rule would have said beside
+it. Basis: `research/spinext-drift-guard.md`.
+
+## D-167 — design/033 ends: its first step misses its own rule, the second goes with it (2026-12-24)
+
+By the rule Josh approved with the design (D-148), not by a new decision.
+Step S (shapes sent to the GPU while the frame is still being laid out) was
+to be kept if Paris at 1280 x 800, zooming back in to a held level, became at
+least 2.0 ms shorter. In `fc-S` (16 runs a side) it went from 17.80 to
+16.96 ms, 0.84 less, 1.25 at the far end of the interval. Not merged. Step M
+is dropped with S, as the design says.
+
+- Given up: 4.3 ms on the same frame at 2048 x 2048, and 1.1 to 1.5 ms on
+  steady Paris frames there.
+- Avoided: 7 to 8% more CPU time on steady Paris frames (judged by D-166,
+  one run), and frames that zoom out to a new level 6 to 12 ms longer
+  (withheld by the CPU probe).
+- No sound and small rule was found for sending early only where it helps.
+  What sorts the frames (the GPU being the longer half) is known only from
+  the frame before.
+- The branch `spinext-stream` stays as a record. If per-tile rendering
+  changes how the frame divides between CPU and GPU, M's saving may be asked
+  for again on its own.
+
+## D-168 — The approved-exceptions test follows the approved list (2026-12-24)
+
+Josh approved the edit of the literal list in
+`spinext-testkit/tests/compare.rs` on branch `spinext-rule`: `M-A-trimmed.svg`
+joins (D-162), `M-C.svg` and `invalid-transform.svg` leave, since the new
+coverage rule no longer needs them; 52 names become 51. The merge of that
+branch still waits for his word on the final list and the rule's text.
+
+## D-169 — Our stroke corners beside curves stay, with no fallback (2026-12-24)
+
+Josh chose to keep design/036's second step everywhere, as an exception to its
+own stop ("if any corpus, Tiger or random outline loses covered area beyond the
+stroker's tolerance, s2 is dropped").
+
+- Counted: no path of the corpus (2,566) or the Tiger (52) loses area that
+  kurbo's outline has; one Tiger path gains. Losses are known only in built
+  cases, about 1 in 1,000 random paths full of curves tighter than half the
+  width.
+- A fallback to kurbo at tight curves would have given up 80 of the Tiger's
+  155 mended corners, and kurbo leaves holes of its own there.
+- The limit is written down in the code and in design/036's text on tight
+  curves. Our own stroker (OQ-105) has to do such curves right.
+
+## D-170 — A partial row slower twice is investigated, not waved through (2026-12-24)
+
+D-66 stands: a row established slower in two runs forces the step out. Asked
+whether only whole-frame and total CPU rows should have that force from now on,
+Josh said no to a relaxed rule. Instead, where the slower rows are parts of a
+frame (a gap, a span, one stage) and no whole frame or total CPU row is slower:
+
+- the step is held as it is, neither dropped nor called passed, while its full
+  pros and cons are investigated: what the row measures, why it grew, what could
+  come of it later, and what the step gains;
+- with a clear winner the main session acts on it and tells Josh, who
+  acknowledges it; without one, Josh decides.
+
+The first case is `cpu1-C` (curves counted once), which was kept without asking.
+It stays in until its investigation is with Josh.
+
+## D-171 — design/031 waits (2026-12-24)
+
+Preparing the next detail level ahead of a zoom is not built now. It is looked at
+again after per-tile has landed at the earliest, since per-tile changes how the
+frame that crosses a level is prepared.
+
+## D-172 — How Spinext reaches Shapeland's screen (2026-12-24)
+
+Josh, on the draft design/038, which is not approved yet:
+
+- **Q1 (a):** a new crate for Spinext, on one new trait in `crates/render` that
+  names no graphics library.
+- **Q2 (a):** finished pixels are copied and uploaded first. **Spinext putting its
+  own picture in the window is the definite next step**, with a design of its own;
+  it no longer depends on what the copies cost, which is still measured.
+- **Wanted as an option after that:** Spinext drawing straight into the window's
+  image, for scenes such as games where most of the picture changes each frame.
+  Nothing is known of what that image held, so such a frame draws everything.
+
+## D-173 — Coverage chunks: when, and what frees one (2026-12-24)
+
+Josh, on the draft design/037, which is not approved yet:
+
+- **Q4 (a):** built before per-tile's first GPU step.
+- **Q5 (a):** a chunk is free once every shape in it is gone.
+- **In addition, later:** move the live blocks out of nearly empty chunks a little
+  at a time while the renderer is idle. The same principle could serve imported
+  pictures. It adds to (a) and does not replace it (OQ-106).
+
+## D-174 — design/037 approved; design/029 amended in two places (2026-12-24)
+
+- **design/037** (per-tile's coverage memory in chunks) is approved by Josh with
+  each question as its option (a), D-173's included: growth by exactly what is
+  missing while a new page can be made, then in sixteenths of the pool; Tiger's
+  crossing at 2048 may take 1.31 of today's memory waited for and 1.53 with two
+  frames in flight, each with 0.02 (D-140 allowed 1.71); at most 1 GiB; one buffer
+  if several slow the drawing past the design's stop. Not covered: stock by need
+  with a dropped frame (OQ-107), moving blocks while idle (OQ-106).
+- **design/029, section 3:** the figure for uneven stops was true of some colours
+  only; the text now states the bound the tests hold.
+- **design/029, section 5:** a gradient that has no map shows its last stop's
+  colour, not the middle one, so a disc squashed through nothing does not flash.
+  Two tests change with it.
+
+## D-175 — Shapeland names shapes; two errors reach the caller (2026-12-24)
+
+Josh, on the draft design/038 (not approved yet):
+
+- **Q3:** what the interface gains is a lasting name for a shape, an error for a
+  failed GPU and an error for a scene the renderer refuses. The list of items is
+  still sent whole, damage stays rectangles.
+- **Q4 (a):** an owner above the renderers issues the names.
+- **Q5:** the renderer is chosen by a setting when Shapeland starts; a second one
+  may draw the same scene off screen. Spinext against `cpu` is byte for byte;
+  against Vello a histogram is measured first, then Josh sets the limits.
+- **Q6:** a shape past the coordinate limits is cut to about the surface's size.
+- **Q7:** images, gradients and effects on Spinext, sweep gradients, strokes and two
+  windows come later; the first version draws filled shapes.
+- **Q8:** built after `spinext-paint-core` has merged, in steps s1 to s3.
+
+## D-176 — design/038 approved: Shapeland draws with Spinext (2026-12-24)
+
+Josh approved steps s1 to s3 with the picks of D-172 and D-175, and the one line
+that changes in `crates/render/src/spinext_tests.rs`. They start once the new
+coverage rule and then the gradients have merged. Not covered: Spinext putting its
+own picture in the window (a design of its own, next), the limits against Vello.
+
+## D-177 — Chunks stay at 64 KB, looked at again when it can be timed (2026-12-24)
+
+After the counts for 4 KB to 1 MB (`spinext/reports/chunk-sizes.md`) Josh keeps
+design/037's 64 KB. The size is compared again, 16 KB against 64 KB on Paris's pans
+first, once per-tile draws whole frames on the GPU (OQ-106).

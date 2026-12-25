@@ -1,0 +1,6 @@
+check	paris-2048x2048	bench-zoom	A	chains 3	bound 353942	used 282535	slots 988023
+check	paris-2048x2048	bench-zoom	B	chains 3	bound 356259	used 283948	slots 999000
+check	paris-2048x2048	bench-second-zoom	A	chains 5	bound 690127	used 282556	slots 988073
+check	paris-2048x2048	bench-second-zoom	B	chains 5	bound 696303	used 283963	slots 999016
+check	paris-2048x2048	crossing-back-in	A	chains 5	bound 690127	used 282556	slots 988073
+check	paris-2048x2048	crossing-back-in	B	chains 4	bound 1031490	used 236451	slots 2074162

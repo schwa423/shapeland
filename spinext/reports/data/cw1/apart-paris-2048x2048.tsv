@@ -1,0 +1,23 @@
+levels	[16.0]
+use	pan, cut shapes apart	frames 82	made in all 327.44	worst frame 0: 60.53, bound 264.06, chains 5	frames that make 10
+row	pan, cut shapes apart	4	shapes	103.871	111.432	7.561	6.8	0.001	7.560	218.65	330.08	62.559	10.346	14.2	79942	14779	70
+row	pan, cut shapes apart	4	holdings	103.871	192.270	88.399	46.0	0.001	88.399	220.33	412.60	62.559	95.322	60.4	79942	14779	70
+row	pan, cut shapes apart	16	shapes	103.871	124.355	20.484	16.5	0.009	20.475	205.73	330.09	62.559	26.456	29.7	19986	3695	70
+row	pan, cut shapes apart	16	holdings	103.871	192.348	88.477	46.0	0.009	88.468	220.25	412.60	62.559	95.399	60.4	19986	3695	70
+row	pan, cut shapes apart	32	shapes	103.871	132.579	28.708	21.7	0.009	28.700	197.49	330.07	62.559	37.089	37.2	9993	1848	70
+row	pan, cut shapes apart	32	holdings	103.871	192.414	88.543	46.0	0.009	88.534	220.17	412.58	62.559	95.481	60.4	9993	1848	70
+row	pan, cut shapes apart	64	shapes	103.871	142.737	38.866	27.2	0.041	38.825	187.37	330.10	62.559	48.394	43.6	4997	924	70
+row	pan, cut shapes apart	64	holdings	103.871	192.610	88.739	46.1	0.041	88.698	220.00	412.61	62.559	95.645	60.5	4997	924	70
+row	pan, cut shapes apart	128	shapes	103.871	153.354	49.483	32.3	0.041	49.442	176.69	330.04	62.559	58.159	48.2	2499	462	70
+row	pan, cut shapes apart	128	holdings	103.871	192.807	88.936	46.1	0.041	88.894	219.68	412.48	62.559	95.907	60.5	2499	462	70
+row	pan, cut shapes apart	256	shapes	103.871	164.364	60.493	36.8	0.041	60.452	165.94	330.30	62.559	70.348	52.9	1250	231	70
+row	pan, cut shapes apart	256	holdings	103.871	193.724	89.853	46.4	0.041	89.812	219.15	412.88	62.559	96.825	60.7	1250	231	70
+row	pan, cut shapes apart	1024	shapes	103.871	186.647	82.776	44.3	0.304	82.472	225.44	412.09	62.559	95.776	60.5	313	58	70
+row	pan, cut shapes apart	1024	holdings	103.871	198.181	94.310	47.6	0.304	94.006	213.91	412.09	62.559	101.019	61.8	313	58	70
+claims	pan, cut shapes apart	4	a chain 5	groups with a block 17462	chunks by group 25666	their waste 44.60	a tile 236451
+claims	pan, cut shapes apart	16	a chain 5	groups with a block 17462	chunks by group 17462	their waste 225.57	a tile 236451
+claims	pan, cut shapes apart	32	a chain 5	groups with a block 17462	chunks by group 17462	their waste 511.66	a tile 236451
+claims	pan, cut shapes apart	64	a chain 5	groups with a block 17462	chunks by group 17462	their waste 1083.86	a tile 236451
+claims	pan, cut shapes apart	128	a chain 5	groups with a block 17462	chunks by group 17462	their waste 2228.25	a tile 236451
+claims	pan, cut shapes apart	256	a chain 5	groups with a block 17462	chunks by group 17462	their waste 4517.03	a tile 236451
+claims	pan, cut shapes apart	1024	a chain 5	groups with a block 17462	chunks by group 17462	their waste 18249.70	a tile 236451

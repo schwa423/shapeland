@@ -1,0 +1,6 @@
+check	paris-1280x800	bench-zoom	A	chains 2	bound 238463	used 212636	slots 351349
+check	paris-1280x800	bench-zoom	B	chains 2	bound 238816	used 213098	slots 353273
+check	paris-1280x800	bench-second-zoom	A	chains 3	bound 338825	used 212658	slots 351364
+check	paris-1280x800	bench-second-zoom	B	chains 3	bound 340363	used 213114	slots 353286
+check	paris-1280x800	crossing-back-in	A	chains 3	bound 338825	used 212658	slots 351364
+check	paris-1280x800	crossing-back-in	B	chains 3	bound 458184	used 143370	slots 607942

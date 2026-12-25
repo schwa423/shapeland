@@ -126,6 +126,8 @@ section.
   in a Metal buffer the renderer owns, with no wait and no copy back.
   Handing that to wgpu or a swapchain, and the scene mapping, stay
   open.
+  **Resolved (2026-12-24, D-176)** by design/038: a crate of its own, pixels copied
+  first, names issued above the renderers.
 
 - **OQ-25 — Gradients and images in Spinext.** Can gradients be
   specified so that Spinext's three implementations still agree byte for
@@ -589,7 +591,9 @@ section.
   here: the Shapeland crates, wgpu-profiler, Tracy, os_signpost and
   Instruments, and the trace format on Android and Fuchsia (D-103).
   Update 2026-12-23: the tracer is on `spinext` and passed its replay
-  (design/021); its overhead report (t6) is still to run.
+  (design/021). Its report is `spinext/reports/tracing.md`: compiled in
+  and off it costs nothing we can measure; its cost when on is not yet
+  judged. Application blocks have no GPU tracks.
   Tried 2026-12-23 at Josh's suggestion: `xctrace` records Metal System
   Trace and GPU counters from the command line, and exports "Compute
   Occupancy" as text (`spinext/reports/independent-dispatches.md`). Not
@@ -855,14 +859,18 @@ section.
   times is from memory). One more `testing` hook would place GPU stage
   slices exactly on the host timeline and test the reading of one tick
   a nanosecond. On Vulkan the counterpart would be calibrated
-  timestamps (from memory). Status: **Being built**
-  (D-129): Josh approved the hook.
+  timestamps (from memory). Status: **Resolved on Metal** (D-129;
+  `spinext/reports/tracing.md`): on this Mac a GPU tick is one
+  nanosecond, and stages are placed by paired readings of both clocks,
+  to 42 ns. Open for Vulkan.
 
 - **OQ-49 — When a located difference is established.** Raised by
   design/021. `trace-diff` and two sampling profiles report which
   slices or functions differ between two builds, with no rule for when
   such a difference is established, as OQ-46 asks for two blocks of
-  one build. Status: **Open**.
+  one build. `trace-diff` even prints `reproduced` where the judged
+  difference is not established (Paris `move`,
+  `spinext/reports/tracing.md`). Status: **Open**.
 
 - **OQ-50 — A Vector API for Flatland, gated like the Effects API.**
   Raised by Josh (2026-12-22), who imagines vector content introduced as
@@ -886,9 +894,13 @@ section.
 - **OQ-54 — What an effect's owner may learn:** frame timing against
   kept targets; whether a fallback is reported.
 - **OQ-55 — What a per-tile raster's conformance is:** its coverage
-  bytes, or a raster value recomputed for the test.
+  bytes, or a raster value recomputed for the test. **Resolved: its coverage
+  bytes, against coverage made from `cpu`'s raster value (design/034 section
+  7, D-156).**
 - **OQ-56 — A coverage pool in pages under a 128 MiB binding:** page
   size, how the blend selects a binding, what it costs.
+  **Resolved (2026-12-24, D-174):** design/037 keeps coverage in chunks of 64 KB in
+  up to eight buffers of at most 128 MiB each.
 - **OQ-57 — Slots when a frame issues several renders:** design/024
   section 2 proposes one slot a frame, as design/025.
   Status: **Resolved** by design/025 (approved, D-122); the renderer's
@@ -941,6 +953,11 @@ section.
   pixels in a row show and ten scattered ones do not; who may raise a
   budget; budgets a GPU family. Near OQ-55, OQ-61 and SPEC section 7.
   Status: **Open**.
+  Counted 2026-12-24 (`spinext/reports/pixel-differences.md`): stored exactly,
+  the differences float rounding makes take 149 bytes for all 769 goldens; a
+  stored histogram compared for equality catches an edge moved by 1/32 pixel
+  as nearly always as a hash; as limits, histograms work for rounding and not
+  for a change of rule. No second GPU was at hand.
 - **OQ-63 — Should a path carry the fact that it has no curves?** Josh,
   2026-12-23, on design/027: if the API lets a path say so, an on-disk
   form can record it, an import can skip work, and the file can be more
@@ -1068,6 +1085,33 @@ section.
   the worst test row reaches 1.31 of today's memory at best
   (`research/spinext-per-tile-open-points.md`, section 2). Later, if the
   exception of D-140 proves to hurt.
+  Counted (`spinext/reports/per-tile-pieces-count.md`): on Tiger 2048 with
+  a level change, blocks reserved are 7 times those used, 91% of them from
+  outline length; the tighter bound brings the reserve to 0.77 of today's,
+  not to the 0.715 needed, so Tiger's exception (D-140) stays either way.
+  2026-12-24, by the per-tile CPU model: with the count of pieces it can take
+  from the finished outline in place of an estimate from the outline's
+  length, the memory of all eight affected views would fall, Tiger's at 2048
+  from 1.71 to about 0.52 of today's (approximate: requests scaled evenly).
+  The price is not known: the outline must be walked on the CPU at its place
+  on screen, or counted on the GPU and read back.
+  Josh (2026-12-24): why not hand out an index at once and let the GPU store
+  under it where the bytes went? Then no size is needed when the memory is
+  reserved. Studied in `spinext/steps/ra1.md`.
+  Further (Josh): the GPU takes the next fixed-size chunk itself, and the
+  stored place is a chunk number and an offset in it. Worst case in bytes:
+  Paris at 2048 reserves about 441 MB and uses about 133 MB. The same table
+  of chunks might answer OQ-56.
+  **Resolved in part (2026-12-24, D-174):** design/037. The bound itself stays; what
+  it costs is only spare chunks. The rest is OQ-107.
+  When the chunks run out in the middle of a frame (Josh): drop the frame and
+  do it again with a larger allowance, so that it shows only as a hitch, which
+  the app and the system should have avoided; ideally the accounting names the
+  client that passed too much work.
+  Studied (`research/spinext-gpu-allocation.md`): chunks of 64 KB, stocked by
+  the CPU's bound, never miss and never copy to grow; Tiger's worst zoom frame
+  falls from 117 to 89 MB, Paris' from 541 to 349. Stocked by need, 31 and
+  220 MB, with 7 misses in 1,102 logged frames. design/037 is being drafted.
 - **OQ-84 — Coverage in fewer bytes (per-tile).** Raised by D-140, studied in
   `research/spinext-coverage-storage-findings.md`: keep only the 4 x 4 cells
   of a tile that an edge can touch. Exact, perhaps a quarter to half fewer
@@ -1103,3 +1147,124 @@ section.
   at 16 and 256 times walks at most 1.2 times what is in view. At 4,096 times
   the rule's wording leaves the verdict open (about 50 segments are in view).
   Open: whether to write the design, first step the demo's clipper.
+  Josh (2026-12-24): a made-up coastline is contrived, since a map
+  application would load tiles for its level of detail already; whether it is
+  worth it depends on the added complexity and the fixed cost for scenes that
+  do not use it, though the saving on Paris's deep zoom is not nothing. The
+  count says that saving (computed, about 1.2 of 7.6 ms) comes from dropping
+  whole small closed pieces out of view, not from cutting long outlines. So
+  the smaller candidate is a box for each closed piece of a large shape, with
+  no straight lines standing in: a closed piece wholly out of view adds
+  nothing to any pixel in view. Not designed; the fixed cost is to be stated.
+- **OQ-90 — The side-scroller with gradients.** Once gradients exist, a
+  version of the `meadow` scene that uses them, beside the plain one: for the
+  look, and because covered tiles then no longer hold one plain colour, so the
+  shortcut for those (probe `cov0`) misses them. A gradient that runs straight
+  down the screen keeps its pixels under a sideways pan; its map then has
+  A = 0 and D = 0, so comparing the map's integers would show it. That matters
+  once something downstream can redraw part of the screen (OQ on damage).
+  (Josh, 2026-12-24)
+  A more general test than "vertical" (Josh suspected one): with the map
+  restated about a fixed point of the screen, a tile's paint is unchanged
+  when those integers and the source are the same as last frame's. That
+  covers moves along the gradient's lines of equal colour in any direction,
+  and paints fixed to the screen; a tile wholly beyond an end stop is one
+  colour whatever the map does. Kept for the damage work.
+- **OQ-91 — A gradient's idea for more than colour.** Josh would like the
+  notion of a gradient (not necessarily the fast implementation) to be able to
+  feed varying inputs to physically based materials: roughness, height,
+  a normal. Part of OQ-26. A map gives a position from a pixel; what is read
+  there need not be a colour. To settle with OQ-26: how a material names
+  several such inputs, their formats, and that shading stays outside the
+  renderer boundary. (2026-12-24)
+- **OQ-92 — The rare slow frame of a long pan.** When the view leaves the
+  prepared area, the demo looks at every shape again to find that nearly none
+  has changed: 16 ms on Paris at 1280 x 800 against 4, with any renderer; a
+  zoomed-in pan also prepares what comes into view, not measured
+  (`research/spinext-pan-hitch.md`). The study's pick, keep each shape's
+  result and test only what enters or leaves, is about 200 to 250 lines and
+  mends the demo's own scene code; the part any client would gain from, a
+  commit of the retained layer that keeps shapes not asked for again, is worth
+  2.5 to 2.9 ms of it. First a trace of that frame and a figure for the
+  zoomed-in pan, at a quiet gate. (Josh asked for the cause, 2026-12-24)
+- **OQ-93 — Per-tile's first frames:** what pool growth costs in time, and whether a first size taken
+  from the scene avoids it.
+- **OQ-95 — Measured time on Vulkan:** which devices give it, at what delay, and what is reported without it.
+- **OQ-96 — Which effect goes first under a limit:** the front-most served first, or an order the caller names.
+- **OQ-97 — The device refuses an allocation:** today a panic in the renderer; an error, and what is on screen then, is a renderer design.
+- **OQ-98 — Blurs in batches:** blurs of one nesting depth in one pass and their inputs in one render, as shadows are, so that passes stop growing with the number of nodes.
+- **OQ-99 — Can a false "opaque" show what should stay hidden?** Spinext reads
+  such an image as opaque, so nothing beneath shows. A renderer that skips
+  what lies beneath on the word of the mark, but then blends, could show old
+  or foreign pixels. Matters once clients that do not trust each other share a
+  surface. (Josh, 2026-12-24, D-154)
+- **OQ-100 — More use of the GPU's shared (threadgroup) memory in per-tile:**
+  its sort reserves 16 KB a tile and the deepest tile seen needs 1.3. (a) A
+  smaller sort for short lists, so that more tiles might run at once; (b) sort
+  and blend in one dispatch, the list never written out; (c) a tile's paint
+  rows or gradient stops loaded once for its 256 pixels (the *rows* and
+  *stops* forms of the design/029 probe time this on today's path); (d) keys
+  hidden under an opaque tile dropped before the sort. Limits: it lives only
+  within one dispatch, and on Arm GPUs it is advised to be small. To probe
+  once per-tile's drawing stage exists (after design/034's t3). (Josh,
+  2026-12-24)
+- **OQ-101 — Images: sending only what changed** (Josh, 2026-12-24). A
+  caller that changes part of an image sends the changed rectangles only, for
+  the copy into the renderer's memory and for the damage on the display
+  alike; today it sends all texels and the image's whole place is damaged.
+  Goes with design/028's step o4.
+- **OQ-102 — An image's use, stated by the caller** (Josh, 2026-12-24). Should
+  a caller say when it makes an image whether its texels will change? One that
+  never changes (an emoji, an icon) could go into a shared atlas; one that
+  does, or a video, has memory of its own. Proposed form: the caller states
+  the use (fixed, or rewritable) and the renderer picks the place, so that no
+  renderer's atlas shows in the interface; rewriting a fixed image is an
+  error. Images from outside (design/028) are a third use. Today every image
+  is rewritable, and the Vello renderer gives each a texture of its own.
+- **OQ-103 — A better outside judge than resvg's pixels** (2026-12-24). The
+  corpus check compares with resvg within a tolerance; ours is often the closer
+  of the two to the exact shape, so an image can fail for resvg's error. (a)
+  Judge edges against the exact area, and keep resvg for what the exact area
+  cannot tell: that a file was read, stroked, filled and stacked as others
+  read it. (b) The inner corners of the corpus files' 1-pixel frame, where we
+  give 255 and the exact value is 191. Cause (known since the corpus study of
+  2026-12-12): kurbo's stroke outline overlaps itself at every inner join, and
+  R32 sums the overlap inside a pixel before it clamps. Josh, 2026-12-24: this
+  is the important one; design/036 is drafted. (D-162)
+- **OQ-104 — Shapes that overlap themselves** (2026-12-24, design/036). Fonts
+  with overlapping contours, strokes that cross themselves, authors' fills:
+  remove overlaps once per glyph, sample such shapes only, or accept it?
+  Decided with Shapeland's text design.
+- **OQ-105 — A standard stroker of our own** (2026-12-24, D-163). High quality
+  and good speed, outside the renderer. Which method for offset curves, joins
+  and caps; its error bound; edges made per stroke; what is kept when only the
+  zoom or the width changes; CPU, threads or GPU; which crate. Later, not now:
+  dashes, a width that varies along the stroke, a brush that follows a curve,
+  hairlines (perhaps in the renderer). Charter:
+  `research/stroking-charter.md`.
+  Studied 2026-12-24 (`research/stroking-findings.md`): lines emitted directly
+  at a level's tolerance, no curve fit; a width-free part kept per path; six
+  questions for Josh, none answered. Probe P1 (edges, time, error against
+  kurbo) comes before a design.
+  Counted since (`spinext/reports/curve-lines-count.md`, second round): two ways
+  of uneven steps that never passed the tolerance on our sets. By the rule set
+  beforehand the pieces of equal steps (P) stay, and the longest safe step (G)
+  misses by 0.2 points; the agent that counted would still take G on a CPU: 17 to
+  19% fewer stroke edges, about a third more time, and P is fragile on tiny
+  control legs. The bound for strokes is a sketch and one corpus stroke broke it
+  in one form of G. For Josh, with the design.
+- **OQ-106 — Chunks held by shapes of mixed age (per-tile).** Raised by
+  design/037 (draft): while typing or scrolling, a chunk stays taken as long as
+  one shape in it lives. Counted: with chunks freed shape by shape (D-173), 39 to
+  49 MB stay held after Paris's pans, about 1 on the Tiger. Josh's idea for the
+  rest: move live blocks out of nearly empty chunks a little at a time while idle
+  (perhaps for imported pictures too). To settle: what counts as idle, what the
+  extra GPU work costs a phone's battery, and whether to copy the blocks or make
+  the shapes again.
+  The size of a chunk belongs here too (D-177): 16 KB would halve what Paris's
+  pan at 2048 wastes (49 to 25 MB), at four times the chunks. To be timed on the
+  GPU once design/034's step t3 draws whole frames.
+- **OQ-107 — Coverage memory by need (per-tile).** design/037's part B
+  (draft): stock what recent frames used; on a miss drop the frame, redo it
+  with the exact need, and name the client (Josh, OQ-83). Built only if a
+  memory row asks for it.
