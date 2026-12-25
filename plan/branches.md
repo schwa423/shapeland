@@ -31,6 +31,7 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-e6` | Blur in the demo, and shadows made on the GPU (design/022, step e6) | merged | In `spinext` since 2026-12-23; can be cleaned up |
 | `spinext-dmg` | Counts damaged tiles whose pixels do not change (OQ-69) | experiment | Counted; its findings are on `spinext`, the program stays here |
 | `spinext-rule` | The new coverage rule in the product (design/034, r0 to r5) | active | merges only after Josh has seen the final file list and the rule's text |
+| `spinext-rule-fast` | From `spinext-rule`: win back the 6 to 10% that the new coverage rule costs the sort-based path's GPU flush (brief `r4b.md`) | active | joins `spinext-rule` if it helps |
 | `spinext-rule-metal` | The sort-based GPU path on the new rule (design/034, r4) | active | merges back into `spinext-rule` |
 | `spinext-pt-model` | Per-tile's CPU model (design/034, t1) | active | merges after the rule has merged |
 | `spinext-chunks` | Per-tile's coverage memory in chunks, CPU model only (design/037, approved, D-174) | done, waits | Merges after the new coverage rule (step r5) |
