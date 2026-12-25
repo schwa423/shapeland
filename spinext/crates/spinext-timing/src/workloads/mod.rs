@@ -38,11 +38,14 @@
 //! zoom frame of Tiger at 2048 × 2048 with its flush joined to the render
 //! and apart from it, and the `bench` and `bench-second` zoom frame of
 //! Paris at 1280 × 800 paced at 100 ms (the `flush-apart` and
-//! `bench-paced` blocks, design/019 section 8), and the `bench` move frame
-//! of Paris under one instance that covers the surface, a fill or an image
-//! (the `image-cover` blocks, design/024 prediction 9), and the test kit's
-//! desktop with eight windows and the demo's cards with shadows and a blur
-//! (the `windows` and `cards` blocks); [`run_units`] runs them.
+//! `bench-paced` blocks, design/019 section 8), the `bench` move frame of
+//! Paris under one instance that covers the surface, a fill or an image
+//! (the `image-cover` blocks, design/024 prediction 9), level crossings of
+//! Tiger and Paris with the paths without curves held once for all levels
+//! or not (the `shared-levels` blocks, design/027 section 5,
+//! [`shared_levels`]), and the test kit's desktop with eight windows and the
+//! demo's cards with shadows and a blur (the `windows` and `cards` blocks);
+//! [`run_units`] runs them.
 //! design/017's counts, CPU only, are the subcommand [`flat_counts`]
 //! (macOS), its bounds and R in [`flat_bounds`].
 //! The types and functions here that hold no GPU state are plain Rust on
@@ -110,6 +113,7 @@ mod image_cover;
 mod paced;
 #[cfg(target_os = "macos")]
 mod prepare;
+pub mod shared_levels;
 #[cfg(target_os = "macos")]
 mod stages;
 #[cfg(all(test, target_os = "macos"))]
@@ -357,6 +361,12 @@ pub enum Unit {
     /// ([`bench::image_cover_block`]), whose name does not say which cover.
     /// [`IMAGE_COVER_UNITS`]; the group `image-cover`.
     ImageCover(&'static str),
+    /// design/027 section 5 (step s2): level crossings of a bench unit
+    /// and its zoom frame, every stage's shared levels at
+    /// [`shared_levels::SHARED_LEVELS_CAP`], one block for each of
+    /// [`shared_levels::SharedKind::ALL`]. [`SHARED_LEVELS_UNITS`]; the
+    /// group `shared-levels`.
+    SharedLevels(&'static str),
 }
 
 impl Unit {
@@ -405,6 +415,7 @@ impl Unit {
             Unit::FlushApart(s) => format!("flush-apart:{s}"),
             Unit::BenchPaced(s) => format!("bench-paced:{s}"),
             Unit::ImageCover(s) => format!("image-cover:{s}"),
+            Unit::SharedLevels(s) => format!("shared-levels:{s}"),
         }
     }
 
@@ -541,6 +552,13 @@ pub const BENCH_PACED_UNITS: [Unit; 1] = [Unit::BenchPaced("paris-1280x800")];
 pub const IMAGE_COVER_UNITS: [Unit; 2] = [
     Unit::ImageCover("paris-1280x800"),
     Unit::ImageCover("paris-2048x2048"),
+];
+
+/// design/027 section 5: the `shared-levels` units, Tiger and Paris at
+/// 1280 × 800. Not in the default set.
+pub const SHARED_LEVELS_UNITS: [Unit; 2] = [
+    Unit::SharedLevels("tiger-1280x800"),
+    Unit::SharedLevels("paris-1280x800"),
 ];
 
 /// The `bench-second` units, over [`bench::BENCH_UNITS`]' four units
