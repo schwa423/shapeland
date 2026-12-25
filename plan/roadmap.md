@@ -86,6 +86,8 @@ detail):
   the rule in one merge (r0 to r5), then the path behind a setting (t1 to
   t10), then one judged comparison (c1). Its coverage memory is held in chunks
   (design/037, approved, D-174), built in the CPU model before t2.
+- [ ] Shapeland draws with Spinext (design/038, approved, D-176): s1 to s3,
+  after the gradients merge; then Spinext presents its own picture (a design).
 - Research: GPU scaling and a per-tile probe (D-92, D-100;
   `research/spinext-gpu-scaling-findings.md`,
   `research/spinext-gpu-scaling-followup.md`); three application

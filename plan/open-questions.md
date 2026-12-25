@@ -126,6 +126,8 @@ section.
   in a Metal buffer the renderer owns, with no wait and no copy back.
   Handing that to wgpu or a swapchain, and the scene mapping, stay
   open.
+  **Resolved (2026-12-24, D-176)** by design/038: a crate of its own, pixels copied
+  first, names issued above the renderers.
 
 - **OQ-25 — Gradients and images in Spinext.** Can gradients be
   specified so that Spinext's three implementations still agree byte for

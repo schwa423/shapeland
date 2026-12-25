@@ -1,5 +1,5 @@
 # 038 — Spinext behind Shapeland's renderer interface
-Status: Draft
+Status: Approved (2026-12-24, D-176), steps s1 to s3
 Answers: OQ-24 (the scene mapping, and the picture's first way to the
 screen). Bears on OQ-36, OQ-53, OQ-102, D-37 items 3 and 4. Picks 1
 and 2 are answered (D-172), 3 to 8 too (D-175).

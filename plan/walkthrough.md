@@ -530,6 +530,6 @@ item when he has gone over it. He may undo any of them.
   them, with two new tests. A mistake of ours that shows at the same moment as a
   GPU failure is no longer reported. design/030's list of what a recovery forgets
   is now shorter than the code's; its approved text is not edited.
-- [ ] **design/038, Spinext behind Shapeland's renderer interface** (2026-12-24,
+- [x] **design/038, Spinext behind Shapeland's renderer interface** (approved, D-176) (2026-12-24,
   draft, reviewed and revised): eight picks, approval for steps s1 to s3 only. s1
   shows the harness's moving shapes drawn by Spinext, on the CPU and the GPU.

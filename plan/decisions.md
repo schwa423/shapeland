@@ -2491,3 +2491,10 @@ Josh, on the draft design/038 (not approved yet):
 - **Q7:** images, gradients and effects on Spinext, sweep gradients, strokes and two
   windows come later; the first version draws filled shapes.
 - **Q8:** built after `spinext-paint-core` has merged, in steps s1 to s3.
+
+## D-176 — design/038 approved: Shapeland draws with Spinext (2026-12-24)
+
+Josh approved steps s1 to s3 with the picks of D-172 and D-175, and the one line
+that changes in `crates/render/src/spinext_tests.rs`. They start once the new
+coverage rule and then the gradients have merged. Not covered: Spinext putting its
+own picture in the window (a design of its own, next), the limits against Vello.
