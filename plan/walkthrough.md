@@ -351,7 +351,7 @@ item when he has gone over it. He may undo any of them.
 - [x] (gone over 2026-12-25, OQ-117) **Rounding allowed in the picture check of the cards' timing blocks**
   (`spinext/steps/fr0.md`): one level of 255 for each shadow lying over
   another, two more under a blurred panel; at most five.
-- [ ] **Why "send shapes to the GPU earlier" and "straight-lines sharing" are
+- [x] (moot: sending early was dropped, D-167) **Why "send shapes to the GPU earlier" and "straight-lines sharing" are
   hard to combine** (Josh asked for this one to be explained in more detail).
   From the review (`spinext/reports/review-033-s.md`, point 1): sharing holds
   each straight-edged shape once for all detail levels, and takes note of who
