@@ -1102,6 +1102,10 @@ section.
   do it again with a larger allowance, so that it shows only as a hitch, which
   the app and the system should have avoided; ideally the accounting names the
   client that passed too much work.
+  Studied (`research/spinext-gpu-allocation.md`): chunks of 64 KB, stocked by
+  the CPU's bound, never miss and never copy to grow; Tiger's worst zoom frame
+  falls from 117 to 89 MB, Paris' from 541 to 349. Stocked by need, 31 and
+  220 MB, with 7 misses in 1,102 logged frames. design/037 is being drafted.
 - **OQ-84 — Coverage in fewer bytes (per-tile).** Raised by D-140, studied in
   `research/spinext-coverage-storage-findings.md`: keep only the 4 x 4 cells
   of a tile that an edge can touch. Exact, perhaps a quarter to half fewer
