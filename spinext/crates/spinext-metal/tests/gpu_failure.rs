@@ -268,6 +268,22 @@ cases! {
     ///
     /// Mutation: the unread flat rows kept.
     drops_after_a_recovery;
+
+    /// A renderer dropped with a prepared chain's or a chunked fill's
+    /// overflow words unread, which hold an overflow: a drop that meets a
+    /// failure, or comes after one, does not read them; without a failure
+    /// it reports them.
+    ///
+    /// Mutations: a drop that panics at the failed poll or wait, or reads
+    /// the words after it; one that does not wait for a chunked fill.
+    drops_with_overflow_words_unread;
+    /// The same words unread at a recovery: neither a drop nor a later
+    /// flush reads or waits for them, though their lost value is then at
+    /// most `completed()`, and an overflow after it is reported as ever.
+    ///
+    /// Mutations: the chunked fills' counts or the prepared chains' words
+    /// kept by the recovery.
+    overflow_words_at_a_recovery;
 }
 
 #[cfg(target_os = "macos")]
@@ -338,6 +354,9 @@ mod cases {
     /// In the text of a flat overflow's report.
     const OVERFLOW_TEXT: &str = "a flat chain exceeded its piece or item bound";
 
+    /// In the text of a prepared or a chunked fill's.
+    const PIECE_OVERFLOW_TEXT: &str = "a fill's pieces exceeded their bound";
+
     pub fn run(case: &str) {
         if MTLCreateSystemDefaultDevice().is_none() {
             println!("{NO_DEVICE}");
@@ -389,6 +408,8 @@ mod cases {
             "dirty_memory" => dirty_memory(),
             "behind_a_long_frame" => behind_a_long_frame(),
             "drops_after_a_recovery" => drops_after_a_recovery(),
+            "drops_with_overflow_words_unread" => drops_with_overflow_words_unread(),
+            "overflow_words_at_a_recovery" => overflow_words_at_a_recovery(),
             _ => panic!("unknown case {case}"),
         });
         println!("{PASSED}: {case}");
@@ -2945,6 +2966,142 @@ mod cases {
                 }
             }
             w.finish();
+        }
+    }
+
+    // ------------------------------- overflow words of prepared fills
+
+    /// The two kinds of prepared fill whose overflow words the renderer
+    /// keeps unread: a chain's, one row of a staging set, and those of a
+    /// fill over the piece capacity, a buffer per chunk.
+    const KINDS: [&str; 2] = ["a prepared chain", "a chunked fill"];
+
+    /// Commits one flush, of value `at`, whose one fill is of `kind` and
+    /// has more pieces than the keys it is made to reserve, so that its
+    /// kernels keep to the reserve and set the overflow word. Not waited
+    /// for. The reserve is taken back: later fills have theirs.
+    fn overflow_prepared(r: &mut MetalRenderer, kind: &str, fail: bool) {
+        let fills = if kind == KINDS[0] {
+            r.force_chain_reserve(1);
+            squares(1)
+        } else {
+            r.force_piece_capacity(64);
+            r.force_fill_reserve(1);
+            tall(1)
+        };
+        r.rasterize_all(&fills).expect("queued");
+        if fail {
+            r.fail_commit(1);
+        }
+        r.flush_no_wait();
+        let log = r.flush_log();
+        let chunked = u32::from(kind == KINDS[1]);
+        assert_eq!((log.chains, log.chunked_fills), (1 - chunked, chunked));
+        r.force_chain_reserve(u32::MAX);
+        r.force_fill_reserve(u32::MAX);
+    }
+
+    fn overflowed_prepared(kind: &str, fail: bool) -> MetalRenderer {
+        let mut r = fresh(Stages::All);
+        overflow_prepared(&mut r, kind, fail);
+        r
+    }
+
+    /// Drops `r`, whose last flush, of value `last`, overflowed without a
+    /// failure: the drop reports it. It adds no wait for a prepared chain,
+    /// so the flush is waited for first, which reads nothing.
+    fn assert_reported(what: &str, r: MetalRenderer, last: TimelineValue) {
+        r.wait_until(last);
+        assert_eq!(r.bound_overflows(), 0, "{what}: read by the wait");
+        let text = panic_text(what, move || drop(r));
+        assert!(text.contains(PIECE_OVERFLOW_TEXT), "{what}: {text:?}");
+    }
+
+    fn drops_with_overflow_words_unread() {
+        // Behind a long frame: the drop waits, once, for the chunked
+        // fill's value, and reports. (For a chain it would not wait.)
+        repeated("a chunked fill running at the drop", |what| {
+            let mut w = World::new(what, fresh(Stages::All));
+            w.long().expect("nothing fails");
+            overflow_prepared(&mut w.r, KINDS[1], false);
+            let World { r, .. } = w;
+            let start = tally();
+            let text = panic_text(what, move || drop(r));
+            assert!(text.contains(PIECE_OVERFLOW_TEXT), "{what}: {text:?}");
+            // No wait: its poll found the fill complete already.
+            tally().since(start).waits == 1
+        });
+
+        for kind in KINDS {
+            let control = overflowed_prepared(kind, false);
+            assert_reported(&format!("{kind}, the control"), control, tv(1));
+
+            // The drop is the first to look: it reads nothing, whether its
+            // poll sees the failure or a command buffer still running.
+            let r = overflowed_prepared(kind, true);
+            let start = tally();
+            drop(r);
+            assert_eq!(tally().since(start).bytes_read, 0, "{kind}, unseen: read");
+
+            let what = format!("{kind}, latched");
+            let r = overflowed_prepared(kind, true);
+            until_latched(&what, &r);
+            assert_eq!(r.bound_overflows(), 0, "{what}: read by a poll");
+            let start = tally();
+            drop(r);
+            assert_eq!(tally().since(start), Tally::default(), "{what}");
+
+            for latched in [false, true] {
+                let what = format!("{kind}, panicking, latched {latched}");
+                let r = overflowed_prepared(kind, true);
+                if latched {
+                    until_latched(&what, &r);
+                }
+                let start = tally();
+                let text = panic_text(&what, move || {
+                    let _held = r;
+                    panic!("an outer panic");
+                });
+                assert_eq!(text, "an outer panic", "{what}");
+                assert_eq!(tally().since(start), Tally::default(), "{what}");
+            }
+        }
+    }
+
+    fn overflow_words_at_a_recovery() {
+        for kind in KINDS {
+            for lose in [false, true] {
+                let what = format!("{kind} unread at a recovery, overwritten {lose}");
+                let recovered = || {
+                    let r = overflowed_prepared(kind, true);
+                    until_latched(&what, &r);
+                    let mut w = World::new(&what, r);
+                    w.lose = lose;
+                    w.refused();
+                    w.recover(false);
+                    // The lost value is completed: were the words kept,
+                    // nothing would tell them from those of work that ran.
+                    assert_eq!(w.r.completed(), tv(1), "{what}");
+                    assert_eq!(w.r.bound_overflows(), 0, "{what}: read");
+                    w
+                };
+
+                let World { r, .. } = recovered();
+                let start = tally();
+                drop(r);
+                assert_eq!(tally().since(start), Tally::default(), "{what}: the drop");
+
+                // Flushes, reads and renders poll and learn: none meets
+                // the words of before.
+                let mut w = recovered();
+                assert_eq!(afterwards(&mut w), Ok(()), "{what}");
+                assert_eq!(w.r.bound_overflows(), 0, "{what}: read afterwards");
+                w.finish();
+
+                let World { mut r, .. } = recovered();
+                overflow_prepared(&mut r, kind, false);
+                assert_reported(&format!("{what}, another after it"), r, tv(2));
+            }
         }
     }
 }

@@ -80,8 +80,8 @@ pub const RC_FLAT_LEN: u32 = 8;
 /// design/017: word of `rc`: the scan's total over a flat chain's item
 /// counts.
 pub const RC_FLAT_TOTAL: u32 = 9;
-/// design/017: word of `rc`: bit 0 set when `batch_emit` clamped the
-/// chain's keys, bit 1 when `flat_expand` clamped its items.
+/// design/017: word of `rc`: bit 0 set when `batch_emit` or `raster_emit`
+/// clamped the chain's keys, bit 1 when `flat_expand` clamped its items.
 pub const RC_OVERFLOW: u32 = 10;
 
 /// Words per fill of a batch's fill scratch: the least and greatest
@@ -390,7 +390,8 @@ pub struct RasterParams {
     pub rows_cap: u32,
     /// The reduce's key bound (at least 1), for which its keys, flags,
     /// positions, run starts, run sums, entries and entry rows are sized:
-    /// the kernels clamp the key, run and entry counts to it.
+    /// the kernels clamp the key, run and entry counts to it, and
+    /// `raster_emit()` its key writes.
     pub keys_cap: u32,
     /// The partial sums the `values` buffer holds (at least 1): a merge
     /// key's index is clamped below it.
@@ -969,5 +970,33 @@ mod tests {
             c: [0, 0],
         };
         assert_eq!(spinext_core::transform_point(&unit, [-7, 9]), [-7, 9]);
+    }
+
+    /// `rasterize.metal` names the area bias itself, since the header's
+    /// constant of that name is not the one in use
+    /// (`spinext_core::layout::PIECE_AREA_BIAS`): the two are equal, and no
+    /// kernel's code reads the header's.
+    #[test]
+    fn the_area_bias_is_the_layouts() {
+        let raster = include_str!("rasterize.metal");
+        let line = format!(
+            "constant uint AREA_BIAS = {}u;",
+            spinext_core::layout::PIECE_AREA_BIAS
+        );
+        assert_eq!(raster.matches(&line).count(), 1, "{line}");
+        for source in [
+            raster,
+            include_str!("composite.metal"),
+            include_str!("images.metal"),
+            include_str!("place.metal"),
+            include_str!("flat.metal"),
+            include_str!("xform.metal"),
+            SCAN_SOURCE,
+        ] {
+            for line in source.lines() {
+                let code = line.split("//").next().unwrap_or_default();
+                assert!(!code.contains("PIECE_AREA_BIAS"), "{line}");
+            }
+        }
     }
 }

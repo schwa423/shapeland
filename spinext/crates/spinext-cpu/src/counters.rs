@@ -32,8 +32,9 @@ pub struct RasterCounts {
     /// The prepared fill's segment count (R21), horizontal segments
     /// included.
     pub segments: u64,
-    /// The number of pieces (R25) over all segments. A piece whose cover
-    /// and area are both 0 counts; a horizontal segment has none (R23).
+    /// The number of contributions (R26) other than (0, 0) over all band
+    /// pieces (R24) of all segments, counted before any summing; a
+    /// horizontal segment has none (R23).
     pub pieces: u64,
     /// The number of entries: pixels whose (cover, area) is not (0, 0).
     pub entries: u64,

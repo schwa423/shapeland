@@ -934,6 +934,24 @@ const FLAT_ITEM_DISPATCHES: u32 = 4;
 /// `RC_OVERFLOW` word set.
 const FLAT_OVERFLOW: &str = "internal error: a flat chain exceeded its piece or item bound";
 
+/// Forgets each staging set's counts rows in `unread` whose value is at most
+/// `completed`, and returns how many of their `RC_OVERFLOW` words were
+/// non-zero.
+fn take_overflows(unread: &mut [Option<UnreadWords>], completed: TimelineValue) -> u64 {
+    let mut over = 0;
+    for unread in unread {
+        let ready = |u: &mut UnreadWords| u.value.is_some_and(|v| v <= completed);
+        let Some(u) = unread.take_if(ready) else {
+            continue;
+        };
+        for &at in &u.offsets {
+            let word: u32 = read_one(&u.rc, at + 4 * crate::msl::RC_OVERFLOW as usize);
+            over += u64::from(word != 0);
+        }
+    }
+    over
+}
+
 /// Writes the buffer of the rows that the image form of composite reads
 /// into `buffer`, under [`Persistent::write`]'s contract: an [`ImageHead`],
 /// the image rows, the paint rows; one row of zeros for an empty table, so
@@ -1521,6 +1539,17 @@ pub struct MetalRenderer {
     force_error: bool,
     /// The chunks the last rasterize on the GPU took.
     last_chunks: u32,
+    /// Per fill rasterized in chunks into the pool, the value of its last
+    /// command buffer and its counts buffers, whose overflow words no read
+    /// has seen.
+    chunk_counts: Vec<(TimelineValue, Vec<Retained<Buffer>>)>,
+    /// Per staging set, the counts rows of the prepared chains its last
+    /// flush wrote, whose overflow words no read has seen
+    /// ([`Self::read_chain_words`]).
+    chain_words: [Option<UnreadWords>; ALL_SETS],
+    /// The most keys a prepared chain reserves: `u32::MAX`, or the forced
+    /// reserve.
+    chain_reserve: u32,
     /// The id the next raster gets; ids are never reused.
     pub(crate) next_id: u32,
     /// Each id's header slot in the pool, indexed by the id: the held or
@@ -1680,6 +1709,9 @@ impl MetalRenderer {
                 piece_max_bits: BATCH_PIECE_MAX_BITS,
                 force_error: false,
                 last_chunks: 0,
+                chunk_counts: Vec::new(),
+                chain_words: core::array::from_fn(|_| None),
+                chain_reserve: u32::MAX,
                 next_id: 0,
                 rasters: Vec::new(),
                 pool,
@@ -1927,13 +1959,18 @@ impl MetalRenderer {
     /// flight: releases every raster, flat path and image, drops the
     /// target, and drops what a call the failure met left half way: the
     /// queues, the open group and chains, marks that wait for a value, the
-    /// unread error words and flat rows, the timing probe's open entries.
-    /// The staging sets keep their busy-until, which is complete.
+    /// unread error words, and overflow words of flat rows, chunked fills
+    /// and prepared chains, the timing probe's open entries. The overflow
+    /// words must go: `completed` passes the lost values at the reset, so
+    /// the next poll would read them as those of work that ran. The staging
+    /// sets keep their busy-until, which is complete.
     fn release_all(&mut self) {
         self.rasters.fill(RELEASED);
         self.bounds.clear();
         self.pool.reset();
         self.flat.reset();
+        self.chunk_counts.clear();
+        self.chain_words = core::array::from_fn(|_| None);
         self.images.reset();
         self.target = None;
         self.queue.clear();
@@ -1969,11 +2006,15 @@ impl MetalRenderer {
         for counts in passes.filter_map(|p| p.counts.buffer.as_ref()) {
             write_at(counts, 4 * COUNT_ERROR as usize, &[1u32]);
         }
-        for unread in self.flat.unread.iter().flatten() {
+        let overflow = 4 * crate::msl::RC_OVERFLOW as usize;
+        let sets = self.flat.unread.iter().chain(&self.chain_words);
+        for unread in sets.flatten() {
             for &at in &unread.offsets {
-                let word = at + 4 * crate::msl::RC_OVERFLOW as usize;
-                write_at(&unread.rc, word, &[1u32]);
+                write_at(&unread.rc, at + overflow, &[1u32]);
             }
+        }
+        for rc in self.chunk_counts.iter().flat_map(|(_, counts)| counts) {
+            write_at(rc, overflow, &[1u32]);
         }
     }
 
@@ -2435,6 +2476,13 @@ impl MetalRenderer {
             self.timeline.completed(),
             self.staging_busy_until[set]
         );
+        if chained {
+            // The set's last chains are complete, and their counts rows are
+            // about to be written over. This set's alone: which others are
+            // complete depends on the GPU's speed, and the logs count the
+            // bytes read.
+            self.read_chain_words(set..set + 1, self.timeline.completed());
+        }
         let mut log = FlushLog {
             fills: (self.queue.len() + self.flat.queue.len()) as u32,
             flat_fills: self.flat.queue.len() as u32,
@@ -2443,7 +2491,7 @@ impl MetalRenderer {
         let mut created = 0u32;
         let tables = self.staging[set].reserve(&self.kernels.device, &plan.ends, &mut created);
         let mut tables_slice = span!("write_tables");
-        self.flush_uploaded = self.write_tables(&plan, &tables);
+        self.flush_uploaded = self.write_tables(&plan, &tables, set);
         let (flat, flat_rows_table, flat_bytes) =
             self.write_flat_tables(&plan, &tables, set, &mut created);
         self.flush_uploaded += flat_bytes;
@@ -2529,8 +2577,19 @@ impl MetalRenderer {
 
     /// Writes `plan`'s chains' tables into the staging buffers `tables`,
     /// each chain's at its offsets, and records the chained fills for
-    /// [`Self::last_largest_walk`]; returns the bytes written.
-    fn write_tables(&mut self, plan: &FlushPlan, tables: &Tables<Retained<Buffer>>) -> u64 {
+    /// [`Self::last_largest_walk`] and the counts rows as staging set
+    /// `set`'s unread words; returns the bytes written.
+    ///
+    /// # Panics
+    ///
+    /// If there are chains and the set holds committed words of prepared
+    /// chains that no read has seen.
+    fn write_tables(
+        &mut self,
+        plan: &FlushPlan,
+        tables: &Tables<Retained<Buffer>>,
+        set: usize,
+    ) -> u64 {
         self.last_chained.clear();
         let mut uploaded = 0u64;
         for chain in &plan.chains {
@@ -2583,6 +2642,19 @@ impl MetalRenderer {
             rc[raster::RC_ITEMS as usize] = chain.cell_runs as u32;
             write_at(&tables.rc, at.rc, &rc);
             uploaded += chain.sizes().total() as u64;
+        }
+        if !plan.chains.is_empty() {
+            assert!(
+                self.chain_words[set]
+                    .as_ref()
+                    .is_none_or(|u| u.value.is_none()),
+                "internal error: staging set {set}'s counts rows rewritten unread"
+            );
+            self.chain_words[set] = Some(UnreadWords {
+                rc: tables.rc.clone(),
+                offsets: plan.chains.iter().map(|c| c.at.rc).collect(),
+                value: None,
+            });
         }
         uploaded
     }
@@ -2754,7 +2826,7 @@ impl MetalRenderer {
                 first: own.take(),
                 timeline: &self.timeline,
             };
-            let (committed, last, chunks) = raster::rasterize_into_pool(
+            let placed = raster::rasterize_into_pool(
                 &self.kernels,
                 sorter(),
                 keys,
@@ -2763,17 +2835,19 @@ impl MetalRenderer {
                 self.piece_capacity,
                 into,
             )?;
-            log.command_buffers += committed;
-            self.last_chunks = chunks;
+            log.command_buffers += placed.command_buffers;
+            self.last_chunks = placed.chunks;
             log.chunked_fills += 1;
             self.pool.flushed(&[q.header], bound, u64::from(q.rows) + 1);
             // Committed by `rasterize_into_pool`, the fill's last command
             // buffer gets its value now; nothing is committed in between.
             // (As `Self::committed`, but for the staging set, whose chains
             // are not encoded yet.)
+            let last = placed.last.expect("a raster placed in the pool");
             let value = self.timeline.commit(last);
             self.pool.committed(value);
             self.flushes.push(value);
+            self.chunk_counts.push((value, placed.counts));
         }
         // The chains go into `into` when given. Else into `own` if no
         // chunked fill took it (it may hold the compaction and growth),
@@ -2800,7 +2874,7 @@ impl MetalRenderer {
                 fill_count: chain.fill_count(),
                 row_words: chain.row_words,
                 key: chain.key(),
-                pieces_bound: chain.pieces as usize,
+                pieces_bound: chain.pieces.min(u64::from(self.chain_reserve)) as usize,
             };
             log.items += chain.cell_runs as u32;
             log.dispatches += encode_emit(
@@ -3121,10 +3195,12 @@ impl MetalRenderer {
         self.pool.committed(value);
         if let Some(set) = self.staging_uncommitted.take() {
             self.staging_busy_until[set] = Some(value);
-            if let Some(u) = &mut self.flat.unread[set]
-                && u.value.is_none()
-            {
-                u.value = Some(value);
+            for unread in [&mut self.flat.unread[set], &mut self.chain_words[set]] {
+                if let Some(u) = unread
+                    && u.value.is_none()
+                {
+                    u.value = Some(value);
+                }
             }
         }
     }
@@ -3132,28 +3208,72 @@ impl MetalRenderer {
     /// design/017 "Reporting": reads each staging set whose flat counts
     /// rows are unread and whose value is at most `completed` (shared and
     /// complete: no wait), adds one per non-zero `RC_OVERFLOW` word to the
-    /// overflow count and forgets the rows; then, if a word was non-zero
+    /// overflow count and forgets the rows; the same for each fill
+    /// rasterized in chunks, a word per chunk. Then, if a word was non-zero
     /// and the thread is not already panicking, panics with the report.
-    /// Counting and forgetting come before the panic.
-    fn read_flat_words(&mut self, completed: TimelineValue) {
-        let mut over = 0u64;
-        for unread in &mut self.flat.unread {
-            let ready = unread
-                .as_ref()
-                .is_some_and(|u| u.value.is_some_and(|v| v <= completed));
-            if !ready {
-                continue;
+    /// Counting and forgetting come before the panic. The prepared chains'
+    /// words are [`Self::read_chain_words`]'s.
+    fn read_overflow_words(&mut self, completed: TimelineValue) {
+        let over = take_overflows(&mut self.flat.unread, completed);
+        let mut chunked = 0u64;
+        self.chunk_counts.retain(|(value, counts)| {
+            let ready = *value <= completed;
+            if ready {
+                chunked += raster::overflows(counts);
             }
-            let u = unread.take().expect("ready above");
-            for &at in &u.offsets {
-                let word: u32 = read_one(&u.rc, at + 4 * crate::msl::RC_OVERFLOW as usize);
-                over += u64::from(word != 0);
-            }
+            !ready
+        });
+        self.flat.bound_overflows += over + chunked;
+        if over + chunked > 0 && !std::thread::panicking() {
+            panic!(
+                "{}",
+                if over > 0 {
+                    FLAT_OVERFLOW
+                } else {
+                    raster::PIECE_OVERFLOW
+                }
+            );
         }
+    }
+
+    /// As [`Self::read_overflow_words`], for the prepared chains of the
+    /// staging sets `sets`, 4 bytes per chain: every set's with what else
+    /// their flushes wrote for the CPU, the pool's headers
+    /// ([`Self::learn_complete`]), and at the renderer's drop; else one
+    /// set's, by the flush with chains that takes the set next, before it
+    /// writes over the rows. So a render that neither learns nor carries a
+    /// flush with chains reads none of them.
+    fn read_chain_words(&mut self, sets: core::ops::Range<usize>, completed: TimelineValue) {
+        let over = take_overflows(&mut self.chain_words[sets], completed);
         self.flat.bound_overflows += over;
         if over > 0 && !std::thread::panicking() {
-            panic!("{FLAT_OVERFLOW}");
+            panic!("{}", raster::PIECE_OVERFLOW);
         }
+    }
+
+    /// Before the last read of the overflow words, at the renderer's drop:
+    /// polls if any set's or chunked fill's are unread, then waits for the
+    /// last value of those with flat rows or a chunked fill's counts.
+    fn wait_unread(&self) -> Result<(), Error> {
+        let last = self
+            .flat
+            .unread
+            .iter()
+            .flatten()
+            .filter(|u| !u.offsets.is_empty())
+            .filter_map(|u| u.value)
+            .chain(self.chunk_counts.iter().map(|&(value, _)| value))
+            .max();
+        if last.is_none() && self.chain_words.iter().all(Option::is_none) {
+            return Ok(());
+        }
+        let completed = self.timeline.try_poll()?;
+        if let Some(last) = last
+            && last > completed
+        {
+            self.timeline.try_wait_until(last)?;
+        }
+        Ok(())
     }
 
     /// The timeline's completed value as last seen, without polling.
@@ -3177,7 +3297,7 @@ impl MetalRenderer {
     pub(crate) fn sync_pool(&mut self) -> Result<u32, Error> {
         let blocked = self.wait_flushes()?;
         let completed = self.timeline.completed();
-        self.read_flat_words(completed);
+        self.read_overflow_words(completed);
         self.learn_complete(completed);
         self.pool.fold_pending(completed);
         Ok(blocked)
@@ -3185,8 +3305,10 @@ impl MetalRenderer {
 
     /// Reads, without waiting, what the flushes wrote of the pool as far as
     /// `completed` covers it (`GpuPool::learn`), each learned raster's
-    /// bound becoming its header's.
+    /// bound becoming its header's; before that, the overflow words of the
+    /// prepared chains that made it ([`Self::read_chain_words`]).
     fn learn_complete(&mut self, completed: TimelineValue) {
+        self.read_chain_words(0..ALL_SETS, completed);
         for header in self.pool.learn(completed) {
             let bound = RasterBound::of_header(&self.pool.mirror[header as usize]);
             self.set_bound(header, bound);
@@ -3198,7 +3320,7 @@ impl MetalRenderer {
     fn poll_flushes(&mut self) -> Result<TimelineValue, Error> {
         let completed = self.timeline.try_poll()?;
         self.flushes.retain(|&v| v > completed);
-        self.read_flat_words(completed);
+        self.read_overflow_words(completed);
         Ok(completed)
     }
 
@@ -4195,7 +4317,7 @@ impl Renderer for MetalRenderer {
         self.timeline.try_wait_until(ready)?;
         let completed = self.timeline.completed();
         self.flushes.retain(|&v| v > completed);
-        self.read_flat_words(completed);
+        self.read_overflow_words(completed);
         self.learn_complete(completed);
         let (h, starts, entries) = self.pool.raster(header, completed);
         self.pool.fold_pending(completed);
@@ -4463,31 +4585,26 @@ impl MetalRenderer {
 }
 
 /// design/017 "Reporting": a renderer whose staging set holds flat counts
-/// rows not yet read waits, at teardown only, for the last value of such a
-/// set and reads them. On a thread already panicking it counts and does
-/// not panic. At a failed command buffer, seen here or before, it reads
-/// nothing and returns (design/030).
+/// rows not yet read, or with a chunked fill's counts not yet read, waits,
+/// at teardown only, for the last value of such a set or fill and reads
+/// them. The counts rows of prepared chains add no wait: they are read if a
+/// poll, or that wait, finds them complete. On a thread already panicking it
+/// neither polls nor waits: it counts what is known complete and does not
+/// panic. At a failed command buffer, seen here or before, it reads nothing
+/// and returns (design/030).
 impl Drop for MetalRenderer {
     fn drop(&mut self) {
-        let last = self
-            .flat
-            .unread
-            .iter()
-            .flatten()
-            .filter(|u| !u.offsets.is_empty())
-            .filter_map(|u| u.value)
-            .max();
-        let Some(last) = last else {
-            return;
+        let looked = if std::thread::panicking() {
+            self.timeline.check()
+        } else {
+            self.wait_unread()
         };
-        let Ok(completed) = self.timeline.try_poll() else {
-            return;
-        };
-        if last > completed && self.timeline.try_wait_until(last).is_err() {
+        if looked.is_err() {
             return;
         }
         let completed = self.timeline.completed();
-        self.read_flat_words(completed);
+        self.read_overflow_words(completed);
+        self.read_chain_words(0..ALL_SETS, completed);
     }
 }
 
@@ -4574,7 +4691,6 @@ pub mod testing {
     use crate::msl::{NO_STATS, RC_WORDS};
 
     use core::cell::RefCell;
-    use core::ptr::NonNull;
 
     use objc2::rc::Retained;
     use objc2::runtime::ProtocolObject;
@@ -4693,10 +4809,15 @@ pub mod testing {
         /// an in-place render whose frame slot the call reclaims while
         /// its entry is open ([`Probe`]); and design/017's `RC_OVERFLOW`
         /// words, 4 bytes per flat chain, of each staging set the call
-        /// finds complete with its flat counts rows unread. A steady
-        /// `render_in_place()` reads only the error words of the frame
-        /// slot it reuses when an in-place render last used it and has
-        /// not been reclaimed: 4 bytes for that render's one pass, else 0.
+        /// finds complete with its flat counts rows unread, and 4 bytes per
+        /// chunk of each chunked fill it finds complete and unread; and 4
+        /// bytes per prepared chain whose word is unread, of every staging
+        /// set complete when the call learns the pool, and of the set that a
+        /// flush with chains it carries takes, no other. A
+        /// steady `render_in_place()` reads only the error words of the
+        /// frame slot it reuses when an in-place render last used it and
+        /// has not been reclaimed: 4 bytes for that render's one pass, else
+        /// 0.
         pub bytes_read_back: u64,
         /// Waits made for a command buffer, each counted whether or not
         /// it blocked: every reclaimed frame slot holding a render, every
@@ -4717,6 +4838,24 @@ pub mod testing {
         /// The entry list, row table and header after reduce, with
         /// `entry_base` and `row_base` 0: `rasterize::reduce`.
         pub raster: RasterBuffers,
+    }
+
+    /// What [`Hooks::run_rasterize_guarded`] reads back.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct GuardedRasterize {
+        /// [`Hooks::run_rasterize`]'s output, of the pieces the reserve
+        /// holds.
+        pub output: RasterizeOutput,
+        /// The counts words after the reduce: `RC_KEYS` the keys kept,
+        /// `RC_OVERFLOW` 1 when the emit clamped them.
+        pub rc: [u32; RC_WORDS],
+        /// The keys reserved: min(the bound, the reserve given).
+        pub reserved: u32,
+        /// Every word past the keys reserved as written before the run,
+        /// after the emit, the sort and the reduce, in both key buffers:
+        /// they hold the unforced bound's keys and guard words after them,
+        /// so that a key written past the reserve lands in one.
+        pub guards_intact: bool,
     }
 
     /// design/017: what [`Hooks::run_flat_chains`] reads back.
@@ -4843,8 +4982,57 @@ pub mod testing {
         ///
         /// # Panics
         ///
-        /// At a selection without the sort on the GPU.
+        /// At a selection without the sort on the GPU, or if an emit found
+        /// more pieces than its reserve (see [`Self::force_fill_reserve`]).
         fn run_rasterize(&mut self, segments: &[Segment], rule: u32) -> RasterizeOutput;
+
+        /// [`Self::run_rasterize`] unchunked, whatever the piece capacity,
+        /// into key buffers of its own with guard words past the keys
+        /// reserved, min(the fill's bound, `reserve`) of them (`u32::MAX`
+        /// for the bound). An emit that finds more keeps the first of them
+        /// and says so in the counts words returned; it does not panic.
+        ///
+        /// # Panics
+        ///
+        /// If `reserve` is 0, if the fill's bound exceeds the piece
+        /// capacity a renderer starts with, or at a selection without the
+        /// sort on the GPU.
+        fn run_rasterize_guarded(
+            &mut self,
+            segments: &[Segment],
+            rule: u32,
+            reserve: u32,
+        ) -> GuardedRasterize;
+
+        /// Each fill or chunk the per-fill kernels rasterize reserves
+        /// min(its bound, `pieces`) keys, the cap its kernels take; fills
+        /// are still cut into chunks by their bound. `u32::MAX` restores.
+        /// An emit that finds more is an error: [`Self::run_rasterize`]
+        /// panics, and for a chunked fill placed in the pool the renderer
+        /// adds one per chunk to [`Self::bound_overflows`] and panics where
+        /// it reads the words.
+        ///
+        /// # Panics
+        ///
+        /// If `pieces` is 0.
+        fn force_fill_reserve(&mut self, pieces: u32);
+
+        /// Each prepared (not flat) chain a later flush makes reserves
+        /// min(its bound, `pieces`) keys, for its buffers and its kernels'
+        /// caps alike; chains are still cut by their bounds. `u32::MAX`
+        /// restores. An emit that finds more is an error: the renderer adds
+        /// one per chain to [`Self::bound_overflows`] and panics where it
+        /// reads the words, with the text of [`Self::force_fill_reserve`]'s
+        /// panic: at `flush()`, `raster_value()`, a `release()` or a due
+        /// compaction that learns the pool, a render below
+        /// [`Stages::Place`], the flush with chains that takes the chain's
+        /// staging set next (a flush that takes another set does not read
+        /// it), or the renderer's drop if the chain is complete by then.
+        ///
+        /// # Panics
+        ///
+        /// If `pieces` is 0.
+        fn force_chain_reserve(&mut self, pieces: u32);
 
         /// One rasterize kernel whose loop length an earlier kernel writes
         /// (`raster_run_sums()`, `raster_rows()`, `batch_prefix()` or the
@@ -5032,7 +5220,8 @@ pub mod testing {
         /// nothing is in flight and before it drops them, overwrites the
         /// raster pool with its state, the arena, the image pool and the
         /// target buffer with a pattern, and the renders' error words and
-        /// the unread flat overflow rows with 1. So the loss a failure may
+        /// the unread overflow words (of flat rows, prepared chains and
+        /// chunked fills) with 1. So the loss a failure may
         /// mean is real. It waits for nothing itself. A token not lost
         /// reads the pattern too, from the target buffer it holds.
         fn lose_at_recovery(&mut self, on: bool);
@@ -5321,7 +5510,9 @@ pub mod testing {
         fn force_flat_reserve(&mut self, pieces: u32, items: u32);
 
         /// design/017: the flat chains' overflow words read since the
-        /// renderer was made ("Reporting").
+        /// renderer was made ("Reporting"), those of the prepared chains,
+        /// and those of the chunks of fills rasterized in chunks into the
+        /// pool.
         fn bound_overflows(&self) -> u64;
 
         /// design/017: the arena's capacity and counts.
@@ -5362,6 +5553,24 @@ pub mod testing {
 
         fn run_rasterize(&mut self, segments: &[Segment], rule: u32) -> RasterizeOutput {
             MetalRenderer::run_rasterize(self, segments, rule)
+        }
+
+        fn run_rasterize_guarded(
+            &mut self,
+            segments: &[Segment],
+            rule: u32,
+            reserve: u32,
+        ) -> GuardedRasterize {
+            MetalRenderer::run_rasterize_guarded(self, segments, rule, reserve)
+        }
+
+        fn force_fill_reserve(&mut self, pieces: u32) {
+            MetalRenderer::force_fill_reserve(self, pieces)
+        }
+
+        fn force_chain_reserve(&mut self, pieces: u32) {
+            assert!(pieces > 0, "a forced chain reserve of no keys");
+            self.chain_reserve = pieces;
         }
 
         fn run_loop_kernel(
@@ -5694,6 +5903,41 @@ pub mod testing {
                 sorted_pieces: out.sorted,
                 raster: out.raster,
             }
+        }
+
+        /// See [`crate::renderer::testing::Hooks::run_rasterize_guarded`].
+        pub(crate) fn run_rasterize_guarded(
+            &mut self,
+            segments: &[Segment],
+            rule: u32,
+            reserve: u32,
+        ) -> GuardedRasterize {
+            let sorter = &self
+                .sort
+                .as_ref()
+                .expect("rasterize on the GPU sorts on the GPU")
+                .sorter;
+            let run =
+                crate::raster::rasterize_guarded(&self.kernels, sorter, segments, rule, reserve);
+            GuardedRasterize {
+                output: RasterizeOutput {
+                    pieces: run.out.pieces,
+                    sorted_pieces: run.out.sorted,
+                    raster: run.out.raster,
+                },
+                rc: run.rc,
+                reserved: run.reserved as u32,
+                guards_intact: run.guards_intact,
+            }
+        }
+
+        /// See [`crate::renderer::testing::Hooks::force_fill_reserve`].
+        pub(crate) fn force_fill_reserve(&mut self, pieces: u32) {
+            assert!(pieces > 0, "a forced fill reserve of no keys");
+            let device = &self.kernels.device;
+            self.pieces
+                .get_or_insert_with(|| crate::raster::PieceKeys::new(device))
+                .forced = pieces;
         }
 
         /// See [`crate::renderer::testing::Hooks::run_loop_kernel`].
@@ -6526,32 +6770,6 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
                 marks,
             }
         }
-    }
-
-    /// The CPU's and the GPU's clocks as Metal reads them together.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub struct ClockPair {
-        /// The CPU half: host nanoseconds, Mach absolute time through the
-        /// timebase.
-        pub cpu: u64,
-        /// The GPU half: GPU ticks, on the clock of [`RenderTimes::marks`].
-        pub gpu: u64,
-    }
-
-    /// Reads both clocks of `device` (OQ-48, D-129): one call of
-    /// `MTLDevice`'s `sampleTimestamps:gpuTimestamp:`, which touches no
-    /// renderer, encodes nothing and waits for nothing.
-    pub fn sample_clocks(device: &Device) -> ClockPair {
-        let mut pair = ClockPair { cpu: 0, gpu: 0 };
-        // SAFETY: two valid, writable words of an `MTLTimestamp` (64 bits),
-        // which live past the call.
-        unsafe {
-            device.sampleTimestamps_gpuTimestamp(
-                NonNull::from(&mut pair.cpu),
-                NonNull::from(&mut pair.gpu),
-            );
-        }
-        pair
     }
 
     /// The name of the device's timestamp counter set.

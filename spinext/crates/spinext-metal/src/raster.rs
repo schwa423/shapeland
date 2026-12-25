@@ -29,13 +29,20 @@
 //! at segment boundaries: they exist for the piece capacity, not for a
 //! thread's time.
 //!
+//! **A wrong bound.** `raster_emit()` skips the keys past the bound, clamps
+//! the key count to it and sets a bit of the counts buffer's `RC_OVERFLOW`.
+//! The CPU reads that word of every counts buffer it gave an emit
+//! (`Rasterized`'s `counts`) and panics on a set one: `rasterize()` before
+//! it returns, the renderer, which does not wait for a raster placed in the
+//! pool, once the raster's command buffer is seen complete.
+//!
 //! The renderer rasterizes queued fills in batches ([`crate::batch`]);
 //! the per-fill path here serves the test seam `run_rasterize` and fills
 //! over the piece capacity, whose raster `rasterize_into_pool` places in
 //! the pool.
 
 use objc2::rc::Retained;
-use objc2_metal::{MTLCommandBuffer, MTLCommandEncoder, MTLDevice, MTLResourceOptions};
+use objc2_metal::{MTLBuffer, MTLCommandBuffer, MTLCommandEncoder, MTLDevice, MTLResourceOptions};
 use spinext_core::Error;
 use spinext_core::layout::{
     BatchItem, BatchPieceKey, Entry, MAX_KEY_CAPACITY, PIECE_SORT_LO, PoolState, RasterHeader,
@@ -44,6 +51,7 @@ use spinext_core::layout::{
 use spinext_sort::metal::{IndirectCount, MetalSorter, ResultBuffer};
 
 use crate::batch::{Arg, PoolTarget, read_at, run, write_at};
+use crate::flat::{GUARD, GUARD_WORDS};
 use crate::kernels::{Kernels, Plain, bytes_of, make_pipeline, upload, values_of};
 use crate::metal::{
     Buffer, CommandBuffer, Device, Pipeline, commit_and_wait, compile, compute_encoder, dispatch,
@@ -54,7 +62,7 @@ use crate::model::packed::RasterBound;
 use crate::model::rasterize::{RasterBuffers, push_segment_items};
 use crate::msl::{
     BatchParams, FILL_WORDS, LinkParams, NO_WORD, RASTER_SCAN_BLOCK, RASTER_THREADS, RC_BASE,
-    RC_LOOP_WORDS, RC_MAX_I, RC_MIN_I, RasterParams, ScanParams,
+    RC_LOOP_WORDS, RC_MAX_I, RC_MIN_I, RC_OVERFLOW, RasterParams, ScanParams,
 };
 use crate::renderer::SharedTimeline;
 // The counts buffer's words, as the generated header gives them to
@@ -164,7 +172,7 @@ fn lines_between(from: i64, to: i64) -> u64 {
 
 /// The bound on a segment's pieces: the pixel rows plus the pixel columns
 /// it crosses plus one, or 0 for a horizontal segment, which has none
-/// (R23 to R25).
+/// (R23). `model::rasterize::segment_pieces()` says why it holds.
 pub fn piece_bound(s: &Segment) -> u64 {
     if s.y0 == s.y1 {
         return 0;
@@ -210,6 +218,9 @@ pub(crate) struct PieceKeys {
     pub(crate) a: Retained<Buffer>,
     pub(crate) b: Retained<Buffer>,
     keys: usize,
+    /// The most keys a fill's or a chunk's emit reserves, whatever its
+    /// bound, forced by a test; `u32::MAX` for none.
+    pub(crate) forced: u32,
 }
 
 impl PieceKeys {
@@ -219,7 +230,39 @@ impl PieceKeys {
             a: shared(device, 8),
             b: shared(device, 8),
             keys: 1,
+            forced: u32::MAX,
         }
+    }
+
+    /// Buffers of `bound` keys and [`GUARD_WORDS`] words on `device`, every
+    /// word [`GUARD`], whose emit reserves at most `forced` keys: for a
+    /// test, which finds a write past the keys reserved, however far, by
+    /// [`Self::guards_intact`].
+    fn guarded(device: &Device, bound: usize, forced: u32) -> Self {
+        let words = vec![GUARD; 2 * bound.max(1) + GUARD_WORDS];
+        Self {
+            a: upload(device, &words),
+            b: upload(device, &words),
+            keys: bound.max(1),
+            forced,
+        }
+    }
+
+    /// Whether every word of `A` and `B` past the first `keys` keys is
+    /// [`GUARD`], after every command buffer that wrote them completed.
+    fn guards_intact(&self, keys: usize) -> bool {
+        [&self.a, &self.b].into_iter().all(|buffer| {
+            let words = buffer.length() / 4 - 2 * keys;
+            read_at::<u32>(buffer, 8 * keys, words)
+                .iter()
+                .all(|&w| w == GUARD)
+        })
+    }
+
+    /// The keys an emit bounded by `bound` pieces reserves: `bound`, or
+    /// less when a test forced it.
+    fn reserved(&self, bound: usize) -> usize {
+        bound.min(self.forced as usize)
     }
 
     /// Grows `A` and `B` to hold at least `keys` keys: their length
@@ -261,6 +304,20 @@ pub(crate) struct Rasterized {
     /// The last command buffer committed, when the raster went into the
     /// pool without a wait.
     pub last: Option<Retained<CommandBuffer>>,
+    /// The counts buffer of each emit, one per chunk, whose `RC_OVERFLOW`
+    /// the CPU reads ([`overflows`]) once `last`, if any, is complete.
+    pub counts: Vec<Retained<Buffer>>,
+}
+
+/// The panic when an emit's `RC_OVERFLOW` word is set: its raster lacks
+/// pieces.
+pub(crate) const PIECE_OVERFLOW: &str = "internal error: a fill's pieces exceeded their bound";
+
+/// How many of the counts buffers `counts`, whose command buffers have
+/// completed, have their `RC_OVERFLOW` word set.
+pub(crate) fn overflows(counts: &[Retained<Buffer>]) -> u64 {
+    let set = |rc: &&Retained<Buffer>| read_word(rc, RC_OVERFLOW) != 0;
+    counts.iter().filter(set).count() as u64
 }
 
 /// The counts buffer, its sizes zero but for `keys` and `items`, and the
@@ -395,14 +452,35 @@ impl Encoder<'_> {
 
     /// Count, scan and emit: the pieces of `segments` into `keys`, one
     /// thread per row of the item table `items` (`count` rows), their
-    /// number to `rc[RC_KEYS]`.
-    fn pieces(&self, segments: &Buffer, items: &Buffer, count: usize, rc: &Buffer, keys: &Buffer) {
+    /// number to `rc[RC_KEYS]`. `params` are the reduce's, whose `keys_cap`
+    /// caps the keys written and that number: `bound`, at least 1, which
+    /// `keys` must hold.
+    #[expect(clippy::too_many_arguments, reason = "two internal call sites")]
+    fn pieces(
+        &self,
+        segments: &Buffer,
+        items: &Buffer,
+        count: usize,
+        rc: &Buffer,
+        keys: &Buffer,
+        params: &Buffer,
+        bound: usize,
+    ) {
+        assert!(
+            8 * bound.max(1) <= keys.length(),
+            "internal error: {bound} keys in a buffer of {} bytes",
+            keys.length()
+        );
         let p = &self.k.raster;
         let counts = private_buffer(self.device(), 4 * count);
         let positions = private_buffer(self.device(), 4 * count);
         self.run(&p.count, &[segments, items, rc, &counts], count);
         self.scan(&counts, &positions, rc, RC_ITEMS, RC_KEYS, count);
-        self.run(&p.emit, &[segments, items, rc, &positions, keys], count);
+        self.run(
+            &p.emit,
+            &[segments, items, rc, &positions, keys, params],
+            count,
+        );
     }
 
     /// Reduce: the first `rc[RC_KEYS]` sorted keys of `keys` (at most
@@ -551,8 +629,9 @@ fn result_of<'a>(result: ResultBuffer, a: &'a Buffer, b: &'a Buffer) -> &'a Buff
 /// # Panics
 ///
 /// If a command buffer does not complete, the sorter refuses its
-/// arguments, or a chunked fill's merged partial sums and next segment
-/// exceed the sorter's maximum (a raster of about 2^21 entries).
+/// arguments, a chunked fill's merged partial sums and next segment
+/// exceed the sorter's maximum (a raster of about 2^21 entries), or an
+/// emit found more pieces than its bound.
 pub(crate) fn rasterize(
     k: &Kernels,
     sorter: &MetalSorter,
@@ -565,7 +644,7 @@ pub(crate) fn rasterize(
     let bounds: Vec<u64> = segments.iter().map(piece_bound).collect();
     let total: u64 = bounds.iter().sum();
     let rows_cap = rows_cap(segments);
-    if total <= u64::from(capacity) {
+    let out = if total <= u64::from(capacity) {
         whole(
             k,
             sorter,
@@ -590,6 +669,66 @@ pub(crate) fn rasterize(
         chunks
             .run(keys, capture, None)
             .expect("internal error: without a timeline a failure panics")
+    };
+    assert!(overflows(&out.counts) == 0, "{PIECE_OVERFLOW}");
+    out
+}
+
+/// What [`rasterize_guarded`] leaves.
+pub(crate) struct GuardedRun {
+    /// The rasterize, with capture.
+    pub out: Rasterized,
+    /// Its counts buffer's words.
+    pub rc: [u32; RC_WORDS],
+    /// The keys reserved.
+    pub reserved: usize,
+    /// Every word past the keys reserved as written before the run, in
+    /// both key buffers.
+    pub guards_intact: bool,
+}
+
+/// [`rasterize()`] of `segments` unchunked and with capture, for a test:
+/// into key buffers of its own that reserve min(bound, `reserve`) keys and
+/// hold guard words from there to their end. An overflow is returned, not
+/// a panic.
+///
+/// # Panics
+///
+/// As [`rasterize()`] but for the overflow; if `reserve` is 0; if the
+/// bound exceeds [`PIECE_CAPACITY`].
+pub(crate) fn rasterize_guarded(
+    k: &Kernels,
+    sorter: &MetalSorter,
+    segments: &[Segment],
+    rule: u32,
+    reserve: u32,
+) -> GuardedRun {
+    assert!(reserve > 0, "a reserve of no keys");
+    let total: u64 = segments.iter().map(piece_bound).sum();
+    assert!(
+        total <= u64::from(PIECE_CAPACITY),
+        "a guarded rasterize of {total} pieces' bound"
+    );
+    let bound = total as usize;
+    let mut keys = PieceKeys::guarded(&k.device, bound, reserve);
+    let out = whole(
+        k,
+        sorter,
+        &mut keys,
+        segments,
+        bound,
+        rule,
+        rows_cap(segments),
+        true,
+    );
+    let reserved = keys.reserved(bound);
+    GuardedRun {
+        rc: read_at::<u32>(&out.counts[0], 0, RC_WORDS)
+            .try_into()
+            .expect("RC_WORDS words"),
+        reserved,
+        guards_intact: keys.guards_intact(reserved),
+        out,
     }
 }
 
@@ -615,8 +754,10 @@ pub(crate) fn chunked_entry_bound(total: u64) -> u64 {
 /// at the end of `into.pool` (header at `into.header`, the fill's rows + 1
 /// row words), advancing the pool's state, without waiting for it unless
 /// the merged partial sums' bound reaches the merge's capacity (then it
-/// waits for the count). Returns the command buffers committed, the last
-/// of them, and the chunks.
+/// waits for the count). Returns what [`Rasterized`] says of a raster in
+/// the pool: the command buffers committed, the last of them, the chunks,
+/// and the counts buffers, whose overflow words the caller reads once the
+/// last command buffer is complete.
 ///
 /// # Errors
 ///
@@ -625,7 +766,7 @@ pub(crate) fn chunked_entry_bound(total: u64) -> u64 {
 ///
 /// # Panics
 ///
-/// As [`rasterize()`], but for that.
+/// As [`rasterize()`], but for that and for an emit's overflow.
 pub(crate) fn rasterize_into_pool(
     k: &Kernels,
     sorter: &MetalSorter,
@@ -634,7 +775,7 @@ pub(crate) fn rasterize_into_pool(
     rule: u32,
     capacity: u32,
     into: IntoPool<'_>,
-) -> Result<(u32, Retained<CommandBuffer>, u32), Error> {
+) -> Result<Rasterized, Error> {
     let bounds: Vec<u64> = segments.iter().map(piece_bound).collect();
     let chunks = Chunks {
         k,
@@ -646,12 +787,7 @@ pub(crate) fn rasterize_into_pool(
         rows_cap: rows_cap(segments),
         capacity,
     };
-    let out = chunks.run(keys, false, Some(into))?;
-    Ok((
-        out.command_buffers,
-        out.last.expect("a raster placed in the pool"),
-        out.chunks,
-    ))
+    chunks.run(keys, false, Some(into))
 }
 
 /// The bound on the pieces of a fill of `segments`: the sum of
@@ -800,8 +936,9 @@ pub(crate) fn walk_open_and_items(
     }
 }
 
-/// One rasterize of every segment: count, scan, emit, sort, reduce.
-#[expect(clippy::too_many_arguments, reason = "one internal call site")]
+/// One rasterize of every segment: count, scan, emit, sort, reduce. The
+/// caller reads the overflow word of the counts buffer returned.
+#[expect(clippy::too_many_arguments, reason = "two internal call sites")]
 fn whole(
     k: &Kernels,
     sorter: &MetalSorter,
@@ -814,6 +951,7 @@ fn whole(
 ) -> Rasterized {
     let device = &*k.device;
     keys.reserve(device, bound);
+    let bound = keys.reserved(bound);
     let items = batch_items(segments);
     let rc = counts_buffer(device, 0, items.len() as u32);
     let segs = upload(device, segments);
@@ -828,7 +966,15 @@ fn whole(
         k,
         command_buffer: &command_buffer,
     }
-    .pieces(&segs, &item_table, items.len(), &rc, &keys.a);
+    .pieces(
+        &segs,
+        &item_table,
+        items.len(),
+        &rc,
+        &keys.a,
+        &params,
+        bound,
+    );
     let mut pieces = Vec::new();
     if capture {
         commit(&command_buffer);
@@ -855,6 +1001,7 @@ fn whole(
         chunks: 1,
         command_buffers: if capture { 2 } else { 1 },
         last: None,
+        counts: vec![rc],
     }
 }
 
@@ -957,6 +1104,7 @@ impl Chunks<'_> {
         let mut merged_bound = 0usize;
         let mut pieces = Vec::new();
         let mut sorted = Vec::new();
+        let mut counts = Vec::new();
         let mut chunks = 0u32;
         let mut next = 0usize;
         let mut left = total as usize;
@@ -987,6 +1135,7 @@ impl Chunks<'_> {
             // The chunk's pieces, sorted and reduced to partial sums after
             // those merged.
             keys.reserve(device, bound);
+            let bound = keys.reserved(bound);
             let chunk = &segments[first..next];
             let items = batch_items(chunk);
             let rc = counts_buffer(device, 0, items.len() as u32);
@@ -1003,7 +1152,15 @@ impl Chunks<'_> {
                 k,
                 command_buffer: &command_buffer,
             }
-            .pieces(&segs, &item_table, items.len(), &rc, &keys.a);
+            .pieces(
+                &segs,
+                &item_table,
+                items.len(),
+                &rc,
+                &keys.a,
+                &params,
+                bound,
+            );
             if capture {
                 submit(&mut command_buffer, &mut command_buffers)?;
                 pieces.extend(read_keys(&keys.a, &rc));
@@ -1042,6 +1199,7 @@ impl Chunks<'_> {
                 &mrc,
                 RC_KEYS,
             );
+            counts.push(rc);
             let count = IndirectCount {
                 buffer: &mrc,
                 offset: 4 * RC_KEYS as usize,
@@ -1096,6 +1254,7 @@ impl Chunks<'_> {
                     chunks,
                     command_buffers: command_buffers + 1,
                     last,
+                    counts,
                 });
             }
             let params = upload(
@@ -1479,8 +1638,9 @@ mod tests {
     use crate::model::rasterize::count_pieces;
 
     /// The bound is at least each segment's pieces, and equals them when
-    /// no cut is shared: segments of every direction, through lattice
-    /// points and not, horizontal and vertical.
+    /// no cut is shared and no column of a band piece has the pair (0, 0):
+    /// segments of every direction, through lattice points and not,
+    /// horizontal and vertical.
     ///
     /// Mutation checked: dropping the "+ 1" makes this test fail.
     #[test]
@@ -1505,7 +1665,7 @@ mod tests {
             assert!(bound >= pieces, "{s:?}: bound {bound} < {pieces} pieces");
             exact += usize::from(bound == pieces);
         }
-        assert!(exact > 4000, "the bound is exact for only {exact} segments");
+        assert!(exact > 3800, "the bound is exact for only {exact} segments");
         let diagonal = Segment {
             x0: 16,
             y0: 16,

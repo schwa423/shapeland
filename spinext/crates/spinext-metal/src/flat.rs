@@ -855,10 +855,10 @@ pub(crate) fn encode_flat_items(
 // ------------------------------------------------------------- hooks
 
 /// Guard words past each hook buffer's used length.
-const GUARD_WORDS: usize = 64;
+pub(crate) const GUARD_WORDS: usize = 64;
 
 /// The guard words' value.
-const GUARD: u32 = 0x5AFE_6A4D;
+pub(crate) const GUARD: u32 = 0x5AFE_6A4D;
 
 /// The stride of the hooks' counts rows, in words: `TABLE_ALIGN` bytes.
 const RC_STRIDE: usize = TABLE_ALIGN / 4;
@@ -1325,8 +1325,9 @@ pub(crate) fn cut_flat_chains(
     chains
 }
 
-/// A staging set's flat counts rows not yet read ("Reporting"): the `rc`
-/// buffer the flush wrote them into, each row's byte offset in it, and
+/// A staging set's counts rows not yet read ("Reporting"), those of its
+/// flat chains or those of its prepared ones: the `rc` buffer the flush
+/// wrote them into, each row's byte offset in it, and
 /// the value of the command buffer holding the chains, once committed.
 pub(crate) struct UnreadWords {
     pub(crate) rc: Retained<Buffer>,

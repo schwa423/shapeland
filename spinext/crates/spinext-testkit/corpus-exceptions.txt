@@ -71,9 +71,9 @@ structure/transform/transform-list.svg tiny-skia's 4x4 supersampling gives a 45 
 
 # Group C.
 shapes/path/M-A-s.svg tiny-skia's stroke outline is up to 0.18 px from the true offset curve (stroker tolerance 0.25 px); with R19 flattening and R36 rounding tipping edge pixels over, exact area passes
+# Approved by Josh, 2026-12-24 (D-153, D-162), with rule I.
+shapes/path/M-A-trimmed.svg tiny-skia's stroke outline is off the true offset curve; on the curve's 75 pixels beyond the tolerance ours is the closer to the exact shape on every one
 shapes/path/M-C-S.svg tiny-skia's stroke outline is up to 0.18 px from the true offset curve (stroker tolerance 0.25 px)
-shapes/path/M-C.svg tiny-skia's stroke outline is up to 0.18 px from the true offset curve (stroker tolerance 0.25 px)
-shapes/path/invalid-transform.svg tiny-skia's stroke outline is up to 0.18 px from the true offset curve (stroker tolerance 0.25 px)
 
 # Group L.
 painting/stroke/line-as-curve-1.svg kurbo strokes the near-straight cubic as written; tiny-skia replaces it with a line

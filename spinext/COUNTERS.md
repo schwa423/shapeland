@@ -35,9 +35,15 @@ pixels fall into tiles, so they take a shift (sx, sy) with
 (⌊(i + sx)/T⌋, ⌊(j + sy)/T⌋). Shift (0, 0) is the raster's own tiling.
 
 - `segments`: the prepared fill's segment count (R21 counts the same).
-- `pieces`: the number of pieces (R25) over all segments. A piece whose
-  cover and area are both 0 still counts; a horizontal segment has
-  none (R23).
+- `pieces`: the number of contributions (R26) other than (0, 0), over
+  all band pieces (R24) of all segments: the pairs (band piece, pixel)
+  for which R26 gives a cover or an area that is not 0. They are
+  counted before any summing, so two that cancel in one pixel count as
+  two. A band piece has at least one (the pixel of its cover) and at
+  most one a pixel column from ⌊xl / 32⌋ to ⌈xr / 32⌉ − 1 (in the one
+  column ⌊xl / 32⌋ where that range is empty); a horizontal segment has
+  none (R23). The name is kept from the rule this one
+  replaced, under which it counted the pieces between a segment's cuts.
 - `entries`: the number of entries.
 - `edge_tiles(T, sx, sy)`: tiles that contain at least one entry.
 - `span_tiles(T, sx, sy)`: tiles that contain no entry, and that

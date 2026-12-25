@@ -5,7 +5,7 @@ of the conformance fixtures. Where it and SPEC.md disagree, SPEC.md wins;
 design/003-spinext.md, "Fixtures from the prototype", says what happens then.
 """
 import math
-from fractions import Fraction as F
+from collections import namedtuple
 
 SUB = 32
 TOL_QUAD = 4.0  # 1 / (4 * tol), tol = 1/16 px
@@ -152,65 +152,85 @@ def rhu(num, den):
     return (2 * num + den) // (2 * den)
 
 
-def cut(seg):
+# One band piece (R24): its pixel row, the segment's sign, its height, its
+# two ends as R24 names them, and xl, xr, w.
+Band = namedtuple('Band', 'row s h xa ya xb yb xl xr w')
+
+
+def band_pieces(seg):
+    """R23 and R24: the band pieces of one prepared segment, top row first."""
     (x0, y0), (x1, y1) = seg
     if y0 == y1:
         return []
+    s = 1
+    if y0 > y1:
+        x0, y0, x1, y1 = x1, y1, x0, y0
+        s = -1
     dx, dy = x1 - x0, y1 - y0
-    cuts = []
-    lo, hi = min(y0, y1), max(y0, y1)
-    Y = (lo // 32 + 1) * 32
-    while Y < hi:
-        cuts.append((F(Y - y0, dy), (rhu(x0 * (y1 - Y) + x1 * (Y - y0), dy), Y), 'row'))
+    out = []
+    Y = 32 * (y0 // 32)  # the least multiple of 32 with Y + 32 > y0
+    while Y < y1:
+        ya, yb = max(y0, Y), min(y1, Y + 32)
+        xa = x0 if ya == y0 else x0 + rhu(dx * (ya - y0), dy)
+        xb = x1 if yb == y1 else x0 + rhu(dx * (yb - y0), dy)
+        xl, xr = min(xa, xb), max(xa, xb)
+        out.append(Band(Y // 32, s, yb - ya, xa, ya, xb, yb, xl, xr, xr - xl))
         Y += 32
-    if dx != 0:
-        lo, hi = min(x0, x1), max(x0, x1)
-        X = (lo // 32 + 1) * 32
-        while X < hi:
-            cuts.append((F(X - x0, dx), (X, rhu(y0 * (x1 - X) + y1 * (X - x0), dx)), 'col'))
-            X += 32
-    cuts.sort(key=lambda c: c[0])
-    pts = [(x0, y0)]
-    kinds = []
-    lt = None
-    for t, p, k in cuts:
-        if t == lt:
-            assert p == pts[-1]
-            kinds[-1] = 'corner'
-            continue
-        pts.append(p)
-        kinds.append(k)
-        lt = t
-    pts.append((x1, y1))
-    return list(zip(pts, pts[1:])), kinds
+    return out
 
 
-def contrib(piece):
-    (xa, ya), (xb, yb) = piece
-    if ya == yb:
-        return None
-    px = (xa + xb) // 64
-    py = (ya + yb) // 64
-    la, lb = xa - 32 * px, xb - 32 * px
-    assert 0 <= la <= 32 and 0 <= lb <= 32 and la + lb < 64
-    assert 32 * py <= min(ya, yb) and max(ya, yb) <= 32 * py + 32
-    c = yb - ya
-    return px, py, c, c * (la + lb)
+def area_left(b, c):
+    """R25's K(c) for band piece b."""
+    if c <= b.xl:
+        return 0
+    if c >= b.xr:
+        return b.h * b.w + 2 * b.h * (c - b.xr)
+    return b.h * (c - b.xl) ** 2 // b.w
+
+
+def pixel_share(b, i):
+    """R26's T(i)."""
+    return area_left(b, 32 * i + 32) - area_left(b, 32 * i)
+
+
+def cover_column(b):
+    """R26's q."""
+    p = b.xl // 32
+    if pixel_share(b, p) != 0:
+        return p
+    need = -(-b.w // b.h)
+    i = p + 1
+    while 64 * (32 * i - b.xl) + 1024 < need:
+        i += 1
+    return i
+
+
+def contributions(b):
+    """R26: the contributions of band piece b other than (0, 0), as (i,
+    cover, area) from left to right. Columns outside the range walked here
+    have none."""
+    p, r, q = b.xl // 32, -(-b.xr // 32), cover_column(b)
+    out = []
+    left = area_left(b, 32 * p)
+    for i in range(p, max(r, p + 1)):
+        right = area_left(b, 32 * i + 32)
+        t = right - left
+        left = right
+        cover = b.s * b.h if i == q else 0
+        area = -b.s * t if i < q else b.s * (64 * b.h - t)
+        if cover != 0 or area != 0:
+            out.append((i, cover, area))
+    return out
 
 
 def raster_value(segs):
+    """R27 and R29, without the pixels whose pair is (0, 0)."""
     rv = {}
-    for s in segs:
-        r = cut(s)
-        if not r:
-            continue
-        for pc in r[0]:
-            k = contrib(pc)
-            if k is None:
-                continue
-            px, py, c, a = k
-            cc, aa = rv.get((px, py), (0, 0))
-            rv[(px, py)] = (cc + c, aa + a)
+    for seg in segs:
+        for b in band_pieces(seg):
+            for i, cover, area in contributions(b):
+                c, a = rv.get((i, b.row), (0, 0))
+                rv[(i, b.row)] = (c + cover, a + area)
     return {k: v for k, v in rv.items() if v != (0, 0)}
 
 

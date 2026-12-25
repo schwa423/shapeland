@@ -3,7 +3,10 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 """Writes the conformance fixtures of spinext-testkit from proto.py.
 
-Run from anywhere: python3 spinext/spec-check/gen_fixtures.py
+Run from anywhere: python3 spinext/spec-check/gen_fixtures.py [--compare] [file ...]
+where file is prepare.json, raster.json, frame.json, frame-clip.json or
+frame-image.json; without one, all five are made. With --compare nothing
+is written: the cases that would change are listed.
 
 Output: spinext/crates/spinext-testkit/fixtures/{prepare,raster,frame}.json,
 and the frames with group clips (R13, R48) in
@@ -355,6 +358,23 @@ def gen_raster(prep_cases):
         if not loops:
             continue
         cases.append(raster_case('random-%02d' % n, loops, rng.pick(['nonzero', 'evenodd'])))
+
+    # R26's q at its threshold: one slanted edge each, whose w is the largest
+    # for which the inequality holds at the column named ("at"), or one more
+    # ("past"), so that q is that column or the next. In the "past" cases of
+    # height above 1, w / h is not an integer and only its ceiling exceeds
+    # the left side. Each edge runs from a to b, down in the first four.
+    for name, a, b in [
+        ('h1-at-1', (0, 0), (3072, 1)),
+        ('h1-past-1', (0, 0), (3073, 1)),
+        ('h2-at-1', (0, 0), (6144, 2)),
+        ('h2-past-1', (0, 0), (6145, 2)),
+        # xl = -4999, so p = -157; from column -155 the left side is
+        # 64 * 39 + 1024 = 3520, and w = 3 * 3520. These go up.
+        ('negative-at-2', (-4999, -37), (5561, -40)),
+        ('negative-past-2', (-4999, -37), (5562, -40)),
+    ]:
+        cases.append(raster_case('q-threshold-' + name, closed([a, b, (a[0], b[1])]), 'nonzero'))
     return cases
 
 
@@ -1090,29 +1110,56 @@ def gen_image_frames():
 
 # ------------------------------------------------------------------ output
 
-def write(name, cases, out=OUT):
+def encode(cases):
     body = ',\n'.join(json.dumps(c, sort_keys=True, separators=(',', ':')) for c in cases)
-    text = '{"cases":[\n' + body + '\n],"generator":"spinext/spec-check/gen_fixtures.py"}\n'
-    with open(os.path.join(out, name), 'w', newline='\n') as f:
-        f.write(text)
-    return len(cases), len(text)
+    return '{"cases":[\n' + body + '\n],"generator":"spinext/spec-check/gen_fixtures.py"}\n'
 
 
-def main():
-    os.makedirs(OUT, exist_ok=True)
-    os.makedirs(OUT_CLIP, exist_ok=True)
-    os.makedirs(OUT_IMAGE, exist_ok=True)
-    prep = gen_prepare()
-    raster = gen_raster(prep)
-    frames = gen_frames()
-    for name, cases in (('prepare.json', prep), ('raster.json', raster), ('frame.json', frames)):
-        n, size = write(name, cases)
-        print('%s: %d cases, %d bytes' % (name, n, size))
-    n, size = write('frame-clip.json', gen_clip_frames(), OUT_CLIP)
-    print('fixtures-clip/frame-clip.json: %d cases, %d bytes' % (n, size))
-    n, size = write('frame-image.json', gen_image_frames(), OUT_IMAGE)
-    print('fixtures-image/frame-image.json: %d cases, %d bytes' % (n, size))
+FILES = {
+    'prepare.json': (OUT, gen_prepare),
+    'raster.json': (OUT, lambda: gen_raster(gen_prepare())),
+    'frame.json': (OUT, gen_frames),
+    'frame-clip.json': (OUT_CLIP, gen_clip_frames),
+    'frame-image.json': (OUT_IMAGE, gen_image_frames),
+}
+
+
+def compare(name, path, text):
+    """Prints how the file on disk differs from text, case by case."""
+    with open(path, newline='\n') as f:
+        disk = f.read()
+    old, new = json.loads(disk)['cases'], json.loads(text)['cases']
+    if [c['name'] for c in old] != [c['name'] for c in new]:
+        print('%s: other cases (%d on disk, %d made)' % (name, len(old), len(new)))
+        return
+    changed = [(a['name'], [k for k in sorted(set(a) | set(b)) if a.get(k) != b.get(k)])
+               for a, b in zip(old, new) if a != b]
+    fields = sorted({k for _, ks in changed for k in ks})
+    print('%s: %d of %d cases differ, in %s; %s' % (
+        name, len(changed), len(new), fields, 'same bytes' if disk == text else 'other bytes'))
+    for case, ks in changed:
+        print('   ', case, ks)
+
+
+def main(args):
+    dry = '--compare' in args
+    names = [a for a in args if a != '--compare'] or list(FILES)
+    unknown = [n for n in names if n not in FILES]
+    if unknown:
+        sys.exit('no such fixture file: %s (known: %s)' % (', '.join(unknown), ', '.join(FILES)))
+    for name in names:
+        out, make = FILES[name]
+        cases = make()
+        text = encode(cases)
+        path = os.path.join(out, name)
+        if dry:
+            compare(name, path, text)
+            continue
+        os.makedirs(out, exist_ok=True)
+        with open(path, 'w', newline='\n') as f:
+            f.write(text)
+        print('%s: %d cases, %d bytes' % (os.path.relpath(path, os.path.dirname(OUT)), len(cases), len(text)))
 
 
 if __name__ == '__main__':
-    main()
+    main(sys.argv[1:])

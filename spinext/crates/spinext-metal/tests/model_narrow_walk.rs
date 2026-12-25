@@ -4,15 +4,17 @@
 //! Step n2 on the CPU: the condition under which `walk()` may run in 32
 //! bits (`spinext_metal::model::rasterize::walk_fits_32`), the walk in
 //! checked 32-bit arithmetic that the condition must admit
-//! (`narrow_walk::narrow_item_points`), and the families of segments and
+//! (`narrow_walk::narrow_item`), and the families of segments and
 //! fills the GPU tests (`gpu_narrow_walk.rs`) compare with `cpu`.
 //!
 //! Passing today (they pin the audit and the families):
 //! - `stated_condition_matches_the_boundary_table`: the audit's condition
-//!   gives the table's values at |dx|·|dy| = 2^31 and at R7's ends.
+//!   gives the table's values at |dx|·|dy| = 2^31, at the width and slope
+//!   limits and at R7's ends.
 //! - `narrow_walk_equals_the_model_inside_the_stated_condition`: for every
 //!   item of every family segment and seeded segment inside the audit's
-//!   condition, the checked 32-bit walk fits and gives `item_points`.
+//!   condition, the checked 32-bit walk fits and gives `item_points` and
+//!   `item_pieces`.
 //! - `the_wide_walk_is_reachable_through_prepared_fills`: segments that
 //!   `validate_prepared_fill` accepts on which the checked 32-bit walk
 //!   overflows, so the 64-bit walk stays a path that real fills take.
@@ -26,8 +28,9 @@
 //!   condition is true (fails if the builder narrows the condition; then
 //!   the narrowing is reported and this test ruled on, not edited).
 //! - `walk_fits_32_admits_only_walks_that_fit`: wherever it is true, the
-//!   checked 32-bit walk fits and equals `item_points`, over segments on
-//!   both sides, at R7's ends and past them (the hooks take any i32).
+//!   checked 32-bit walk fits and equals `item_points` and `item_pieces`,
+//!   over segments on both sides, at R7's ends and past them (the hooks
+//!   take any i32).
 //!
 //! Mutations of `walk_fits_32`, each failing at least one of the three
 //! ignored tests (CPU side only; no kernel runs a mutated condition): the
@@ -43,10 +46,10 @@ use spinext_core::layout::{ITEM_CELLS, Segment as LayoutSegment};
 use spinext_core::{RasterValue, Renderer, validate_prepared_fill};
 use spinext_cpu::CpuRenderer;
 use spinext_metal::model::rasterize::{self, walk_fits_32};
-use spinext_metal::model::testing::{cell_count, item_points};
+use spinext_metal::model::testing::{cell_count, item_pieces, item_points};
 
 use narrow_walk::{
-    SPANS, boundary_table, family_fills, item_firsts, layout, narrow_item_points, seeded_segments,
+    SPANS, boundary_table, family_fills, item_firsts, layout, narrow_item, seeded_segments,
     span_segments, stated_condition,
 };
 
@@ -64,17 +67,27 @@ fn all_segments() -> Vec<LayoutSegment> {
 }
 
 /// Whether every item of `s` (non-horizontal) walks in checked 32 bits
-/// to `item_points`; panics if one walks to other points.
+/// to `item_points` and `item_pieces`; panics if one walks to others.
 #[track_caller]
 fn narrow_fits(s: &LayoutSegment) -> bool {
     for first in item_firsts(cell_count(s)) {
-        match narrow_item_points(s, first, ITEM_CELLS) {
+        match narrow_item(s, first, ITEM_CELLS) {
             None => return false,
-            Some(points) => assert_eq!(
-                points,
-                item_points(s, first, ITEM_CELLS),
-                "{s:?}: the item from cell {first} walks to other points in 32 bits"
-            ),
+            Some(item) => {
+                assert_eq!(
+                    item.points,
+                    item_points(s, first, ITEM_CELLS),
+                    "{s:?}: the item from cell {first} walks to other points in 32 bits"
+                );
+                let mut pieces = Vec::new();
+                item_pieces(s, first, ITEM_CELLS, |i, j, cover, area| {
+                    pieces.push((i, j, cover, area));
+                });
+                assert_eq!(
+                    item.pieces, pieces,
+                    "{s:?}: the item from cell {first} has other pieces in 32 bits"
+                );
+            }
         }
     }
     true
@@ -136,6 +149,13 @@ fn the_wide_walk_is_reachable_through_prepared_fills() {
             y0: m,
             x1: 3 << 16,
             y1: m - (3 << 16),
+        },
+        // Within the product bound, but a band piece of 2^21.
+        LayoutSegment {
+            x0: -m,
+            y0: 0,
+            x1: m,
+            y1: 1,
         },
     ];
     for s in witnesses {

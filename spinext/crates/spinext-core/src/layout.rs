@@ -617,8 +617,16 @@ pub const PIECE_SORT_LO: u32 = 30;
 pub const PIECE_XY_BIAS: u32 = 1 << 15;
 /// Added to a piece's cover (R26: |cover| ≤ 32).
 pub const PIECE_COVER_BIAS: u32 = 32;
-/// Added to a piece's area (R26: |area| ≤ 2016).
-pub const PIECE_AREA_BIAS: u32 = 2016;
+/// Added to a piece's area (R26: |area| ≤ 2047), so that it fills the
+/// field's 12 bits but for one value: 0 to 4094.
+pub const PIECE_AREA_BIAS: u32 = 2047;
+/// The value the kernels' shared header gives the name `PIECE_AREA_BIAS`.
+/// No kernel reads it: only the rasterize kernels hold piece keys, and
+/// `rasterize.metal` names [`PIECE_AREA_BIAS`] itself (`AREA_BIAS`, which
+/// a test of `spinext-metal` compares with it). The header is part of the
+/// source of every kernel file, whose hashes are stored, so its line stays
+/// until those change for a reason of their own.
+const HEADER_AREA_BIAS: u32 = 2016;
 /// [`KEY`]'s `slot` for a group's clip key.
 pub const SLOT_CLIP: u32 = 0;
 /// [`KEY`]'s `slot` for an instance key.
@@ -669,7 +677,7 @@ pub const CONSTANTS: &[Constant] = &[
     },
     Constant {
         name: "PIECE_AREA_BIAS",
-        value: PIECE_AREA_BIAS,
+        value: HEADER_AREA_BIAS,
     },
     Constant {
         name: "SLOT_CLIP",
@@ -772,7 +780,7 @@ pub struct BatchPiece {
     pub column: u32,
     /// The piece's cover, |cover| ≤ 32.
     pub cover: i32,
-    /// The piece's area, |area| ≤ 2016.
+    /// The piece's area, |area| ≤ 2047.
     pub area: i32,
 }
 
@@ -968,7 +976,8 @@ pub fn bits_for(n: u32) -> u32 {
 /// (horizontal segments have no pieces, R23): `row0` is the least
 /// ⌊y / 32⌋ and the last row the greatest ⌊y / 32⌋ over their end points,
 /// and the same for columns with x. Every piece's `py` and `px` lie in it
-/// (R24 to R26 keep a piece's end points within its segment's). A fill
+/// (R24 to R26: a band piece's ends lie within its segment's, and it adds
+/// to columns ⌊xl / 32⌋ to ⌊xr / 32⌋ alone). A fill
 /// with no such segment has `row0` and `column0` 0, `rows` and `columns`
 /// 0, and no pieces.
 #[repr(C)]
@@ -1034,18 +1043,19 @@ pub const BATCH_STRUCTS: &[StructLayout] =
 
 /// B, the most cells of one [`BatchItem`] (design/008): a segment's
 /// cells are cut into runs of `ITEM_CELLS` along its major axis, the last
-/// run of a segment holding the 1 to `ITEM_CELLS` cells left. A cell
-/// holds at most 2 pieces, so an item has at most 2·`ITEM_CELLS`.
+/// run of a segment holding the 1 to `ITEM_CELLS` cells left. An item has
+/// at most 2·`ITEM_CELLS` pieces, and may have none (the derivation is at
+/// `spinext_metal::model::rasterize::item_pieces()`).
 ///
 /// 8 is chosen, not measured: it bounds one count or emit thread's work
 /// to 16 pieces while keeping the item table small, and is open to
 /// change on measurement (D-30). Any value must keep the emit kernel's
 /// anchored division in 32 bits, which needs
-/// (64·`ITEM_CELLS` + 3)·2^21 < 2^31 (the derivation is at
+/// (64·`ITEM_CELLS` + 65)·2^21 < 2^31 (the derivation is at
 /// `spinext_metal::model::rasterize::anchored_item_points()`), so
-/// `ITEM_CELLS` ≤ 15; the assertion below stops the build otherwise.
+/// `ITEM_CELLS` ≤ 14; the assertion below stops the build otherwise.
 pub const ITEM_CELLS: u32 = 8;
-const _: () = assert!((64 * ITEM_CELLS as u64 + 3) << 21 < 1 << 31);
+const _: () = assert!((64 * ITEM_CELLS as u64 + 65) << 21 < 1 << 31);
 
 /// One item of a batch (design/008, "The item table"): a run of at
 /// most [`ITEM_CELLS`] consecutive cells of one segment that is not
@@ -1060,8 +1070,8 @@ const _: () = assert!((64 * ITEM_CELLS as u64 + 3) << 21 < 1 << 31);
 /// to major line c (or the end), in travel order. The segment's items
 /// have `first` 0, B, 2B and so on, ⌈(M + 1) / B⌉ of them, and a
 /// horizontal segment has none. The batch's items come in segment
-/// order, so their pieces, concatenated, are the segment's pieces in
-/// order of parameter (R25).
+/// order, so their pieces, concatenated, are the segments' pieces in
+/// travel order (R24 to R26).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub struct BatchItem {

@@ -134,15 +134,16 @@ mod tests {
     use alloc::vec;
     use alloc::vec::Vec;
 
-    /// The pieces of SPEC.md example 9.2, as (px, py, cover, area).
+    /// The contributions (R26) of SPEC.md example 9.2's band pieces, as
+    /// (i, j, cover, area).
     fn example_9_2_pieces() -> Vec<(i32, i32, i64, i64)> {
         vec![
-            (0, 0, 6, 288),
-            (1, 0, 12, 384),
-            (2, 0, 6, 90),
-            (2, 1, 7, 329),
-            (3, 1, 12, 384),
-            (4, 1, 7, 133),
+            (0, 0, 24, 1439),
+            (1, 0, 0, 756),
+            (2, 0, 0, 85),
+            (2, 1, 26, 1554),
+            (3, 1, 0, 856),
+            (4, 1, 0, 138),
             (0, 1, -26, -832),
             (0, 0, -24, -768),
         ]
@@ -161,19 +162,19 @@ mod tests {
         assert_eq!(forward, shuffled);
 
         let expected: RasterValue = [
-            (0, 0, -18, -480),
-            (1, 0, 12, 384),
-            (2, 0, 6, 90),
+            (0, 0, 0, 671),
+            (1, 0, 0, 756),
+            (2, 0, 0, 85),
             (0, 1, -26, -832),
-            (2, 1, 7, 329),
-            (3, 1, 12, 384),
-            (4, 1, 7, 133),
+            (2, 1, 26, 1554),
+            (3, 1, 0, 856),
+            (4, 1, 0, 138),
         ]
         .into_iter()
         .collect();
         assert_eq!(forward, expected);
         assert_eq!(forward.len(), 7);
-        assert_eq!(forward.get(0, 0), (-18, -480));
+        assert_eq!(forward.get(0, 0), (0, 671));
         assert_eq!(forward.get(5, 5), (0, 0));
     }
 

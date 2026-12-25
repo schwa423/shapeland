@@ -48,10 +48,13 @@
 //!
 //! **Before timing** a whole wave, there and back, must equal `cpu`'s
 //! frames, their effects by the CPU's passes, within the levels of 255 a
-//! channel that the scene allows ([`allowed`]: 4 for `card moved`, 5 for the
-//! others): the two compute a blur and a shadow in different arithmetic,
-//! within a level, and what is drawn over one another adds up. Items:
-//! `pixels`, with the bound; `untimed`; the counts [`NAMES`] of those
+//! channel that the scene allows each pixel ([`allowed`]: at most 4 in `card
+//! moved`, 5 in the others, and none where no effect is seen): the two
+//! compute a blur and a shadow in different arithmetic, within a level, and
+//! what is drawn over one another adds up. OQ-117 is to replace these bounds:
+//! compare the effects' images, draw both frames from the same ones, and ask
+//! for equality. Items:
+//! `pixels`, with the largest bound; `untimed`; the counts [`NAMES`] of those
 //! frames, joined by a comma, the largest difference (`cpu_diff_max`) and
 //! the pixels more than a level off (`cpu_diff_over_1_px`) among them; the
 //! host's; then, over all the frames after the check, warm-up included,
@@ -153,10 +156,10 @@ fn scene(size: SurfaceSize) -> Cards {
     Cards::new(size).only(Motion::Slide)
 }
 
-/// The largest number of shadows drawn over a pixel and not hidden by a card
-/// that covers all of it, on a surface of `size` with `cards`, back to front:
-/// of any pixel, and of any in `within`.
-fn shadows_over(cards: &[Card], size: SurfaceSize, within: Rect) -> [u8; 2] {
+/// The number of shadows drawn over each pixel, row by row, and not hidden by
+/// a card that covers all of it, on a surface of `size` with `cards`, back to
+/// front.
+fn shadows_over(cards: &[Card], size: SurfaceSize) -> Vec<u8> {
     let surface = Rect::of_surface(size);
     let width = size.width as usize;
     let mut over = vec![0u8; width * size.height as usize];
@@ -198,10 +201,7 @@ fn shadows_over(cards: &[Card], size: SurfaceSize, within: Rect) -> [u8; 2] {
             over[row(y, (x0 + off).ceil() as i32, (x1 - off).floor() as i32)].fill(0);
         }
     }
-    [surface, meet(within, surface)].map(|r| {
-        let rows = (r.y0..r.y1).map(|y| over[row(y, r.x0, r.x1)].iter().max());
-        rows.flatten().max().copied().unwrap_or(0)
-    })
+    over
 }
 
 /// The pixels that the blur of `panel` may reach: its shapes' bounds grown by
@@ -217,8 +217,8 @@ fn reached(panel: &Panel) -> Rect {
     meet(bounds.reduce(join).unwrap_or_default(), panel.clip)
 }
 
-/// How far a channel of a frame of `kind` on `size` may be from `cpu`'s,
-/// levels of 255.
+/// How far a channel of each pixel, row by row, of the distinct frame `k` of
+/// `kind` on `size` may be from `cpu`'s, levels of 255.
 ///
 /// The renderers' own arithmetic is the same; the images that the GPU's
 /// passes and the CPU's make differ by at most a level a texel, as the
@@ -236,21 +236,23 @@ fn reached(panel: &Panel) -> Rect {
 ///
 /// So the bound is the number of shadows over a pixel since the last card
 /// that covers it, and 2 more where the panel is, which is in front of
-/// everything: the largest of any pixel in any distinct frame.
-fn allowed(kind: Kind, size: SurfaceSize) -> u8 {
+/// everything. A pixel's own and not the picture's largest, which would let a
+/// wrong colour pass where nothing may differ: a pixel of no effect is equal.
+fn allowed(kind: Kind, size: SurfaceSize, k: u64) -> Vec<u8> {
     let cards = scene(size);
-    let panel = reached(&cards.panel(0));
     let mut now = Vec::new();
-    let of_frame = |k| {
-        cards.at(FIRST + k, &mut now);
-        let [any, under] = shadows_over(&now, size, panel);
-        if kind == Kind::Moved {
-            any
-        } else {
-            any.max(under + 2)
+    cards.at(FIRST + k, &mut now);
+    let mut levels = shadows_over(&now, size);
+    if kind != Kind::Moved {
+        let on = meet(reached(&cards.panel(0)), Rect::of_surface(size));
+        let rows = levels.chunks_exact_mut(size.width as usize);
+        for row in rows.take(on.y1 as usize).skip(on.y0 as usize) {
+            row[on.x0 as usize..on.x1 as usize]
+                .iter_mut()
+                .for_each(|n| *n += 2);
         }
-    };
-    (0..=STEPS).map(of_frame).max().unwrap_or(0)
+    }
+    levels
 }
 
 /// `cpu` with the scene on it.
@@ -315,16 +317,21 @@ struct Off {
     most: u8,
 }
 
-/// How `got` differs from `cpu`'s `want`; an error if a channel does by more
-/// than `allowed`.
-fn near(got: &[u8], want: &[u8], allowed: u8) -> Result<Off, String> {
-    if got.len() != want.len() {
-        return Err(format!("{} bytes, cpu's {}", got.len(), want.len()));
+/// How `got` differs from `cpu`'s `want`; an error if a channel of a pixel
+/// does by more than that pixel's level of `allowed`. The error names the
+/// pixel furthest beyond its own by its number, row by row from 0.
+fn near(got: &[u8], want: &[u8], allowed: &[u8]) -> Result<Off, String> {
+    if got.len() != want.len() || got.len() != 4 * allowed.len() {
+        let (got, want, levels) = (got.len(), want.len(), allowed.len());
+        return Err(format!(
+            "{got} bytes, cpu's {want}, {levels} pixels' levels"
+        ));
     }
     let mut all = Off::default();
     let mut far = 0u64;
+    let mut worst = (0, 0, 0, 0);
     let [got, want] = [got, want].map(|bytes| bytes.as_chunks::<4>().0);
-    for (a, b) in got.iter().zip(want) {
+    for (i, ((a, b), &allowed)) in got.iter().zip(want).zip(allowed).enumerate() {
         if a != b {
             let off = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max();
             let off = off.unwrap_or(0);
@@ -332,12 +339,17 @@ fn near(got: &[u8], want: &[u8], allowed: u8) -> Result<Off, String> {
             all.over_1 += u64::from(off > 1);
             all.most = all.most.max(off);
             far += u64::from(off > allowed);
+            let beyond = off.saturating_sub(allowed);
+            if beyond > worst.0 {
+                worst = (beyond, i, off, allowed);
+            }
         }
     }
     if far > 0 {
+        let (_, i, off, allowed) = worst;
         return Err(format!(
-            "{far} pixels differ from cpu's by more than {allowed} levels of 255, at most by {}",
-            all.most
+            "{far} pixels differ from cpu's by more than theirs may; pixel {i} by {off} levels \
+             of 255, {allowed} allowed"
         ));
     }
     Ok(all)
@@ -553,7 +565,7 @@ fn checked(
     let fail = |e: String| format!("{name}: {e}");
     let mut w = CardsFrames::new(kind, size, tile, sampled).map_err(fail)?;
     let mut counts: Vec<[u64; NAMES.len()]> = Vec::new();
-    let allowed = allowed(kind, size);
+    let allowed: Vec<Vec<u8>> = (0..=STEPS).map(|k| allowed(kind, size, k)).collect();
     for f in 0..=2 * STEPS {
         let fail = |e: String| format!("{name}: frame {f}: {e}");
         let (start, rasters) = (w.log(), w.rasters);
@@ -561,8 +573,8 @@ fn checked(
         w.frame().map_err(fail)?;
         let log = w.log().since(&start);
         let got = w.last.as_ref().map(InPlace::pixels).unwrap_or_default();
-        let want = &want[tri(f, STEPS) as usize];
-        let off = near(&got, want, allowed).map_err(fail)?;
+        let k = tri(f, STEPS) as usize;
+        let off = near(&got, &want[k], &allowed[k]).map_err(fail)?;
         let rasters = w.rasters.since(rasters);
         let c = w.player.counts();
         let blur_bytes = w.player.blurs().map_or(0, |b| b.bytes());
@@ -597,9 +609,10 @@ fn checked(
             off.most.into(),
         ]);
     }
+    let most = allowed.iter().flatten().max().copied().unwrap_or(0);
     let mut items = pixels_item(&format!(
-        "frames 0 to {}, every distinct one there and back, within {allowed} levels of 255 of \
-         cpu's",
+        "frames 0 to {}, every distinct one there and back, each pixel within the levels of 255 \
+         of cpu's that the effects on it allow, at most {most}",
         2 * STEPS
     ));
     items.push((
@@ -743,6 +756,10 @@ mod tests {
     /// corners; the panel's 2 left out, or added where it is not.
     #[test]
     fn the_bound_is_the_scenes() {
+        let allowed = |kind, size| {
+            let of_frames = (0..=STEPS).flat_map(|k| allowed(kind, size, k));
+            of_frames.max().unwrap()
+        };
         for unit in ["1920x1080", "3840x2160"] {
             let size = cards_size(unit).unwrap();
             assert_eq!(allowed(Kind::Moved, size), 4, "{unit}");
@@ -761,6 +778,15 @@ mod tests {
         let [w, h] = back.outline.size.map(|v| v as i32);
         let middle = Rect::new(x + w / 2, y + h / 2, x + w / 2 + 1, y + h / 2 + 1);
         let corner = Rect::new(x, y, x + 1, y + 1);
+        // The largest of any pixel, and of any in `within`.
+        let shadows_over = |cards: &[Card], size: SurfaceSize, within: Rect| {
+            let over = shadows_over(cards, size);
+            [all, within].map(|r| {
+                let of_row = |y| (r.x0..r.x1).map(move |x| (y * all.x1 + x) as usize);
+                let pixels = (r.y0..r.y1).flat_map(of_row);
+                pixels.map(|i| over[i]).max().unwrap()
+            })
+        };
         assert_eq!(shadows_over(&[], size, all), [0, 0]);
         assert_eq!(shadows_over(&[back], size, all), [1, 1]);
         assert_eq!(shadows_over(&[back], size, middle), [1, 0]);
@@ -773,6 +799,33 @@ mod tests {
         assert_eq!(shadows_over(&[back, unseen], size, corner), [1, 1]);
     }
 
+    /// A pixel is held to its own bound in every frame: three levels off are
+    /// refused where no effect is and beneath a single shadow, and pass
+    /// beneath three; one level is refused where no effect is.
+    ///
+    /// Catches: one bound for a whole picture, or for a whole block's frames.
+    #[test]
+    fn a_pixel_has_its_own_bound() {
+        let size = cards_size("1920x1080").unwrap();
+        for kind in Kind::ALL {
+            for k in 0..=STEPS {
+                let levels = allowed(kind, size, k);
+                let want = vec![100; 4 * levels.len()];
+                let check = |level: u8, by: u8| {
+                    let i = levels.iter().position(|l| *l == level).unwrap();
+                    let mut got = want.clone();
+                    got[4 * i + 1] += by;
+                    near(&got, &want, &levels).map(|off| off.most)
+                };
+                assert!(check(0, 3).is_err(), "{kind:?} {k}");
+                assert!(check(0, 1).is_err(), "{kind:?} {k}");
+                assert!(check(1, 3).is_err(), "{kind:?} {k}");
+                assert_eq!(check(1, 1), Ok(1), "{kind:?} {k}");
+                assert_eq!(check(3, 3), Ok(3), "{kind:?} {k}");
+            }
+        }
+    }
+
     /// A frame of `blur made` with the blur of the step before is refused by
     /// the bound, at every step there and back, and its own is not.
     ///
@@ -782,17 +835,17 @@ mod tests {
         let (size, kind) = (SurfaceSize::new(640, 400), Kind::Made);
         let mut cpu = Reference::new(size, TileSize::T16).unwrap();
         let rest = scene(size).panel(0);
-        let bound = allowed(kind, cards_size("3840x2160").unwrap());
         for k in 0..=STEPS {
+            let bound = allowed(kind, size, k);
             let own = cpu.pixels(k, &kind.shown(&rest, k)).unwrap();
             for old in [k.wrapping_sub(1), k + 1] {
                 if old <= STEPS {
                     let stale = cpu.pixels(k, &kind.shown(&rest, old)).unwrap();
-                    assert!(near(&stale, &own, bound).is_err(), "{old} at {k}");
+                    assert!(near(&stale, &own, &bound).is_err(), "{old} at {k}");
                 }
             }
             let again = cpu.pixels(k, &kind.shown(&rest, k)).unwrap();
-            assert_eq!(near(&again, &own, bound), Ok(Off::default()));
+            assert_eq!(near(&again, &own, &bound), Ok(Off::default()));
         }
     }
 
@@ -842,15 +895,16 @@ mod tests {
                 most,
             })
         };
-        assert_eq!(near(&want, &want, 0), off(0, 0, 0));
+        assert_eq!(near(&want, &want, &[0, 0]), off(0, 0, 0));
         assert_eq!(
-            near(&[10, 21, 29, 255, 1, 2, 3, 255], &want, 1),
+            near(&[10, 21, 29, 255, 1, 2, 3, 255], &want, &[1, 0]),
             off(1, 0, 1)
         );
         let further = [10, 21, 30, 255, 1, 4, 3, 255];
-        assert_eq!(near(&further, &want, 2), off(2, 1, 2));
-        assert!(near(&further, &want, 1).is_err());
-        assert!(near(&want[..4], &want, 4).is_err());
+        assert_eq!(near(&further, &want, &[1, 2]), off(2, 1, 2));
+        assert!(near(&further, &want, &[2, 1]).is_err());
+        assert!(near(&want[..4], &want, &[4, 4]).is_err());
+        assert!(near(&want, &want, &[4]).is_err());
     }
 
     /// The pixel check of every kind at the units' own sizes, untimed.

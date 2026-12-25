@@ -2,45 +2,116 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 import os
 import sys
+from fractions import Fraction as F
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from proto import *  # noqa
 
 
+def expect(label, got, want):
+    print(label, got, '(SPEC: %s)' % (want,))
+    assert got == want, (label, got, want)
+
+
 def show_raster(name, segs, rule, x0, x1, y0, y1):
+    """Prints every band piece with its K, T, q and contributions, and
+    returns the raster value, V and coverage row by row."""
     print('==', name)
     print('segments:', segs)
-    for s in segs:
-        r = cut(s)
-        if not r:
-            print('  seg', s, 'horizontal: no pieces')
-            continue
-        pieces, kinds = r
-        print('  seg', s, 'cut kinds', kinds)
-        for p in pieces:
-            print('    piece', p, '->', contrib(p))
+    for seg in segs:
+        bands = band_pieces(seg)
+        print('  seg', seg, '' if bands else 'horizontal: no band pieces')
+        for b in bands:
+            p, r = b.xl // 32, -(-b.xr // 32)
+            print('    row', b.row, 's', b.s, 'h', b.h, (b.xa, b.ya), '->', (b.xb, b.yb), 'xl', b.xl,
+                  'xr', b.xr, 'w', b.w, 'p', p, 'r', r, 'q', cover_column(b))
+            print('      K', {32 * i: area_left(b, 32 * i) for i in range(p, r + 2)},
+                  'T', {i: pixel_share(b, i) for i in range(p, r + 1)})
+            print('      contributions (i, cover, area)', contributions(b))
     rv = raster_value(segs)
     print('raster value:', sorted(rv.items(), key=lambda kv: (kv[0][1], kv[0][0])))
     cov, vs = coverage(rv, rule, x0, x1, y0, y1)
+    rows_v = [[vs[(i, j)] for i in range(x0, x1)] for j in range(y0, y1)]
+    rows_c = [[cov[(i, j)] for i in range(x0, x1)] for j in range(y0, y1)]
     for j in range(y0, y1):
-        print('  row', j, 'V:', [vs[(i, j)] for i in range(x0, x1)])
-        print('  row', j, 'cov:', [cov[(i, j)] for i in range(x0, x1)])
-    return rv
+        print('  row', j, 'V:', rows_v[j - y0], 'cov:', rows_c[j - y0])
+    return rv, rows_v, rows_c
 
+
+def all_contributions(seg):
+    return [(i, b.row, cover, area) for b in band_pieces(seg) for i, cover, area in contributions(b)]
+
+
+# R3's examples
+expect('R3 rhu', (rhu(1184, 100), rhu(32, 64), rhu(-32, 64), rhu(-32, -64)), (12, 1, 0, 1))
 
 # E1 pixel-aligned rectangle
 segs = prepare([('M', (1, 1)), ('L', (3, 1)), ('L', (3, 2)), ('L', (1, 2)), ('Z',)])
-rect = show_raster('E1 rect', segs, 'nonzero', 0, 5, 0, 3)
+rv, vs, cs = show_raster('E1 rect', segs, 'nonzero', 0, 5, 0, 3)
+expect('9.1 segments', segs, [((32, 32), (96, 32)), ((96, 32), (96, 64)), ((96, 64), (32, 64)),
+                              ((32, 64), (32, 32))])
+expect('9.1 contributions', [all_contributions(s) for s in segs],
+       [[], [(3, 1, 32, 0)], [], [(1, 1, -32, 0)]])
+b = band_pieces(segs[1])[0]
+expect('9.1 K(96), K(128), T(3), q', (area_left(b, 96), area_left(b, 128), pixel_share(b, 3), cover_column(b)),
+       (0, 2048, 2048, 3))
+expect('9.1 raster value', rv, {(1, 1): (-32, 0), (3, 1): (32, 0)})
+expect('9.1 V', vs, [[0] * 5, [0, -2048, -2048, 0, 0], [0] * 5])
+expect('9.1 coverage', cs, [[0] * 5, [0, 255, 255, 0, 0], [0] * 5])
 
 # E2 triangle
 segs = prepare([('M', (0.5, 0.25)), ('L', (4.6, 1.8)), ('L', (0.5, 1.8)), ('Z',)])
-show_raster('E2 triangle', segs, 'nonzero', 0, 6, 0, 2)
+rv, vs, cs = show_raster('E2 triangle', segs, 'nonzero', 0, 6, 0, 2)
+expect('9.2 segments', segs, [((16, 8), (147, 58)), ((147, 58), (16, 58)), ((16, 58), (16, 8))])
+b0, b1 = band_pieces(segs[0])
+expect('9.2 row 0: h, xl, xr, w, q', (b0.h, b0.xl, b0.xr, b0.w, cover_column(b0)), (24, 16, 79, 63, 0))
+expect('9.2 row 1: h, xl, xr, w, q', (b1.h, b1.xl, b1.xr, b1.w, cover_column(b1)), (26, 79, 147, 68, 2))
+expect('9.2 row 0: K', [area_left(b0, c) for c in (0, 32, 64, 96)], [0, 97, 877, 2328])
+expect('9.2 row 1: K', [area_left(b1, c) for c in (64, 96, 128, 160)], [0, 110, 918, 2444])
+expect('9.2 T', ([pixel_share(b0, i) for i in range(4)], [pixel_share(b1, i) for i in range(2, 6)]),
+       ([97, 780, 1451, 1536], [110, 808, 1526, 1664]))
+expect('9.2 slanted edge', all_contributions(segs[0]),
+       [(0, 0, 24, 1439), (1, 0, 0, 756), (2, 0, 0, 85), (2, 1, 26, 1554), (3, 1, 0, 856), (4, 1, 0, 138)])
+expect('9.2 horizontal edge', all_contributions(segs[1]), [])
+expect('9.2 left edge', all_contributions(segs[2]), [(0, 0, -24, -768), (0, 1, -26, -832)])
+expect('9.2 raster value', rv, {(0, 0): (0, 671), (1, 0): (0, 756), (2, 0): (0, 85), (0, 1): (-26, -832),
+                                (2, 1): (26, 1554), (3, 1): (0, 856), (4, 1): (0, 138)})
+expect('9.2 V', vs, [[-671, -756, -85, 0, 0, 0], [-832, -1664, -1554, -856, -138, 0]])
+expect('9.2 coverage', cs, [[84, 94, 11, 0, 0, 0], [104, 207, 193, 107, 17, 0]])
+
+
+def exact_levels(verts, i, j):
+    """255 times the part of pixel (i, j) covered by a triangle whose left
+    edge is vertical and whose bottom edge is horizontal: verts are its top
+    left, bottom right and bottom left corners."""
+    (xt, yt), (xr, yb), _ = [(F(x), F(y)) for x, y in verts]
+    lo, hi = max(yt, F(j)), min(yb, F(j + 1))
+    if lo >= hi:
+        return F(0)
+    slope = (xr - xt) / (yb - yt)
+
+    def width(y):
+        return max(F(0), min(xt + slope * (y - yt), F(i + 1)) - max(xt, F(i)))
+
+    # width is linear between the heights where the edge meets a column line
+    ys = sorted({lo, hi} | {y for y in ((c - xt) / slope + yt for c in (i, i + 1)) if lo < y < hi})
+    return 255 * sum((width(a) + width(b)) / 2 * (b - a) for a, b in zip(ys, ys[1:]))
+
+
+# SPEC's figures are those of the prepared polygon, whose bottom edge is at 58/32, not at 1.8.
+prepared = [(F(16, 32), F(8, 32)), (F(147, 32), F(58, 32)), (F(16, 32), F(58, 32))]
+exact = [[round(float(exact_levels(prepared, i, j)), 1) for i in range(n)] for j, n in ((0, 3), (1, 5))]
+expect('9.2 exact 255*A', exact, [[83.5, 93.9, 10.5], [103.6, 207.2, 193.3, 106.5, 17.2]])
 
 # E3 fill rules
 p = [('M', (0, 0)), ('L', (2, 0)), ('L', (2, 1)), ('L', (0, 1)), ('Z',),
      ('M', (1.5, 0)), ('L', (3.5, 0)), ('L', (3.5, 1)), ('L', (1.5, 1)), ('Z',)]
 segs = prepare(p)
-show_raster('E3 nonzero', segs, 'nonzero', 0, 5, 0, 1)
-show_raster('E3 evenodd', segs, 'evenodd', 0, 5, 0, 1)
+_, vs, cs = show_raster('E3 nonzero', segs, 'nonzero', 0, 5, 0, 1)
+expect('9.3 contributions', [c for s in segs for c in all_contributions(s)],
+       [(2, 0, 32, 0), (0, 0, -32, 0), (3, 0, 32, 1024), (1, 0, -32, -1024)])
+expect('9.3 V', vs, [[-2048, -3072, -2048, -1024, 0]])
+expect('9.3 nonzero', cs, [[255, 255, 255, 128, 0]])
+expect('9.3 evenodd', show_raster('E3 evenodd', segs, 'evenodd', 0, 5, 0, 1)[2], [[255, 128, 255, 128, 0]])
 
 # Curve
 tr = []
@@ -51,9 +122,6 @@ tr = []
 segs = prepare([('M', (0, 0)), ('C', (0, 2), (3, 2), (3, 0)), ('Z',)], m=(2.0, 0.0, 0.0, 1.0), trace=tr)
 print('== cubic', tr)
 print('segments', segs)
-
-# crossing example from research note: (0,0)->(100,37) at x=32
-print('rhu col', rhu(0 * (100 - 32) + 37 * (32 - 0), 100))
 
 # E4 two overlapping semi-transparent instances
 half = prepare([('M', (0, 0)), ('L', (0.5, 0)), ('L', (0.5, 1)), ('L', (0, 1)), ('Z',)])
@@ -106,11 +174,6 @@ for T in (4, 8, 16):
 # ---------------------------------------------------------------- clips
 # Examples 9.7 to 9.9 (group clips, R48). Each value is printed and
 # checked against the number SPEC.md states.
-
-
-def expect(label, got, want):
-    print(label, got, '(SPEC: %s)' % (want,))
-    assert got == want, (label, got, want)
 
 
 def rect_raster(x0, y0, x1, y1):

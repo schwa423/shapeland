@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! The anchored walk (every cut measured from the item's anchor, by a
-//! division whose quotient is below 2^9) against the model's walk from
-//! the segment's start: for every item of `ITEM_CELLS` cells and of 1, 2
-//! and 3 cells, `anchored_item_points` equals `item_points`, and none of
-//! its divisions exceeds its bound (the helper panics if one does).
+//! division in 32 bits) against the model's walk from the segment's
+//! start: for every item of `ITEM_CELLS` cells and of 1, 2 and 3 cells,
+//! `anchored_item_points` equals `item_points`, and none of its divisions
+//! exceeds its bound (the helper panics if one does).
 //!
 //! The segments: every segment from a start point in [0, 32)² stepped by
 //! 3 to an end point in [−40, 73)²; seeded random segments over R7's

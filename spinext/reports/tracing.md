@@ -50,12 +50,11 @@ All on one machine, an Apple M1 Max, on Metal.
   placing shapes takes 10.2, the commit 7.8, waiting for the GPU 4.8
   ([cpu-trace-paris.md](cpu-trace-paris.md)). Both items of design/033 were
   tested against those figures.
-- **CPU and GPU share a clock.** The harness reads both clocks together before
-  the first block and after each block and draws a line through the readings.
-  The stated error is 42 ns (Q), one tick of the host's clock. The design had
-  placed stages by counting back from the end of the command buffer; the
-  paired reading came later (D-129). On this machine it moved 800 stages by
-  42 ns at most (L).
+- **CPU and GPU share a clock.** A stage is placed by counting back from the
+  end of its command buffer, a GPU tick taken for a nanosecond. On this machine
+  that is right to about 42 ns: readings of both clocks together moved 800
+  stages by 42 ns at most (L), so the pairing was taken out again (D-180; it is
+  in the history at `07cfa8d7`).
 - **Tools:** `trace-summary` (time by slice), `trace-diff` (two builds side by
   side), `symbol-diff` (functions one binary has and the other lacks), and the
   Perfetto UI for the file.

@@ -32,8 +32,8 @@ const RTU: usize = RT as usize;
 /// Pixels per raster tile.
 const RT2: usize = RTU * RTU;
 
-/// Subpixels per pixel (R2), widened for the i64 arithmetic below.
-const SUB: i64 = SUBPIXELS_PER_PIXEL as i64;
+/// Subpixels per pixel (R2).
+const SUB: i32 = SUBPIXELS_PER_PIXEL;
 
 /// Segments per unit of parallel work when one raster's pieces are found
 /// on several threads. Smaller chunks share the work more evenly; each
@@ -319,7 +319,7 @@ struct Accumulator {
 }
 
 impl Accumulator {
-    /// R23 to R27: the contributions of every piece of `segments`.
+    /// R23 to R27: the contributions of every band piece of `segments`.
     fn of(segments: &[Segment]) -> Self {
         let mut acc = Self::default();
         let mut last: Option<((i32, i32), usize)> = None;
@@ -343,6 +343,11 @@ impl Accumulator {
         acc
     }
 
+    /// The index in `tiles` of the tile `key`, added with zero sums when no
+    /// piece has touched it yet. Out of line, so that `of`'s common case, a
+    /// contribution to the tile of the one before it, stays short.
+    #[cold]
+    #[inline(never)]
     fn slot(&mut self, key: (i32, i32)) -> usize {
         *self.index.entry(key).or_insert_with(|| {
             self.tiles.push((key, TileValue::zero()));
@@ -361,126 +366,133 @@ impl Accumulator {
 }
 
 /// R3: rhu(n, d), the integer nearest to n / d with ties toward +∞,
-/// computed exactly as ⌊(2n + d) / (2d)⌋ for d > 0 and as rhu(−n, −d)
-/// for d < 0. Within R7 |2n + d| < 2^44 (R8).
+/// computed exactly as ⌊(2n + d) / (2d)⌋, for d > 0. Within R7
+/// |2n + d| < 2^44 (R8).
 fn rhu(n: i64, d: i64) -> i64 {
-    debug_assert!(d != 0);
-    if d > 0 {
-        (2 * n + d).div_euclid(2 * d)
-    } else {
-        (-2 * n - d).div_euclid(-2 * d)
-    }
+    debug_assert!(d > 0);
+    (2 * n + d).div_euclid(2 * d)
 }
 
-/// The grid lines (multiples of 32) strictly between `from` and `to`, met
-/// going from `from` to `to`: the first one and the step, ±32.
-fn first_line(from: i64, to: i64) -> (i64, i64) {
-    if to > from {
-        (SUB * (from.div_euclid(SUB) + 1), SUB)
-    } else {
-        (SUB * (from - 1).div_euclid(SUB), -SUB)
-    }
-}
-
-/// R24 to R26: calls `emit(px, py, cover, area)` for each piece of `s`
-/// with ya ≠ yb, in order along the segment. Cut points are found by
-/// stepping across row and column lines together and taking the one of
-/// smaller parameter (R25); a row cut and a column cut of equal
-/// parameter are one lattice point.
+/// R24 to R27: calls `emit(i, j, cover, area)` for each contribution of
+/// `s` other than (0, 0), by increasing row and, within a row, by
+/// increasing column. Of a long, nearly horizontal band piece it may pass
+/// on some that are (0, 0), which change no sum.
 fn for_each_piece(s: &Segment, mut emit: impl FnMut(i32, i32, i32, i32)) {
     // R23: a horizontal segment contributes nothing.
     if s.y0 == s.y1 {
         return;
     }
-    let (x0, y0, x1, y1) = (
-        i64::from(s.x0),
-        i64::from(s.y0),
-        i64::from(s.x1),
-        i64::from(s.y1),
-    );
-    let (dx, dy) = (x1 - x0, y1 - y0);
-    let (sx, sy) = (dx.signum(), dy.signum());
-    let (adx, ady) = (dx.abs(), dy.abs());
-    let (mut yy, ystep) = first_line(y0, y1);
-    let (mut xx, xstep) = first_line(x0, x1);
-    let row_inside = |yy: i64| if ystep > 0 { yy < y1 } else { yy > y1 };
-    // With x0 = x1 no column line lies strictly between them.
-    let col_inside = |xx: i64| dx != 0 && if xstep > 0 { xx < x1 } else { xx > x1 };
-    let mut prev = (x0, y0);
-    let mut piece = |a: (i64, i64), b: (i64, i64)| {
-        if let Some(c) = contribution(a, b) {
-            emit(c.0, c.1, c.2, c.3);
+    // R24: a segment that goes up is taken from its other end, sign -1.
+    let (s, sign) = if s.y0 > s.y1 {
+        (s.reversed(), -1)
+    } else {
+        (*s, 1)
+    };
+    let (dx, dy) = (i64::from(s.x1 - s.x0), i64::from(s.y1 - s.y0));
+    let (mut xa, mut ya) = (s.x0, s.y0);
+    let mut j = ya.div_euclid(SUB);
+    while ya < s.y1 {
+        // R24: the band piece (xa, ya) → (xb, yb) of row j. Its lower end
+        // is the upper end of the next one.
+        let yb = s.y1.min(SUB * j + SUB);
+        let xb = if yb == s.y1 {
+            s.x1
+        } else if dx == 0 {
+            // rhu(0, dy) = 0: a vertical segment needs no division.
+            s.x0
+        } else {
+            s.x0 + rhu(dx * i64::from(yb - s.y0), dy) as i32
+        };
+        let (h, xl, xr) = (yb - ya, xa.min(xb), xa.max(xb));
+        let p = xl.div_euclid(SUB);
+        if xr <= SUB * p + SUB {
+            // No column line crossed: 64·h − T(p) is h times the sum of
+            // the two ends' distances from the pixel's left side.
+            let cover = sign * h;
+            emit(p, j, cover, cover * (xl + xr - 2 * SUB * p));
+        } else {
+            for_each_column(xl, xr, h, |i, cover, area| {
+                emit(i, j, sign * cover, sign * area);
+            });
+        }
+        (xa, ya) = (xb, yb);
+        j += 1;
+    }
+}
+
+/// R25, R26: calls `emit(i, cover, area)` for each contribution other than
+/// (0, 0), and for some that are (0, 0), of a band piece of sign +1 that
+/// crosses a column line, by increasing column. `xl`, `xr` and `h` are
+/// R24's.
+#[inline]
+fn for_each_column(xl: i32, xr: i32, h: i32, mut emit: impl FnMut(i32, i32, i32)) {
+    let w = xr - xl;
+    // R25 at c = xl + d, 0 < d < w. Where w < 2^13 the product is below
+    // 2^31.
+    let inside = |d: i32| -> i32 {
+        if w < 1 << 13 {
+            ((h * d * d) as u32 / w as u32) as i32
+        } else {
+            (i64::from(h) * i64::from(d) * i64::from(d) / i64::from(w)) as i32
         }
     };
-    loop {
-        let row = row_inside(yy);
-        let col = col_inside(xx);
-        let point = match (row, col) {
-            (false, false) => break,
-            (true, false) => {
-                let p = row_cut(x0, y0, x1, y1, yy);
-                yy += ystep;
-                p
+
+    // Column p. `before` is K at the left side of the column being done.
+    let mut i = xl.div_euclid(SUB);
+    let d = SUB * i + SUB - xl;
+    debug_assert!(0 < d && d <= SUB && d < w);
+    // d ≤ 32, so the product is at most 2^15 whatever w is.
+    let mut before = ((h * d * d) as u32 / w as u32) as i32;
+    if before != 0 {
+        emit(i, h, 2 * SUB * h - before);
+    } else {
+        // T(p) = 0, so the cover goes to R26's q, the first column after p
+        // that meets the inequality. Left of it T is 0 or 1.
+        let need = (w as u32).div_ceil(h as u32) as i32;
+        loop {
+            i += 1;
+            if 2 * SUB * (SUB * i - xl) + SUB * SUB >= need {
+                break;
             }
-            (false, true) => {
-                let p = col_cut(x0, y0, x1, y1, xx);
-                xx += xstep;
-                p
+            // q ≤ r − 1, so this column's right side is left of xr.
+            let after = inside(SUB * i + SUB - xl);
+            if after != before {
+                emit(i, 0, before - after);
             }
-            (true, true) => {
-                // R25: parameters (Y − y0)/(y1 − y0) and (X − x0)/(x1 − x0),
-                // both with positive denominators after moving the signs.
-                let lhs = (yy - y0) * sy * adx;
-                let rhs = (xx - x0) * sx * ady;
-                if lhs < rhs {
-                    let p = row_cut(x0, y0, x1, y1, yy);
-                    yy += ystep;
-                    p
-                } else if lhs > rhs {
-                    let p = col_cut(x0, y0, x1, y1, xx);
-                    xx += xstep;
-                    p
-                } else {
-                    // R24: the lattice point (X, Y), exact in both.
-                    let p = (xx, yy);
-                    yy += ystep;
-                    xx += xstep;
-                    p
-                }
-            }
+            before = after;
+        }
+        let c = SUB * i + SUB;
+        let after = if c < xr {
+            inside(c - xl)
+        } else {
+            h * w + 2 * h * (c - xr)
         };
-        piece(prev, point);
-        prev = point;
+        emit(i, h, 2 * SUB * h - (after - before));
+        before = after;
+        if c >= xr {
+            return;
+        }
     }
-    piece(prev, (x1, y1));
-}
-
-/// R24: the row cut at Y = `yy`.
-fn row_cut(x0: i64, y0: i64, x1: i64, y1: i64, yy: i64) -> (i64, i64) {
-    (rhu(x0 * (y1 - yy) + x1 * (yy - y0), y1 - y0), yy)
-}
-
-/// R24: the column cut at X = `xx`.
-fn col_cut(x0: i64, y0: i64, x1: i64, y1: i64, xx: i64) -> (i64, i64) {
-    (xx, rhu(y0 * (x1 - xx) + y1 * (xx - x0), x1 - x0))
-}
-
-/// R26: the contribution (px, py, cover, area) of the piece
-/// (xa, ya) → (xb, yb), or `None` when ya = yb.
-fn contribution((xa, ya): (i64, i64), (xb, yb): (i64, i64)) -> Option<(i32, i32, i32, i32)> {
-    if ya == yb {
-        return None;
+    // The columns after q whose right side the piece crosses. Where
+    // w > 1024·h, T is 64·h in some of them; their (0, 0) is not tested for.
+    loop {
+        i += 1;
+        let c = SUB * i + SUB;
+        if c >= xr {
+            break;
+        }
+        let after = inside(c - xl);
+        emit(i, 0, 2 * SUB * h - (after - before));
+        before = after;
     }
-    let px = (xa + xb).div_euclid(2 * SUB);
-    let py = (ya + yb).div_euclid(2 * SUB);
-    let la = xa - SUB * px;
-    let lb = xb - SUB * px;
-    debug_assert!((0..=SUB).contains(&la) && (0..=SUB).contains(&lb) && la + lb <= 63);
-    let cover = yb - ya;
-    let area = cover * (la + lb);
-    // Within R7 pixel indices are at most about 2^15 in magnitude,
-    // |cover| ≤ 32 and |area| ≤ 2016.
-    Some((px as i32, py as i32, cover as i32, area as i32))
+    // Column r − 1, whose pair is often (0, 0). Passing that on would change
+    // no raster value and no pixel: the test only avoids storing a tile that
+    // holds nothing else.
+    let after = h * w + 2 * h * (SUB * i + SUB - xr);
+    let area = 2 * SUB * h - (after - before);
+    if area != 0 {
+        emit(i, 0, area);
+    }
 }
 
 #[cfg(test)]
@@ -566,10 +578,7 @@ mod tests {
         }
     }
 
-    /// Example 9.2's pieces, in order.
-    ///
-    /// Mutation checked: `for_each_piece` never cutting a segment at a
-    /// column line fails this test.
+    /// Example 9.2's pieces, by increasing row and column.
     #[test]
     fn r24_to_r26_example_9_2_pieces() {
         let mut got = Vec::new();
@@ -579,19 +588,19 @@ mod tests {
         assert_eq!(
             got,
             vec![
-                (0, 0, 6, 288),
-                (1, 0, 12, 384),
-                (2, 0, 6, 90),
-                (2, 1, 7, 329),
-                (3, 1, 12, 384),
-                (4, 1, 7, 133),
+                (0, 0, 24, 1439),
+                (1, 0, 0, 756),
+                (2, 0, 0, 85),
+                (2, 1, 26, 1554),
+                (3, 1, 0, 856),
+                (4, 1, 0, 138),
             ]
         );
         let mut got = Vec::new();
         for_each_piece(&Segment::new(16, 58, 16, 8), |px, py, c, a| {
             got.push((px, py, c, a));
         });
-        assert_eq!(got, vec![(0, 1, -26, -832), (0, 0, -24, -768)]);
+        assert_eq!(got, vec![(0, 0, -24, -768), (0, 1, -26, -832)]);
     }
 
     /// A fill of [`PARALLEL_SEGMENTS`] segments or more is rasterized on

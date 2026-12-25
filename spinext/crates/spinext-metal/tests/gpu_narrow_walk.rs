@@ -5,11 +5,12 @@
 //! `rasterize.metal`, reached by `raster_count`, `raster_emit` and
 //! `batch_emit`) on segments on both sides of the condition under which
 //! it may run in 32 bits (`narrow_walk`'s `stated_condition`: |dx|·|dy| <
-//! 2^31 within R7) and at it, through every entry point that reaches the
-//! walk, as cases of the GPU harness (`harness`, described in `gpu.rs`):
-//! each in a child process under API and shader validation, killed at its
-//! timeout, run only when `SPINEXT_REQUIRE_METAL=1` is set (D-21) and
-//! otherwise printing a skip line and passing.
+//! 2^31 within R7, and no band piece of 2^13 or wider) and at it, through
+//! every entry point that reaches the walk, as cases of the GPU harness
+//! (`harness`, described in `gpu.rs`): each in a child process under API
+//! and shader validation, killed at its timeout, run only when
+//! `SPINEXT_REQUIRE_METAL=1` is set (D-21) and otherwise printing a skip
+//! line and passing.
 //!
 //! The fills are `narrow_walk::family_fills()`: every segment of 30 spans
 //! (short, long, steep, shallow, vertical, horizontal; products just
@@ -49,10 +50,10 @@
 //!   every guard word intact.
 //!
 //! Each case catches a 32-bit walk that differs from the 64-bit one on a
-//! segment it takes (a wrong cut, order, start or piece field), a
-//! condition that sends a segment it cannot hold to the 32-bit walk (the
-//! spans above 2^31 overflow it: `model_narrow_walk.rs`), and a split that
-//! drops, repeats or reorders a cell run's pieces, in the entry point the
+//! segment it takes (a wrong cut, start or piece field), a condition that
+//! sends a segment it cannot hold to the 32-bit walk (the spans above
+//! 2^31 and the flat ones overflow it: `model_narrow_walk.rs`), and a
+//! split that drops, repeats or reorders a cell run's pieces, in the entry point the
 //! case names. `gpu_bounded_loops.rs` does not reach `walk()`: its loop
 //! is bounded by the constant 2·`ITEM_CELLS`, not by a count a kernel
 //! writes; the `cap` clamp in each walk is reached here (`flat`) and by

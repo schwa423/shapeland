@@ -2,7 +2,9 @@
 
 A Python prototype of `SPEC.md` sections 3 to 7, with images (R49) and
 paints (R50), written by the author
-of the specification to validate it. It is part of the test kit: it is
+of the specification to validate it; its rasterizer (section 4) was
+written from the text alone, by a writer who had seen no other
+implementation of that rule. It is part of the test kit: it is
 the source of the conformance fixtures of `spinext-testkit`, so it is
 kept and maintained, not thrown away. It is not normative and not part
 of any implementation; where it and `SPEC.md` disagree, `SPEC.md` wins
@@ -16,16 +18,24 @@ paragraph "Fixtures from the prototype".
 - `validate.py`: the checks behind the specification's properties
   (interior and exterior pixels, the accuracy bound against exact
   rational areas, shared edges, whole-pixel translation, segment order,
-  division by 255, R48's factor over all 65536 pairs), and the checks of
+  division by 255, R48's factor over all 65536 pairs), the checks of the
+  rasterization rule (every end, K, T, q and pair of a band piece against
+  rationals, at ties, at the threshold of q, at R7's limits and at
+  negative coordinates; P1 to P4, R31, R35 and step 4 of R36's
+  derivation on closed polygons; and equality with the rule replaced
+  where R26 claims it), and the checks of
   design/024's Appendix B on images: R50 against rationals, against a
   rule with 12 fraction bits and against tent weights, every pair of
   weights, coverage paints, the clamp, P7 to P9 (P8 also on whole
   frames) and the pixels that read a texel. `result.txt` is its output.
 - `examples.py`: prints the numbers used in `SPEC.md` section 9, and
-  asserts those of examples 9.7 to 9.9 and 9.11 and R48's factor claim.
+  asserts those of examples 9.1 to 9.3, 9.7 to 9.9 and 9.11 and R48's
+  factor claim.
   Run it with `python3 examples.py`; it stops with an assertion error on
   any number that differs from the SPEC.
-- `gen_fixtures.py`: writes the conformance fixtures,
+- `gen_fixtures.py`: writes the conformance fixtures (all five files, or
+  those named on the command line; with `--compare` it writes nothing
+  and lists the cases that would change),
   `spinext/crates/spinext-testkit/fixtures/{prepare,raster,frame}.json`,
   the frames with group clips,
   `spinext/crates/spinext-testkit/fixtures-clip/frame-clip.json`, and
@@ -60,7 +70,7 @@ paragraph "Fixtures from the prototype".
 Run with `python3 validate.py 4000` from this directory to reproduce
 `result.txt` (the argument is the number of random cases per check of
 sections 3 to 5; the default is 3000, which gives different counts; the
-image checks do not depend on it). It needs only the standard library.
+checks of the rasterization rule and of images do not depend on it). It needs only the standard library.
 
 The image part is not independent of the design's own checks: `proto.py`'s
 author had read the program behind design/024's Appendix B before writing

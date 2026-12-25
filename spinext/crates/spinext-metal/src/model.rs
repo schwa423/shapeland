@@ -480,7 +480,7 @@ pub mod testing {
     };
 
     /// Calls `emit` with (px, py, cover, area) of each piece of `s` in
-    /// order of parameter (R24 to R26), walking the whole segment: the
+    /// travel order (R24 to R26), walking the whole segment: the
     /// reference the item form is compared with. Never for a horizontal
     /// segment (R23).
     pub fn segment_pieces(s: &spinext_core::layout::Segment, emit: impl FnMut(i64, i64, i64, i64)) {
@@ -549,7 +549,7 @@ pub mod testing {
                 .map(|h| self.pool.row_starts(h.header))
         }
 
-        /// The number of pieces (R25) the rasterize stage emitted for the
+        /// The number of pieces (R26) the rasterize stage emitted for the
         /// raster: `COUNTERS.md`'s `pieces`. `None` if the id is not held.
         pub fn raster_pieces(&self, raster: RasterId) -> Option<u64> {
             self.rasters.get(&raster).map(|h| h.pieces)
