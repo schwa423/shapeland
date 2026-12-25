@@ -1255,6 +1255,7 @@ section.
   19% fewer stroke edges, about a third more time, and P is fragile on tiny
   control legs. The bound for strokes is a sketch and one corpus stroke broke it
   in one form of G. For Josh, with the design.
+  **Parked (D-194)**, with what would bring it back.
 - **OQ-106 — Chunks held by shapes of mixed age (per-tile).** Raised by
   design/037 (draft): while typing or scrolling, a chunk stays taken as long as
   one shape in it lives. Counted: with chunks freed shape by shape (D-173), 39 to
@@ -1365,4 +1366,4 @@ section.
   the stroker's design by writing the same small caller both ways (lines at a level behind
   the retention layer; curves good for a range of zoom) and comparing what the caller must
   know, what it can get wrong, and what breaks without the retention layer. Looked at again
-  when the first caller other than our demo draws strokes.
+  when the first caller other than our demo draws strokes. **Rests with the stroker (D-194).**

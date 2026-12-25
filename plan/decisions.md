@@ -2646,3 +2646,20 @@ Two of the six questions of `research/stroking-findings.md`; the design is still
 after design/036. Q1 (a): it emits lines at a level's tolerance, without a curve fit; which
 layer knows the level is OQ-121, and the design weighs it. Q2 (a): the swept shape, never a
 hole, and winding 0 or 1 wherever a local rule can give it.
+
+## D-194 — Our own stroker is parked; kurbo stays (2026-12-25)
+
+Josh: the renderer is already being rewritten, so the stroker need not be too. Strokes stay
+with kurbo, with design/036's corner fix and the error split of D-181. What is given up for
+now: kurbo's holes where a stroke is wide against its bend (three of five test shapes), about
+half of the Tiger's edges, some speed, and strokes whose width varies.
+
+Taken up again when one of these comes: a use that wants more expression than SVG-like strokes
+(a width that varies along the line; Josh's first reason for a stroker of ours), a hole seen in
+real art, or strokes that matter in a real application's frame time.
+
+Where it would start: D-193, and the picks for the other questions of
+`research/stroking-findings.md`, which are not decisions: Q3, steps estimated by curve and by
+angle, each checked against G's bound (`spinext/reports/stroke-probe.md`; that bound is not
+fully proved, and the two were not tried together); Q4 (a), through the centre points. OQ-121
+rests with it.
