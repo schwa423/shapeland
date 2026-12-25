@@ -1089,6 +1089,10 @@ section.
   Josh (2026-12-24): why not hand out an index at once and let the GPU store
   under it where the bytes went? Then no size is needed when the memory is
   reserved. Studied in `spinext/steps/ra1.md`.
+  Further (Josh): the GPU takes the next fixed-size chunk itself, and the
+  stored place is a chunk number and an offset in it. Worst case in bytes:
+  Paris at 2048 reserves about 441 MB and uses about 133 MB. The same table
+  of chunks might answer OQ-56.
 - **OQ-84 — Coverage in fewer bytes (per-tile).** Raised by D-140, studied in
   `research/spinext-coverage-storage-findings.md`: keep only the 4 x 4 cells
   of a tile that an edge can touch. Exact, perhaps a quarter to half fewer
