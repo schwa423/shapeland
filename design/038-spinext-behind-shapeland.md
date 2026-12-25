@@ -1,12 +1,11 @@
 # 038 — Spinext behind Shapeland's renderer interface
 Status: Draft
 Answers: OQ-24 (the scene mapping, and the picture's first way to the
-screen; presenting alone is described, not asked). Bears on OQ-36,
-OQ-53, OQ-102, D-37 items 3 and 4.
+screen). Bears on OQ-36, OQ-53, OQ-102, D-37 items 3 and 4. Picks 1
+and 2 are answered (D-172); 3 to 8 are open.
 
 Marks: [R] read, in the code or document named; [M] measured, report
-under `spinext/reports/`; [I] inferred here; [N] not known; ° a
-threshold set here. Times: one Apple M1 Max, frames back to back,
+under `spinext/reports/`; [I] inferred here; [N] not known. Times: one Apple M1 Max, frames back to back,
 1280 × 800 unless said.
 
 ## Summary
@@ -17,14 +16,14 @@ Spinext has three forms: `cpu` (the reference), `simd` (threads),
 between frames; a frame places *instances* (a raster at a whole-pixel
 offset, with a colour). **Proposed: one new trait for a renderer that
 draws into bytes, a new crate that puts all three forms behind it, and
-names for shapes issued above the renderers. `metal` presenting by
-itself is the step after, taken on a figure fixed here.**
+names for shapes issued above the renderers. `metal` putting its own
+picture in the window is the next step, with a design of its own.**
 
 | # | Question | Pick | Reason | Cost |
 |---|---|---|---|---|
-| 1 | Where it stands | a new crate, `crates/render-spinext`, on one new trait in `crates/render`, `PixelRenderer` | today's trait cannot be implemented elsewhere [R]; a renderer that writes bytes needs no wgpu type; Forma is one | one trait to keep |
-| 2 | Way to the screen | bytes, uploaded by today's engine, for all three forms; `metal` by a copy back first | no new GPU code, no `unsafe`; runs wherever wgpu does, Android included | a copy back and an upload a frame; measured in s3 |
-| 2b | Presenting alone | next, if s3 finds the copies add more than 0.25 ms° to a whole-surface frame or 0.12 ms° to a typing step | a quarter of each frame's time [M] | section 8 |
+| 1 (answered) | Where it stands | a new crate, `crates/render-spinext`, on one new trait in `crates/render`, `PixelRenderer` | today's trait cannot be implemented elsewhere [R]; a renderer that writes bytes needs no wgpu type; Forma is one | one trait to keep |
+| 2 (answered) | Way to the screen | bytes, uploaded by today's engine, for all three forms; `metal` by a copy back first | no new GPU code, no `unsafe`; runs wherever wgpu does, Android included | a copy back and an upload a frame; measured in s3 |
+| 2b | Presenting alone | the next step after s3, by a design of its own | D-172; s3 times the copies so that its gain is known | section 8 |
 | 3 | What the interface must say | names for shapes; a lost GPU and a refusal as errors of one call; the rest as today | section 3 | the list is sent whole each frame |
 | 4 | Identity | an owner above the renderers issues names, in a crate without graphics; each renderer is told to put and to drop a path | two renderers then draw one scene; the scene graph can hold a name | callers state a shape once and move it by transform |
 | 5 | Choice and comparison | an environment variable at start; a second renderer may draw the same scenes off screen | one window, one present | the limits against Vello are the owner's, from a histogram |
@@ -170,7 +169,7 @@ screen in full every n-th frame; both are read back.
 |---|---|---|
 | s1 | `PixelRenderer`; the engine's upload and constructor; `Engine::draw`; the new crate, generic over `spinext_core::Renderer`, every shape rasterized each frame; the variable | a damaged frame equals a full one; an RGBA and a BGRA engine agree after `Pixels::to_rgba`; a resize draws in full; a stub that fails once gives `Lost`, then a full frame; `SHAPELAND_CHECK_BLITS=1` holds |
 | s2 | `crates/paths`; path items on Vello and Spinext; the layer; the clipper | s1's pictures, bytes; a whole-pixel move makes no raster (counted); a dropped path frees its rasters; a shape of 2^30 pixels equals its hand-cut twin |
-| s3 | comparison mode; the histogram; the copies timed | Spinext equals `cpu`; a report with the two figures of pick 2b |
+| s3 | comparison mode; the histogram; the copies timed | Spinext equals `cpu`; a report with the histogram and the copies' times |
 
 **s1 on the screen:** the harness's bouncing shapes, in their right
 colours, drawn by `simd` and by `metal`.
@@ -181,15 +180,35 @@ change nothing in `spinext_core::Renderer`, `Frame` or the layer [R].
 The crate uses only those and compares Spinext with itself or `cpu`;
 only the limits against Vello feel the rule.
 
-### 8. The step after: `metal` presents alone
+### 8. The step after: `metal` puts its own picture in the window
 
-Not asked. A type around engine, frame loop and surface (tests pass
-their own loop, and `present` needs a surface [R]); `metal` writes its
-one target and a pass draws it on the window (P1 of design/009). It
-needs `metal`'s buffer and device outside its testing hooks; a loss
-then shows in `present` as well as in `frame`, and the caller draws
-again even when idle; counters, the blit check and a skipped present
-need a meaning. D-37 items 3 and 4 are decided there.
+Decided as next (D-172); its design is its own. A type around engine,
+frame loop and surface (tests pass their own loop, and `present` needs
+a surface [R]); `metal` writes its one target and a pass draws it on
+the window (P1 of design/009). It needs `metal`'s buffer and device
+outside its testing hooks; a loss then shows in `present` as well as
+in `frame`; counters, the blit check and a skipped present need a
+meaning. D-37 items 3 and 4 are decided there.
+
+**An option that design must treat: drawing straight into the
+window's image**, with no buffer of our own, for scenes where most of
+the picture changes each frame (games).
+
+- What the image held is unknown on macOS (design/002, "Image
+  strategy" [R]), so such a frame draws everything.
+- The layer must allow writes (`framebufferOnly` NO; design/009's
+  read-back check sets it [R]), and the kernel writes a texture in the
+  window's format, BGRA8 [R, `present.rs`], where it writes a buffer
+  today [I].
+- It saves the whole-surface pass. Nobody has measured a copy into a
+  drawable [N]; a private texture took 12 µs [M, `image-probe.md`].
+- Switching from frame to frame [I]: the renderer keeps, for its own
+  buffer, the damage since it was last written. A direct frame sets
+  that to everything; the next buffered frame draws in full, then
+  frames are small again. A rule picks the way by the share of the
+  surface damaged; which share is for that design to measure.
+- Android's images have a known age [I]; there a frame could draw the
+  damage since that image was shown, straight into it.
 
 ## Portability notes
 
