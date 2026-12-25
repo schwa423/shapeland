@@ -84,17 +84,17 @@ item when he has gone over it. He may undo any of them.
       the units, so it names the new scene's two as well. No check is
       loosened.
 
-- [ ] **One line in a trace test's helper** (2026-12-23, `spinext-clock`):
+- [x] (goes with the clock reading, D-180) **One line in a trace test's helper** (2026-12-23, `spinext-clock`):
       `sample()` in `src/trace/tests/file.rs` builds the trace's header
       record, which gains a field for the clock reading's error, so the
       helper names it. No check changes.
-- [ ] **The clock reading for traces is finished although it moves little
+- [x] (rolled back, D-180) **The clock reading for traces is finished although it moves little
       here** (2026-12-23, D-129's step t7): on this Mac the stages were
       already placed right to about 42 ns. It was built all the same: the
       tests were done, a trace now states its own error, and other
       machines need not have one clock for both.
 
-- [ ] **A third test of the demo's title** (2026-12-23, `spinext-demo`):
+- [x] (kept, D-180) **A third test of the demo's title** (2026-12-23, `spinext-demo`):
       Josh approved the new wording and "the one test that checks it";
       two do. `the_title_counts_clipped_fills` looked for `| cpu` after
       the counts and now looks for `| frame`. Nothing loosened.
@@ -128,7 +128,7 @@ item when he has gone over it. He may undo any of them.
       the result; it must also cover the rows above and below. The budget
       now counts what is really used. Prediction P4 was wrong there.
 
-- [ ] **The test `sizes_per_d61` follows the larger demo window**
+- [x] (kept, D-180) **The test `sizes_per_d61` follows the larger demo window**
       (2026-12-23): it held the old limit of 2048 a side; it now checks
       4096, which he asked for. The main session missed it at first.
 
@@ -148,7 +148,7 @@ item when he has gone over it. He may undo any of them.
       microseconds a round where the line, set before, was 100. A real
       saving of about 8% on that test, just under the line. He may still
       want the next test, with the renderer's own work.
-- [ ] **My mistake: images on the GPU were merged without a timing the
+- [x] (images stay, D-180) **My mistake: images on the GPU were merged without a timing the
       step asked for** (2026-12-23): that frames without images did not
       get slower. The comparison is queued (`i5-plain`, about 50
       minutes); two more, for images themselves, need small additions.
@@ -157,7 +157,7 @@ item when he has gone over it. He may undo any of them.
       working memory of the blur and the rounding of images count; hidden
       things give theirs up first. Follows design/022's text; the first
       ruling had left working memory out.
-- [ ] **Tracer, fast CPU renderer** (tr5, 2026-12-23): the parts of one very
+- [x] (kept, D-180) **Tracer, fast CPU renderer** (tr5, 2026-12-23): the parts of one very
       large fill that threads share get no slice each, only a count, to stay
       within 300 slices a frame.
 

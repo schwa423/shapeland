@@ -861,8 +861,10 @@ section.
   a nanosecond. On Vulkan the counterpart would be calibrated
   timestamps (from memory). Status: **Resolved on Metal** (D-129;
   `spinext/reports/tracing.md`): on this Mac a GPU tick is one
-  nanosecond, and stages are placed by paired readings of both clocks,
-  to 42 ns. Open for Vulkan.
+  nanosecond, and paired readings of both clocks moved 800 stages by
+  42 ns at most, so the pairing is taken out again and stages are placed by
+  counting back from their command buffer's end (D-180). Open for Vulkan, and
+  for a Mac whose GPU tick is not a nanosecond.
 
 - **OQ-49 — When a located difference is established.** Raised by
   design/021. `trace-diff` and two sampling profiles report which

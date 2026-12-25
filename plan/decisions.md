@@ -2524,3 +2524,13 @@ bad frames may show before a full redraw. While the window is hidden nothing is 
 changed areas are gathered, and the next visible frame draws the current scene in them.
 Not covered: drawing straight into the window image (picks 8 to 11, d0), Vulkan, a display
 link in Shapeland.
+
+## D-180 — The tracer's paired clock reading comes out; images stay in; four small test edits kept (2026-12-25)
+
+The placing of GPU stages before D-129's step t7 was right to about 42 ns on this Mac,
+which is close enough for stages of tens to thousands of microseconds, and a port to
+another graphics API would need a reading of its own. So t7 is taken out again (about 300
+lines, 750 of tests and a check command); it stays in the history at 07cfa8d7. This
+replaces D-129's second point. Kept: images on the GPU, though the timing their step asked
+for came late; the demo's title and size tests; no trace slice for the parts of one very
+large fill in `simd` (its count only).

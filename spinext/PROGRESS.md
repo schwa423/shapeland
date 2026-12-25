@@ -1471,3 +1471,4 @@ them are in the log below (search for "S2").
 - 2026-12-25 08:16 PST: **Josh approved design/039** (D-179), p1 and p2 after design/038's s3. t8's builder joins t5 and t6 into `spinext-pt8`; t7 on the GPU.
 - 2026-12-25 08:19 PST: **t7 (images and effects) works on the GPU** (`spinext-pt7` f2144b34, t5 joined): 244 passed, 1 failed (the case's own fault: it writes to an image its frame does not name; its author mends it), three mutations caught, no time-out. With it every per-tile step t2 to t8 has run on the GPU; joining t5, t6, t8, then t7.
 - 2026-12-25 08:20 PST: `spinext-pt6` df44673b: the CPU model stocks once a call as well. **t9's tests are being written** (`spinext-pt9`, brief `steps/pt9-t.md`). One GPU case for split shapes with a cut spare is being added to t6.
+- 2026-12-25 08:23 PST: D-180: the tracer's paired clock reading is being taken out (`spinext-unclk`); images stay in; four small test edits kept.
