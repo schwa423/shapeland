@@ -62,3 +62,21 @@ A variant: one counts buffer reused by all calls. Little hope, given the 320 pat
 Time today's `spinext` against itself without this step: new binaries, another
 layout. Rule, fixed now: drop it if at least 8 of the 10 steady rows again read
 higher in `frame_cpu`, with a median above 0.05 ms.
+
+## Third run (`data/cpu1-C-3`, 2026-12-25, 00:12 to 00:58 PST)
+
+Spinext at `fdeaa681` (B) against `85279cca`, the same with only this step taken
+out (A); 16 runs a side, power mode high, thermal state nominal. By the rule fixed
+before the run the step stays: 0 of the 10 steady rows read higher in `frame_cpu`
+(all 10 lower, by 4 to 219 us), so the 0.1 ms of the first two runs came with
+those builds, not with this step.
+
+| Paris, `frame_cpu` | without | with | ratio |
+|---|---|---|---|
+| 1280 x 800, crossing out | 68.7 ms | 66.0 ms | 0.961 |
+| 2048 x 2048, crossing out | 69.4 ms | 66.8 ms | 0.962 |
+| 1280 x 800, crossing in | 38.1 ms | 36.8 ms | 0.966 |
+| 2048 x 2048, crossing in | 29.7 ms | 29.0 ms | 0.974 |
+
+`gpu_gap` is again longer in one crossing row at each size (about 0.05 to 1.4 and
+1.6 ms); it is a gap inside the frame.

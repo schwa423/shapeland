@@ -512,6 +512,9 @@ item when he has gone over it. He may undo any of them.
   against itself with only this step taken out. Fixed before the run: at least 8 of
   those 10 rows higher in `frame_cpu` with the step, by a median above 0.05 ms,
   means drop. It stays in meanwhile.
+  **Result (2026-12-25, `reports/data/cpu1-C-3`): kept.** None of the 10 rows
+  reads higher with the step; all 10 read lower, by 0.004 to 0.22 ms. Zooming out
+  to a new level takes 2.6 ms less CPU time a frame. For Josh to acknowledge.
 - [x] **A figure in design/029 is not general** (2026-12-24, found by a test
   author): nine uneven stops with a gap of 0.0012 were said to be within 1.1 levels
   at 2,000 px. That holds for some sets; right beside such a gap a correct ramp can
