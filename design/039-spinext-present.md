@@ -32,8 +32,8 @@ For approval now, macOS only:
 | 2 (answered) | The cut | one trait, `Presenter`, above engine, loop and surface, carrying what design/038's s2 and s3 need | tests keep their own loop; the harness's three fields become one |
 | 3 (answered) | The copy, its queue | today's render pass of one triangle, in a command buffer of its own on the renderer's queue, by one new call shaped like `image_pass`; its shader compiled at first use | no wait; ordered against the next render; known to the timeline; no stored hash changes |
 | 4 (answered) | Frames in flight (D-37 item 3) | one render target; up to two frames in flight, two sets of the lists the CPU writes | one queue: a render target a slot gains nothing |
-| 5 | Damage (D-37 item 4) | age unknown: the window's whole area. Age known: the tiles damaged since that image was drawn. The parameter stays | 66 to 81 µs [M, raw]; a port needs the union |
-| 6 | A lost GPU | `FrameError::Lost` from `draw`; recover; a full frame; `Lost` again, and a new try next frame, if recovery fails | design/030; up to two bad frames may have been shown [N] |
+| 5 (answered) | Damage (D-37 item 4) | age unknown: the window's whole area. Age known: the tiles damaged since that image was drawn. The parameter stays | 66 to 81 µs [M, raw]; a port needs the union |
+| 6 (answered) | A lost GPU | `FrameError::Lost` from `draw`; recover; a full frame; `Lost` again, and a new try next frame, if recovery fails | design/030; up to two bad frames may have been shown [N] |
 | 7 | Skipped | nothing drawn; the damage is held for the next frame | no GPU work, and no hang, for a hidden window |
 
 Section 8 describes the direct form, with picks 8 to 11 of its own,
