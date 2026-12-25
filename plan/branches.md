@@ -39,6 +39,7 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-pt3` | Per-tile draws whole frames (design/034 t3), and timings of what chunks cost | active | Merges after the new coverage rule (step r5) |
 | `spinext-pt4` | Per-tile's memory: chunks freed, pool grown, early commits (design/034 t4), on `spinext-pt3` | active | Merges with t3 |
 | `spinext-pt5` | Per-tile draws shapes given as an outline and a placement (design/034 t5), on `spinext-pt4`; tests first | active | Merges with t3 and t4 |
+| `spinext-pt6` | Per-tile with very many shapes on one tile (design/034 t6), on `spinext-pt5`; tests first | active | Merges with the later steps |
 | `spinext-sx1` | Shapeland draws with Spinext, step s1 (design/038, D-176), from `spinext-paint-core`; tests first | done, waiting | Merges after the gradients |
 | `spinext-stroke` | Stroke outlines without overlaps at inner corners (design/036) | active | merges after the new coverage rule |
 | `probe-stroke` | Lines made directly from strokes, against kurbo (stroking study, P1 and P4) | probe | never merged |
