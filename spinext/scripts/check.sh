@@ -34,6 +34,17 @@
 #         more, optimized but with debug assertions and overflow checks on
 #         (stage gpu-checked; D-123). The 200-repeat soak, which refuses
 #         debug assertions, is left out of that run.
+#         Two savings, D-191 (spinext/reports/test-reference.md):
+#         spinext-sort's GPU suite (tests/metal.rs, 7 minutes) runs only
+#         when something it depends on is not as it was when the suite last
+#         passed on this machine: the crate, the root's Cargo.toml and
+#         Cargo.lock, the compiler or the version of macOS, whose driver
+#         compiles the kernels. The stage reads "sort-gpu not-needed"
+#         otherwise; SORT_GPU=1 runs it all the same.
+#         With FEATURES, spinext-timing's tests run once, with the
+#         features; of the default build only the tests that the other
+#         lacks run (stage default-only). A fault that shows only without
+#         the features, in a test that both have, is not seen here.
 #
 # Environment:
 #   FEATURES=baselines   also clippy and test spinext-timing with that
@@ -44,6 +55,7 @@
 #                        narrow the tests, e.g. "--test flat_layer"; they
 #                        narrow the FEATURES run too
 #   TIMING_DEFAULT=1     fast tier with FEATURES: see above
+#   SORT_GPU=1           full tier: run the sort's GPU suite in any case
 #   GPU_LOCK=DIR         the lock directory shared by every job that uses
 #                        the GPU or times anything (required)
 #   CHECKED_BASE=REV     what spinext-metal is compared with to decide on
@@ -51,7 +63,7 @@
 #   SPINEXT_CORPUS, SPINEXT_BENCH_SCENES: default to this worktree's
 #                        spinext/corpus and target/bench-scenes
 #
-# Every test runs once per tier. A GPU crate's tests that skip themselves
+# Every test runs once per tier, but for the sort's GPU suite. A GPU crate's tests that skip themselves
 # without Metal are not run in that skipping form here; CI, which has no
 # Metal, runs them so.
 
@@ -107,6 +119,44 @@ renderer_changed() {
     ! git --no-pager diff --no-ext-diff --quiet ${CHECKED_BASE:-origin/spinext} -- spinext/crates/spinext-metal 2>/dev/null ||
         [[ -n "$(git status --porcelain -- spinext/crates/spinext-metal)" ]]
 }
+# What the sort's GPU suite depends on, as one line. Files are hashed as they
+# lie in the working tree, so an edit not committed counts.
+sort_key() {
+    {
+        find spinext/crates/spinext-sort Cargo.toml Cargo.lock -type f -print0 | sort -z | xargs -0 shasum -a 256
+        rustc -vV
+        sw_vers
+    } | shasum -a 256 | cut -d ' ' -f 1
+}
+# Shared by this machine's worktrees and never committed: it tells of this
+# machine alone.
+SORT_PASSED=$(git rev-parse --path-format=absolute --git-common-dir)/spinext-sort-gpu-passed
+# The tests of a build of spinext-timing, as "binary name". cargo names a
+# binary on stderr before the binary lists its tests; the hash of its file
+# name, which differs between the builds, is left out.
+timing_tests() {
+    metal cargo test --offline --release -p spinext-timing $@ -- --list 2>&1 | awk '
+        /^ *Running / { b = $2 == "unittests" ? $3 : $2 }
+        /^ *Doc-tests / { b = "doc" }
+        / *: test$/ { sub(/: test$/, ""); print b " " $0 }' | sort
+}
+# Runs the tests of the default build that the build with FEATURES lacks. A
+# list that is empty means that listing failed, and is an error: nothing
+# would run, and nobody would know.
+default_only() {
+    timing_tests > $D/tests-default.txt
+    timing_tests --features $FEATURES > $D/tests-features.txt
+    if [[ ! -s $D/tests-default.txt || ! -s $D/tests-features.txt ]]; then
+        echo "no tests listed"
+        return 1
+    fi
+    comm -23 $D/tests-default.txt $D/tests-features.txt > $D/tests-default-only.txt
+    local names=(${(f)"$(cut -d ' ' -f 2- $D/tests-default-only.txt)"})
+    echo "${#names} tests of the default build alone"
+    (( ${#names} )) || return 0
+    # A name that another binary has too runs there as well.
+    metal cargo test --offline --release -p spinext-timing --no-fail-fast -- --exact $names
+}
 pkgs() { for c in $@; do print -n -- "-p $c "; done; }
 
 step fmt cargo fmt --check
@@ -134,7 +184,25 @@ else
     step android cargo clippy --offline --target aarch64-linux-android $(pkgs $ANDROID) --all-targets -- -D warnings
     EXCLUDE=(); for c in $GPU_CRATES; do EXCLUDE+=(--exclude $c); done
     step test no_metal cargo test --offline --release --workspace $EXCLUDE --no-fail-fast
-    locked step gpu metal cargo test --offline --release $(pkgs $GPU_CRATES) --no-fail-fast
+    # Taken out here and run apart below: the sort, and with FEATURES the
+    # timing crate's default build.
+    GPU=(${GPU_CRATES:#spinext-sort})
+    if [[ -n "${FEATURES:-}" ]]; then GPU=(${GPU:#spinext-timing}); fi
+    locked step gpu metal cargo test --offline --release $(pkgs $GPU) --no-fail-fast
+    # The sort's other tests take seconds and need no GPU. Found by name, so
+    # that a new file is run.
+    SORT_CPU=(); for t in spinext/crates/spinext-sort/tests/*.rs; do
+        [[ ${t:t:r} == metal ]] || SORT_CPU+=(--test ${t:t:r})
+    done
+    step sort no_metal cargo test --offline --release -p spinext-sort --lib --examples $SORT_CPU --no-fail-fast
+    KEY=$(sort_key)
+    if [[ -n "${SORT_GPU:-}" || "$(cat $SORT_PASSED 2>/dev/null)" != $KEY ]]; then
+        locked step sort-gpu metal cargo test --offline --release -p spinext-sort --test metal --no-fail-fast
+        # Only a pass is remembered.
+        if grep -qx "sort-gpu 0" $D/status; then echo $KEY > $SORT_PASSED; fi
+    else
+        echo "sort-gpu not-needed" >> $D/status
+    fi
     if renderer_changed; then
         step build-checked checked cargo test --offline --release -p spinext-metal --no-run
         locked step gpu-checked metal checked cargo test --offline --release -p spinext-metal --no-fail-fast -- --skip two_hundred_under_api_validation_in_release
@@ -148,6 +216,7 @@ if [[ -n "${FEATURES:-}" ]]; then
     FTESTS=(); FSKIP=()
     if [[ $TIER == fast ]]; then FTESTS=(${=TESTS:-}); FSKIP=(-- --skip compare_against_itself_with_busy_loop); fi
     locked step test-features metal cargo test --offline --release -p spinext-timing --features $FEATURES $FTESTS --no-fail-fast $FSKIP
+    if [[ $TIER == full ]]; then locked step default-only default_only; fi
 fi
 if [[ -n "${IGNORED:-}" ]]; then
     locked step ignored metal cargo test --offline --release ${=IGNORED} --no-fail-fast -- --ignored

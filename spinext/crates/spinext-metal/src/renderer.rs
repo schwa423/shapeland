@@ -4691,7 +4691,6 @@ pub mod testing {
     use crate::msl::{NO_STATS, RC_WORDS};
 
     use core::cell::RefCell;
-    use core::ptr::NonNull;
 
     use objc2::rc::Retained;
     use objc2::runtime::ProtocolObject;
@@ -6771,32 +6770,6 @@ kernel void probe_mark(device uint *b0 [[buffer(0)]], device uint *b1 [[buffer(1
                 marks,
             }
         }
-    }
-
-    /// The CPU's and the GPU's clocks as Metal reads them together.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub struct ClockPair {
-        /// The CPU half: host nanoseconds, Mach absolute time through the
-        /// timebase.
-        pub cpu: u64,
-        /// The GPU half: GPU ticks, on the clock of [`RenderTimes::marks`].
-        pub gpu: u64,
-    }
-
-    /// Reads both clocks of `device` (OQ-48, D-129): one call of
-    /// `MTLDevice`'s `sampleTimestamps:gpuTimestamp:`, which touches no
-    /// renderer, encodes nothing and waits for nothing.
-    pub fn sample_clocks(device: &Device) -> ClockPair {
-        let mut pair = ClockPair { cpu: 0, gpu: 0 };
-        // SAFETY: two valid, writable words of an `MTLTimestamp` (64 bits),
-        // which live past the call.
-        unsafe {
-            device.sampleTimestamps_gpuTimestamp(
-                NonNull::from(&mut pair.cpu),
-                NonNull::from(&mut pair.gpu),
-            );
-        }
-        pair
     }
 
     /// The name of the device's timestamp counter set.
