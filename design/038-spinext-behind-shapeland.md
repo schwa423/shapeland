@@ -2,7 +2,7 @@
 Status: Draft
 Answers: OQ-24 (the scene mapping, and the picture's first way to the
 screen). Bears on OQ-36, OQ-53, OQ-102, D-37 items 3 and 4. Picks 1
-and 2 are answered (D-172), 3 and 4 too (D-175); 5 to 8 are open.
+and 2 are answered (D-172), 3 to 6 too (D-175); 7 and 8 are open.
 
 Marks: [R] read, in the code or document named; [M] measured, report
 under `spinext/reports/`; [I] inferred here; [N] not known. Times: one Apple M1 Max, frames back to back,
@@ -26,8 +26,8 @@ picture in the window is the next step, with a design of its own.**
 | 2b | Presenting alone | the next step after s3, by a design of its own | D-172; s3 times the copies so that its gain is known | section 8 |
 | 3 (answered) | What the interface must say | names for shapes; a lost GPU and a refusal as errors of one call; the rest as today | section 3 | the list is sent whole each frame |
 | 4 (answered) | Identity | an owner above the renderers issues names, in a crate without graphics; each renderer is told to put and to drop a path | two renderers then draw one scene; the scene graph can hold a name | callers state a shape once and move it by transform |
-| 5 | Choice and comparison | an environment variable at start; a second renderer may draw the same scenes off screen | one window, one present | the limits against Vello are the owner's, from a histogram |
-| 6 | Shapes past the limits | cut to the surface in the new crate | a scene is never dropped for one shape's size | Spinext's clipper moves to a crate both use |
+| 5 (answered) | Choice and comparison | an environment variable at start; a second renderer may draw the same scenes off screen | one window, one present | the limits against Vello are the owner's, from a histogram |
+| 6 (answered) | Shapes past the limits | cut to the surface in the new crate | a scene is never dropped for one shape's size | Spinext's clipper moves to a crate both use |
 | 7 | May wait | images and gradients on Spinext, effects, sweep, two windows, strokes | none is in the harness's demo | |
 | 8 | Order | after `spinext-paint-core` is merged; s1 to s3 | section 7 | |
 
@@ -144,7 +144,7 @@ curves and draws them every frame.
   [M], segments do: none against 1,167 a keystroke [M,
   `s2-measurements.md`].
 
-### 5. Choice, and two side by side
+### 5. Choice, and two side by side (answered, D-175)
 
 `SHAPELAND_RENDERER=vello|spinext-simd|spinext-metal` at start.
 Comparison: a second engine draws the same scene, same names, off
@@ -155,13 +155,13 @@ screen in full every n-th frame; both are read back.
   255 apart and allows 500 of 30,000 [R]. How the two differ at edges
   is [N]. s3 records a histogram; the owner sets the limits.
 
-### 6. Shapes past the limits
+### 6. Shapes past the limits (answered, D-175)
 
 | Option | Cost |
 |---|---|
 | Refuse the scene | the old picture stands: one large shape freezes a zoom that Vello draws |
 | Skip the shape | a wrong picture, silently |
-| Cut it to the surface (pick) | `clip.rs` (700 lines and its tests) moves, text unchanged, to `spinext-retain`; `spinext-timing` re-exports it under the old name, so no import changes |
+| Cut it to the surface (answered) | `clip.rs` (700 lines and its tests) moves, text unchanged, to `spinext-retain`; `spinext-timing` re-exports it under the old name, so no import changes |
 
 ### 7. Steps
 
