@@ -861,8 +861,10 @@ section.
   a nanosecond. On Vulkan the counterpart would be calibrated
   timestamps (from memory). Status: **Resolved on Metal** (D-129;
   `spinext/reports/tracing.md`): on this Mac a GPU tick is one
-  nanosecond, and stages are placed by paired readings of both clocks,
-  to 42 ns. Open for Vulkan.
+  nanosecond, and paired readings of both clocks moved 800 stages by
+  42 ns at most, so the pairing is taken out again and stages are placed by
+  counting back from their command buffer's end (D-180). Open for Vulkan, and
+  for a Mac whose GPU tick is not a nanosecond.
 
 - **OQ-49 — When a located difference is established.** Raised by
   design/021. `trace-diff` and two sampling profiles report which
@@ -1284,7 +1286,41 @@ section.
   barriers of our own in place of the tracking. Steps side by side saved 8% in one probe
   (`research/spinext-overlap.md` has the bounds within a frame). No use case asks for it
   yet; the likeliest is a zoom that makes much new coverage while the GPU is the limit.
+  **To be looked at again after per-tile lands**, with the steps side by side within a
+  frame (D-181).
 - **OQ-111** Shapeland's frame timing: a render thread, a display link and a scheduler of
   its own (design/039). Until then a late frame is not noticed.
 - **OQ-112** Should Spinext's CPU renderers use design/039's copy as well, in place of
   wgpu's upload (design/039)?
+- **OQ-113** Per-tile's coverage pool as one large address range whose pages get memory
+  only when needed, in place of copying into a larger buffer (Josh, 2026-12-25). Metal has
+  it: a placement sparse buffer (`newBufferWithLength:options:placementSparsePageSize:`,
+  macOS 26), pages of 16, 64 or 256 KB, so a page can be a chunk; this Mac says it supports
+  it (`supportsPlacementSparse`, macOS 26.4) and made one of 1 GiB with 0 bytes behind it.
+  The shader stays the one-buffer form. Not known: the time to map and unmap, how a mapping
+  made on Metal 4's queue is ordered against our queue, whether an ordinary command buffer
+  may use such a buffer, and which phones have Vulkan's counterpart. A probe, after the
+  joined per-tile build is tested.
+  Studied (`research/spinext-metal4.md`): keep our queue, add one Metal 4 queue that only
+  maps; memory goes back by the heap we map from, not by the page. Its probe (p1 to p8)
+  runs after per-tile's comparison; its five questions are for Josh then.
+- **OQ-114** A shorter start for per-tile (Josh, 2026-12-25): compile piece by piece, or
+  save compiled kernels to disk (Metal: `MTLBinaryArchive`, macOS 11; Vulkan: a pipeline
+  cache). First measure whether macOS keeps them for a new process.
+- **OQ-115** Upper bounds under memory pressure (Josh, 2026-12-25): a batch reserves the
+  most it could need (about 7 times the real size for Tiger), so near the limit a batch
+  that would fit is refused or waits. Ways: tighter bounds, smaller batches, or a counting
+  pass first and the room taken once the count is known.
+- **OQ-116** A model of an application (Josh, 2026-12-25). What an application sees of a
+  limit or a failure depends on it. Josh's case: room for two frosted panels of a size and
+  three applications that each ask for one. Today the two in front get theirs and the one
+  behind is told that there is no room, though it did nothing wrong. Focus, a share for each,
+  or the shell's choice? Applications will rarely handle a refusal themselves, so what
+  Shapeland passes on, and what it does by itself, matters more than the renderer's error.
+  Also what an application sees after a GPU failure (D-186).
+- **OQ-117** One way to allow small pixel differences in tests (Josh, 2026-12-25). Several
+  exist: against `resvg`, against Vello, the effects' tests, the cards' timing check, each
+  with an allowance of its own. D-158 has the shape: compare a stage that may differ right
+  after it, then demand equality of all that follows. For the cards: compare the shadows'
+  and the blur's images within a level, draw both renderers from the same images, and ask
+  for equal frames.

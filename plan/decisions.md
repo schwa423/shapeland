@@ -2524,3 +2524,79 @@ bad frames may show before a full redraw. While the window is hidden nothing is 
 changed areas are gathered, and the next visible frame draws the current scene in them.
 Not covered: drawing straight into the window image (picks 8 to 11, d0), Vulkan, a display
 link in Shapeland.
+
+## D-180 — The tracer's paired clock reading comes out; images stay in; four small test edits kept (2026-12-25)
+
+The placing of GPU stages before D-129's step t7 was right to about 42 ns on this Mac,
+which is close enough for stages of tens to thousands of microseconds, and a port to
+another graphics API would need a reading of its own. So t7 is taken out again (about 300
+lines, 750 of tests and a check command); it stays in the history at 07cfa8d7. This
+replaces D-129's second point. Kept: images on the GPU, though the timing their step asked
+for came late; the demo's title and size tests; no trace slice for the parts of one very
+large fill in `simd` (its count only).
+
+## D-181 — GPU steps side by side stay dropped; kurbo's error split is tried with the corner fix (2026-12-25)
+
+Steps side by side saved 99.5 us a round where 100 was the bar, an estimated 2 to 4% of
+Paris's zoom frames: dropped, to be thought of again once per-tile lands, together with
+OQ-110. Another split of the allowed error between kurbo's curve fitting and our
+flattening (20 to 43% less stroke time on Tiger, 9 to 14% more edges, slightly other
+pixels; `spinext/reports/stroke-probe.md`) is built with design/036's step s3, whose
+reference images are remade anyway, and kept only if whole frames get faster.
+
+## D-182 — Per-tile's pool is one buffer on the Mac; a shape's work is limited (2026-12-25)
+
+One large buffer that is copied when it grows, for now (choosing among eight cost 4 to 10%
+of making coverage); several stay built for phones. A pool that gets its memory by the
+page is looked into (OQ-113), and with it Metal 4's queue (`research/spinext-metal4.md`),
+not before per-tile's comparison. A single shape estimated at more than about 1 s of GPU
+time is refused before anything is drawn, one more of the "absurd refusals"; the figure is
+timed before per-tile merges.
+
+## D-183 — Per-tile waits once when its pool is full, and compiles everything at the start (2026-12-25)
+
+A batch of shapes that does not fit waits once for the coverage batches already handed to
+the GPU, since the real sizes then replace their upper bounds, and only where that could
+make room; after it the answer is an error with nothing changed. All of per-tile's kernels
+are compiled when the renderer is made, until the start is measured in a new process.
+Later, if needed: OQ-114, OQ-115.
+
+## D-184 — The curve count saving stays; failure recovery's small CPU cost is accepted (2026-12-25)
+
+Josh acknowledged `cpu1-C` after its investigation (D-170): kept. Recovery from GPU
+failures makes the CPU's work for early batches up to 0.1 ms longer on Paris frames that
+prepare new shapes: accepted, and tracked down after per-tile lands if it is still there.
+
+## D-185 — Client mistakes with images stop at the session layer; the renderer is strict (2026-12-25)
+
+As in Flatland, the layer that talks to clients checks what they send (format, size, part
+shown, changed rectangles) before it is queued, so nothing illegal reaches the renderer.
+What still arrives there wrong is a fault of ours: Spinext refuses the call, and the layer
+above treats that as a bug, not as a client's mistake. For a refused content:
+
+1. The client is told which content and why, apart from one skipped for being late.
+2. The image keeps its previous content, in shapes newly filled with it too.
+3. A debug mode draws a loud pattern in every shape that shows a refused image.
+
+A refused hand-over does not enter the queue, so a wrong changed rectangle cannot hold up
+later ones; the next content is copied whole. design/028's latch keeps its own rule for
+refusals that are nobody's mistake (no memory, a lost GPU), with point 2 added when the
+session layer is built (roadmap M4).
+
+## D-186 — After a GPU failure the failure is told first; batches may end by tiles too (2026-12-25)
+
+Until the application recovers, every call about a frame returns the failure, also for a
+frame that had finished before it. For now: what an application should see is looked at
+again once there is a better model of one. And D-84's rule is widened: the number of
+coverage batches may follow the total of edge pieces and the total of tiles that shapes
+span, still never the number of shapes.
+
+## D-187 — Colours, the old GPU tests on per-tile, one reason for a refused effect (2026-12-25)
+
+- Spinext refuses a colour outside its range and Shapeland holds its colours to 0 to 1 when
+  it translates them. A colour that is not a number is refused by both (Spinext takes floats
+  for a gradient's stops only, and refuses there already; Shapeland's check is to be added).
+- A build option for tests, off by default, makes per-tile the default, so that the old GPU
+  tests run on both paths. It goes once per-tile is the default.
+- An effect that breaks several limits is refused with the first, in a fixed order. For now:
+  who is told, and why, waits for a model of an application (OQ-116).

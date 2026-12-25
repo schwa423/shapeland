@@ -84,17 +84,17 @@ item when he has gone over it. He may undo any of them.
       the units, so it names the new scene's two as well. No check is
       loosened.
 
-- [ ] **One line in a trace test's helper** (2026-12-23, `spinext-clock`):
+- [x] (goes with the clock reading, D-180) **One line in a trace test's helper** (2026-12-23, `spinext-clock`):
       `sample()` in `src/trace/tests/file.rs` builds the trace's header
       record, which gains a field for the clock reading's error, so the
       helper names it. No check changes.
-- [ ] **The clock reading for traces is finished although it moves little
+- [x] (rolled back, D-180) **The clock reading for traces is finished although it moves little
       here** (2026-12-23, D-129's step t7): on this Mac the stages were
       already placed right to about 42 ns. It was built all the same: the
       tests were done, a trace now states its own error, and other
       machines need not have one clock for both.
 
-- [ ] **A third test of the demo's title** (2026-12-23, `spinext-demo`):
+- [x] (kept, D-180) **A third test of the demo's title** (2026-12-23, `spinext-demo`):
       Josh approved the new wording and "the one test that checks it";
       two do. `the_title_counts_clipped_fills` looked for `| cpu` after
       the counts and now looks for `| frame`. Nothing loosened.
@@ -128,7 +128,7 @@ item when he has gone over it. He may undo any of them.
       the result; it must also cover the rows above and below. The budget
       now counts what is really used. Prediction P4 was wrong there.
 
-- [ ] **The test `sizes_per_d61` follows the larger demo window**
+- [x] (kept, D-180) **The test `sizes_per_d61` follows the larger demo window**
       (2026-12-23): it held the old limit of 2048 a side; it now checks
       4096, which he asked for. The main session missed it at first.
 
@@ -143,12 +143,12 @@ item when he has gone over it. He may undo any of them.
       run on the CPU. Also: a position's fraction is kept to 1/256 pixel; a
       blur under 0.3 pixel counts as 0.3; only rounded rectangles cast them
       so far.
-- [ ] **Steps side by side on the GPU are dropped** (2026-12-23;
+- [x] (stays dropped; again after per-tile lands, D-181) **Steps side by side on the GPU are dropped** (2026-12-23;
       `spinext/reports/dispatch-cost.md`): the test saved 99.5
       microseconds a round where the line, set before, was 100. A real
       saving of about 8% on that test, just under the line. He may still
       want the next test, with the renderer's own work.
-- [ ] **My mistake: images on the GPU were merged without a timing the
+- [x] (images stay, D-180) **My mistake: images on the GPU were merged without a timing the
       step asked for** (2026-12-23): that frames without images did not
       get slower. The comparison is queued (`i5-plain`, about 50
       minutes); two more, for images themselves, need small additions.
@@ -157,7 +157,7 @@ item when he has gone over it. He may undo any of them.
       working memory of the blur and the rounding of images count; hidden
       things give theirs up first. Follows design/022's text; the first
       ruling had left working memory out.
-- [ ] **Tracer, fast CPU renderer** (tr5, 2026-12-23): the parts of one very
+- [x] (kept, D-180) **Tracer, fast CPU renderer** (tr5, 2026-12-23): the parts of one very
       large fill that threads share get no slice each, only a count, to stay
       within 300 slices a frame.
 
@@ -345,7 +345,7 @@ item when he has gone over it. He may undo any of them.
   the older tests of the effects allowance counted on four frosted areas a
   display, and the default is now one (your card 11 decides the final rule), so
   they set four themselves. A new test read a counter one step too late.
-- [ ] **The third CPU saving kept though two part-of-frame rows read slower
+- [x] (D-184) **The third CPU saving kept though two part-of-frame rows read slower
   twice** (`spinext/reports/cpu-savings-1.md`): whole frames are level or 3%
   faster; my reading is that only whole frames decide.
 - [ ] **Rounding allowed in the picture check of the cards' timing blocks**
@@ -373,7 +373,7 @@ item when he has gone over it. He may undo any of them.
 - [ ] **To revisit with Josh (D-148):** design/028's give-back from the CPU;
   design/033, less waiting for the GPU, with its test helper; design/027 and
   032 merged on timing alone, one main row never officially judged.
-- [ ] **Images from outside: eight small choices while building (design/028,
+- [x] (D-185) **Images from outside: eight small choices while building (design/028,
       steps o1 and o2, branch `spinext-im`).** The three to look at:
       (a) if a producer names a changed rectangle that lies outside its image,
       later copies of that image are refused too, until the caller says
@@ -383,7 +383,7 @@ item when he has gone over it. He may undo any of them.
       waiting. The rest: which error is returned when; copies go by colour
       channel for images stored in another order; a refused content leaves the
       other images of its update alone.
-- [ ] **When the GPU fails: small choices while building (design/030, steps g1
+- [x] (D-186) **When the GPU fails: small choices while building (design/030, steps g1
       and g2, branch `spinext-gf`).** Once a failure is known, every later
       question about a frame answers with the error, even for a frame that had
       finished before it. A call looks for the failure before it checks its
@@ -397,7 +397,7 @@ item when he has gone over it. He may undo any of them.
       From the recovery itself (g3): the big GPU buffers are used again as
       they are, without being cleared; a picture finished before the failure
       whose own error check nobody had read yet is no longer checked.
-- [ ] **Images from outside: two rulings after the step tests (design/028).**
+- [x] (D-185) **Images from outside: two rulings after the step tests (design/028).**
       (a) If one picture is refused, the image could no longer be moved until
       its producer sent another. Ruled: only the picture itself, the part of it
       shown and its opaque mark wait; moving, scaling and fading go on.
@@ -435,7 +435,7 @@ item when he has gone over it. He may undo any of them.
       set their list's size once again instead of growing it, and no render
       times are read once the GPU has failed. Merge follows its timing and the
       full check (approved, D-148).
-- [ ] **Effects report their cost (design/035), small openings settled for
+- [x] (D-187) **Effects report their cost (design/035), small openings settled for
       step c1** (`spinext/steps/c1.md`, "Rulings"): which limit is named when
       several do not fit (panels, area, passes, bytes), what "left" means
       when siblings share, that an embedder's sums cover everything below its
@@ -477,7 +477,7 @@ item when he has gone over it. He may undo any of them.
   `--limit-area` and `--limit-passes`; all three are refused for scenes other
   than `cards`. A frame that fails to release its shapes now counts as a failed
   frame, so the next one is drawn whole.
-- [ ] **A CPU saving was kept against the rule set beforehand** (2026-12-24,
+- [x] (D-184) **A CPU saving was kept against the rule set beforehand** (2026-12-24,
   found by an agent reading this list). `cpu1-C` (curves counted once): the
   step's own rule drops a saving when a row is established slower twice. Two
   rows were, at 2048 x 2048: `early_window` of Paris `crossing` (1.037, 1.025)
@@ -488,7 +488,7 @@ item when he has gone over it. He may undo any of them.
 - [x] **design/036's stop for its second step was met** (settled: D-169) (2026-12-24): modelled
   paths lost area. Asked: keep it, a path that holds a curve tighter than half
   the width being left as kurbo makes it; or drop it.
-- [ ] **GPU failure recovery costs a little CPU time** (2026-12-24, `gf-1`): up
+- [x] (D-184) **GPU failure recovery costs a little CPU time** (2026-12-24, `gf-1`): up
   to 0.1 ms on Paris frames of 20 to 75 ms, in the work for early batches. No
   whole frame is confirmed slower, so it passes design/030's rule and goes into
   tonight's combined check. Not looked into.
@@ -507,7 +507,7 @@ item when he has gone over it. He may undo any of them.
   (2026-12-24, `demo/window.rs`): both had changed the demo's frame of effects.
   It now waits so that a failure is reported, presents only a good frame, and
   shows costs beside it; after a recovery the old costs are forgotten.
-- [ ] **`cpu1-C` investigated** (2026-12-24, D-170; `reports/cpu1-c-investigated.md`):
+- [x] (D-184) **`cpu1-C` investigated** (2026-12-24, D-170; `reports/cpu1-c-investigated.md`):
   no clear winner before one more run. The two slower rows give no reason to drop
   it. But ten frames that prepare nothing read about 0.1 ms slower both times,
   perhaps from how the program is laid out in memory. Tonight: today's Spinext
@@ -538,10 +538,10 @@ item when he has gone over it. He may undo any of them.
 - [x] **design/038, Spinext behind Shapeland's renderer interface** (approved, D-176) (2026-12-24,
   draft, reviewed and revised): eight picks, approval for steps s1 to s3 only. s1
   shows the harness's moving shapes drawn by Spinext, on the CPU and the GPU.
-- [ ] **Shapeland on Spinext, small rulings for step s1** (2026-12-24): a shape past
+- [x] (D-187) **Shapeland on Spinext, small rulings for step s1** (2026-12-24): a shape past
   the limits is refused by name until s2 cuts it; a colour outside 0 to 1 is held to
   that range; the two old calls still panic at a lost GPU, the new one returns it.
-- [ ] **How the old GPU tests run on per-tile** (2026-12-24, design/034 left it
+- [x] (D-187) **How the old GPU tests run on per-tile** (2026-12-24, design/034 left it
   open): 66 calls make a renderer without saying which path, so a build option,
   off by default, makes per-tile the default for one stage of the full check. No
   app is changed by a stray environment variable.
@@ -561,23 +561,32 @@ item when he has gone over it. He may undo any of them.
   turned shapes of more than 4,096 pieces are first counted by the CPU as well.
 - [ ] **The coverage rule's third timing compared the wrong pair** (2026-12-25): the
   older build lacked loop skipping. Mine; repeated with the right pair.
-- [ ] **When the coverage memory is full, wait once before refusing** (2026-12-25,
+- [x] (D-183) **When the coverage memory is full, wait once before refusing** (2026-12-25,
   `spinext-pt4`): design/037 lets a batch of shapes be refused while the GPU still works
   on earlier ones, so the same scene could pass or fail by timing. Ruled: wait for the
   GPU once, and only where that can make room; otherwise the answer is the same error.
-- [ ] **Per-tile's coverage memory is one large buffer on the Mac, not up to eight**
+- [x] (D-182) **Per-tile's coverage memory is one large buffer on the Mac, not up to eight**
   (2026-12-25, by design/037's own rule). Josh's chunks cost nothing measurable, even in
   random order; choosing among several buffers cost 4 to 10% of making coverage and up to
   8% of drawing Paris. Growing then copies the buffer. It grows at most once for each batch
   of shapes, in steps of a sixteenth, so that slow growth does not copy it every frame. One
   batch may ask for at most 2 GB by its upper bounds; more is refused and must be split. Several buffers stay built and
   tested for phones that limit a buffer to 128 MB.
-- [ ] **A limit on the work of one shape in per-tile** (2026-12-25, `spinext-pt6`): a
+- [x] (D-182) **A limit on the work of one shape in per-tile** (2026-12-25, `spinext-pt6`): a
   shape that would take more than about 1 s of GPU time by itself is refused before
   anything is drawn (about 500 million steps; the whole Tiger as one shape over the
   largest allowed box is 38 million). The CPU renderers do draw such a shape. The figure
   is an estimate and has not been timed.
-- [ ] **Per-tile's start costs more.** All kernels, with and without images, for all three tile
+- [x] (D-183) **Per-tile's start costs more.** All kernels, with and without images, for all three tile
   sizes, are compiled when the renderer is made, as design/024 asks (no hitch at the first
   image): about 0.6 s when macOS has nothing cached, a few ms after (rough, not a quiet run;
   not measured whether the cache holds for a new process).
+- [ ] **Metal 4's queue and memory by the page** (`research/spinext-metal4.md`,
+  2026-12-25): five questions with picks (no full switch of queues; copying stays as the
+  fallback; one probe row that times the new queue; OQ-110 on the old queue; a table of
+  what each step reads and writes). Wait until after per-tile's comparison.
+- [ ] **The side-scroller's memory under per-tile passes our limit** (computed, 2026-12-25,
+  `spinext-pt9` `per_tile_row_capacity.rs`): 1.41 times today's at 3840 x 2160 (1.48 with
+  two frames in flight), 1.19 and 1.26 at 1920 x 1080; the limit is 1.25. A 53 MB pool
+  against 36 MB, of which 16 MB is really used: the rest is room for upper bounds
+  (OQ-115). To be weighed at the comparison before per-tile becomes the default.
