@@ -2658,7 +2658,8 @@ Taken up again when one of these comes: a use that wants more expression than SV
 (a width that varies along the line; Josh's first reason for a stroker of ours), a hole seen in
 real art, or strokes that matter in a real application's frame time.
 
-Where it would start: D-193, and the picks for the other questions of
+All of this is weighed again when the stroker is taken up, D-193 included: circumstances may
+have changed (Josh). Where it would start: D-193, and the picks for the other questions of
 `research/stroking-findings.md`, which are not decisions: Q3, steps estimated by curve and by
 angle, each checked against G's bound (`spinext/reports/stroke-probe.md`; that bound is not
 fully proved, and the two were not tried together); Q4 (a), through the centre points. OQ-121
