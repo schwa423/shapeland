@@ -2504,3 +2504,12 @@ own picture in the window (a design of its own, next), the limits against Vello.
 After the counts for 4 KB to 1 MB (`spinext/reports/chunk-sizes.md`) Josh keeps
 design/037's 64 KB. The size is compared again, 16 KB against 64 KB on Paris's pans
 first, once per-tile draws whole frames on the GPU (OQ-106).
+
+## D-178 — A glossary, and its first words (2026-12-25)
+
+Josh asked for a glossary (`plan/glossary.md`): one word for one thing, entries added
+as he decides them, and one pass over all documents and code later. First entries:
+**render target** ("target" alone only where it repeats close by and is clear), **window
+image** for Metal's drawable and Vulkan's swapchain image, and **draw** and **copy** for
+the two steps. design/039 (a draft) is brought into line now; approved documents wait
+for the later pass.

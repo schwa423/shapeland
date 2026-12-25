@@ -1,6 +1,6 @@
-# 039 — Spinext puts its own picture in the window
+# 039 — Spinext copies its render target into the window
 Status: Draft
-Answers: D-37 items 3 and 4; the target half of OQ-24. Bears on OQ-36.
+Answers: D-37 items 3 and 4; the render-target half of OQ-24. Bears on OQ-36.
 Basis: D-172, D-175, D-176; design/038 section 8.
 
 Marks: [R] read in the code or document named; [M] measured, report
@@ -11,23 +11,28 @@ One Apple M1 Max. *Back to back*: frames with no pause.
 
 ## Summary
 
-After design/038 `metal` draws into its one *target* (a buffer of RGBA8
-words kept between frames), copies the damage back to the CPU, and
-wgpu uploads it. **Proposed: `metal` keeps
-its target, and one pass on its own queue draws it onto the window's
-image (the *drawable*) with no wait on the CPU. Drawing straight into
-the drawable is described as the option D-172 asks for; it is approved
-later, by itself.**
+Words as in `plan/glossary.md`: Spinext *draws* into its **render
+target** (a buffer of RGBA8 words kept between frames; *target* for
+short where one is just named), and *the copy* takes the finished
+pixels to the **window image** (Metal: drawable; Vulkan: swapchain
+image).
+
+After design/038 `metal` draws into its one render target, sends the
+damage back to the CPU, and wgpu uploads it. **Proposed: `metal` keeps
+its render target, and one copy on its own queue takes it to the window
+image with no wait on the CPU. Drawing straight into the window image is
+described as the option D-172 asks for; it is approved later, by
+itself.**
 
 For approval now, macOS only:
 
 | # | Question | Pick | Reason; cost |
 |---|---|---|---|
-| 1 (answered) | Owner of layer, device, queue, loop | the new crate makes the `CAMetalLayer` on the renderer's device; the queue stays in the renderer; each redraw the main thread reads the window's occlusion, then asks for a drawable | no wgpu here, paced as Vello's is; about 10 lines of `unsafe` |
+| 1 (answered) | Owner of layer, device, queue, loop | the new crate makes the `CAMetalLayer` on the renderer's device; the queue stays in the renderer; each redraw the main thread reads the window's occlusion, then asks for a window image | no wgpu here, paced as Vello's is; about 10 lines of `unsafe` |
 | 2 (answered) | The cut | one trait, `Presenter`, above engine, loop and surface, carrying what design/038's s2 and s3 need | tests keep their own loop; the harness's three fields become one |
-| 3 (answered) | The pass, its queue | today's triangle, in a command buffer of its own on the renderer's queue, by one new call shaped like `image_pass`; its shader compiled at first use | no wait; ordered against the next render; known to the timeline; no stored hash changes |
-| 4 (answered) | Frames in flight (D-37 item 3) | one target; up to two frames in flight | one queue: a target a slot gains nothing |
-| 5 | Damage (D-37 item 4) | age unknown: the whole surface. Age known: the tiles damaged since that image was drawn. The parameter stays | 66 to 81 µs [M, raw]; a port needs the union |
+| 3 (answered) | The copy, its queue | today's render pass of one triangle, in a command buffer of its own on the renderer's queue, by one new call shaped like `image_pass`; its shader compiled at first use | no wait; ordered against the next render; known to the timeline; no stored hash changes |
+| 4 (answered) | Frames in flight (D-37 item 3) | one render target; up to two frames in flight, two sets of the lists the CPU writes | one queue: a render target a slot gains nothing |
+| 5 | Damage (D-37 item 4) | age unknown: the window's whole area. Age known: the tiles damaged since that image was drawn. The parameter stays | 66 to 81 µs [M, raw]; a port needs the union |
 | 6 | A lost GPU | `FrameError::Lost` from `draw`; recover; a full frame; `Lost` again, and a new try next frame, if recovery fails | design/030; up to two bad frames may have been shown [N] |
 | 7 | Skipped | nothing drawn; the damage is held for the next frame | no GPU work, and no hang, for a hidden window |
 
@@ -43,18 +48,18 @@ Least sure: what a failed command buffer shows; every figure at 4K.
 - `render_in_place(frame, tile, damage)` commits a render and returns a
   token, `InPlace`, without waiting; `damage` replaces the frame's own.
   A frame with no damaged tile commits nothing [R, `renderer.rs`].
-- `composite` never reads the target and writes it in its last
+- `composite` never reads the render target and writes it in its last
   statement. The target is hazard-tracked [R].
 - `image_pass` hands a caller a command buffer on the renderer's
   queue; its commit takes a timeline value [R, `images.rs`].
 - Tests hold every source a new renderer compiles to stored hashes
   [R, `tests/gpu_image_plain.rs`, `tests/image_sources/mod.rs`].
-- `spinext-timing`'s window waits for the render, runs a pass on its
-  own queue, and waits again (P1) [R, `window/present.rs`]. The pass,
+- `spinext-timing`'s window waits for the render, runs the copy on its
+  own queue, and waits again (P1) [R, `window/present.rs`]. The copy,
   display-paced, meadow at 1920 × 1080: **66 to 81 µs of GPU** over
   four runs, **1.4% of the frame's 5.11 ms in the same runs** [M, raw:
   `paced4-link`]. The GPU's clock was low there; back to back
-  the pass is [N].
+  the copy is [N].
 
 ## Goals / Non-goals
 
@@ -91,7 +96,7 @@ wgpu-hal 29.0.4]. The alternative, a render thread on a display link
   `Presented` or `Skipped`;
 - `put_path`, `drop_path`, `support()`, as `PixelRenderer` has them
   (design/038 s2);
-- `read_back() -> Pixels`, the picture last drawn (s3's comparison);
+- `read_back() -> Pixels`, the frame last drawn (s3's comparison);
 - `resize`, `counters`.
 
 Two implementations:
@@ -99,15 +104,15 @@ Two implementations:
 - `WgpuPresenter`: today's engine, loop and surface; Vello, `cpu` and
   `simd` unchanged.
 - `SpinextWindow`, in `crates/render-spinext`: layer, `MetalRenderer`,
-  one target. It uses the scene translation, the clipper and the
+  one render target. It uses the scene translation, the clipper and the
   retention layer of design/038's `SpinextRenderer`, the same code.
   No `FrameLoop`: one image has no age.
 
 Rejected: a third way inside `Engine` (an optional wgpu device).
 
 **Counters:** `pixels_blitted` stays 0; `pixels_copied_out` is the
-surface a pass; new: `presents`, `skipped`. **`SHAPELAND_CHECK_BLITS=1`**
-here reads the target after each frame and requires the bytes of a
+window's area a copy; new: `presents`, `skipped`. **`SHAPELAND_CHECK_BLITS=1`**
+here reads the render target after each frame and requires the bytes of a
 full render by `simd`.
 
 **Damage after an error.** `Refused`: nothing happened, and the caller
@@ -115,51 +120,51 @@ still owes the damage, as with `run_scene` today [R]. `Skipped` and
 `Lost`: the presenter holds it; after `Lost` it makes its next frame
 full by itself.
 
-### 3. The pass and its queue
+### 3. The copy and its queue
 
 | Option | Waits a frame | Cost |
 |---|---|---|
 | P1: wait, then a queue of our own | one: about 200 µs warm, 740 after 20 ms idle [M, `research/spinext-metal-cost-audit.md`] | built |
-| P2, a command buffer of its own on the renderer's queue (pick) | none | `present_pass(&InPlace)` gives the command buffer and the target, refuses a token a later render has written over (the token lists its writers [R]); its commit takes a value |
+| P2, a command buffer of its own on the renderer's queue (pick) | none | `present_pass(&InPlace)` gives the command buffer and the render target, refuses a token a later render has written over (the token lists its writers [R]); its commit takes a value |
 | P2 inside the render's command buffer | none | the renderer's `issue` carries a caller's encoder |
 
-The pass is today's: one triangle, a fragment reading the buffer, red
+The copy is today's: a render pass of one triangle, a fragment reading the buffer, red
 and blue swapped by the BGRA8 attachment, `framebufferOnly` YES [R,
 `present.metal`]. Two changes:
 
-- **Its size** goes with each pass by `setFragmentBytes`, not in a
-  buffer rewritten at a resize: an earlier pass may be in flight.
+- **Its size** goes with each copy by `setFragmentBytes`, not in a
+  buffer rewritten at a resize: an earlier copy may be in flight.
 - **Its source is compiled at the first `present_pass`**, not in
   `MetalRenderer::new`, and no kernel file is edited. Checked: the
   tests of the stored sources and hashes pass untouched; a new test
-  counts the sources compiled by `new` (as now) and after one pass
+  counts the sources compiled by `new` (as now) and after one copy
   (one more).
 
-### 4. Frames in flight, and what the target promises
+### 4. Frames in flight, and what the render target promises
 
-`draw` returns when render and pass are committed; a third frame
-waits for a slot (design/025) or a drawable. **The target holds frame N from its completion until
-the next render is committed; a pass committed before then shows N.**
-One queue and hazard tracking put render N + 1 after pass N, so a
-target a slot would buy no overlap and cost 8.3 MB at 1080p [I].
+`draw` returns when render and copy are committed; a third frame
+waits for a slot (design/025) or a window image. **The render target holds frame N from its completion until
+the next render is committed; a copy committed before then shows N.**
+One queue and hazard tracking put render N + 1 after copy N, so a
+render target a slot would buy no overlap and cost 8.3 MB at 1080p [I].
 
 ### 5. Damage
 
-- **Age unknown (macOS)** (design/002 [R]): the pass covers the
-  surface.
-- **Age known (Android, Fuchsia)**, not built: (1) the whole surface;
-  (2) from the kept target, the tiles damaged since that image was
-  drawn; (3) no kept target, each image healed by rendering that union
+- **Age unknown (macOS)** (design/002 [R]): the copy covers the
+  window's whole area.
+- **Age known (Android, Fuchsia)**, not built: (1) the window's whole area;
+  (2) from the kept render target, the tiles damaged since that image was
+  drawn; (3) no kept target, each window image healed by rendering that union
   into it (`research/app-damage-swapchain.md`, idea A). (2) first: it
-  needs no writable swapchain image. `blit_damage(age)` leaves out
+  needs no writable window image. `blit_damage(age)` leaves out
   the frame's own damage [R]: record the frame, then ask with age + 1.
-  `Presenter` asks its surface for an age, `None` here.
+  `Presenter` asks its window for an age, `None` here.
 - `render_in_place`'s `damage` stays: the frame's own on the kept
-  target, the union by age on a port.
+  render target, the union by age on a port.
 
 ### 6. A lost GPU
 
-Nothing waits: frame N + 1 and its pass can be committed before
+Nothing waits: frame N + 1 and its copy can be committed before
 frame N's failure is met (`GpuFailed`, design/030 [R]). `draw` then
 returns `FrameError::Lost`, presents nothing, calls `recover()`,
 forgets its rasters and holds full damage. If `recover()` fails (a
@@ -168,29 +173,29 @@ again and returns `Lost` until it succeeds.
 
 | Option | Cost |
 |---|---|
-| (a) `presentDrawable` in the pass's command buffer (pick) | whether Metal shows a drawable whose command buffer failed is [N]; if so, up to two bad frames, then one skipped |
+| (a) `presentDrawable` in the copy's command buffer (pick) | whether Metal shows a window image whose command buffer failed is [N]; if so, up to two bad frames, then one skipped |
 | (b) Present from a completion handler, if completed | a second thread; late by its wake-up |
 | (c) Wait for the render first (P1) | section 3's wait |
 
 ### 7. Skipped
 
-- Window hidden, or no drawable given: nothing drawn; `Skipped`; the
+- Window hidden, or no window image given: nothing drawn; `Skipped`; the
   damage is held and joined to the next frame's.
-- No damaged tile: no render, no pass.
-- Resize: new drawable size, new zeroed target [R], full frame.
+- No damaged tile: no render, no copy.
+- Resize: new window image size, new zeroed render target [R], full frame.
 - A late frame is not counted: without a display link there is no
   deadline.
 
-### 8. The option: drawing straight into the drawable
+### 8. The option: drawing straight into the window image
 
 Not for approval now. Picks: 8, what is written; 9, which frames;
-10, the probe; 11, `spinext-timing` moves onto the shared pass with
+10, the probe; 11, `spinext-timing` moves onto the shared copy with
 this form, keeping its display link and bookkeeping.
 
 **What it needs (8).**
 
 - The last kernel writes a write-only BGRA8 texture where it writes
-  the target: `unpack_unorm4x8_to_float(word)`; the format swaps, and
+  the render target: `unpack_unorm4x8_to_float(word)`; the format swaps, and
   the bytes are the buffer's [I; a read-back checks it]. For
   `composite` that is its last statement and one binding, in both its
   forms (plain, with images). The per-tile path's last kernel is its
@@ -203,61 +208,61 @@ this form, keeping its display link and bookkeeping.
   or an image [R, `render_unwaited`], gains a third; the present
   joins its commit.
 - The layer is `framebufferOnly` NO (memory); the blit check reads
-  the drawable.
+  the window image.
 - Alternative: the last kernel as a fragment over a quad: works with
   YES and without storage images; a second kernel to keep equal.
 
-**What it saves** on a whole-surface frame:
+**What it saves** on a whole-window frame:
 
 | | 1920 × 1080 | 3840 × 2160 |
 |---|---|---|
-| The pass | 66 to 81 µs, 1.4% of the frame [M, raw] | [N] |
+| The copy | 66 to 81 µs, 1.4% of the frame [M, raw] | [N] |
 | Bytes moved | 8.3 MB read, 8.3 written [I] | 33.2 and 33.2 [I] |
 
 **Which frames (9).** (a) The app turns it on for good: a menu over a
 game redraws everything. (b) The app allows it; taken after a run of
-whole-surface frames, left at the first other (pick). (c) By the share
+whole-window frames, left at the first other (pick). (c) By the share
 damaged: it wins only when nearly all is damaged, so (b) with a knob.
 
-**Returning.** The target missed every direct frame, so the first
+**Returning.** The render target missed every direct frame, so the first
 frame back is rendered in full. The run's length is the break-even d0
-measures, a full frame over a pass: a scene alternating such a run
-with one small frame then loses under one pass a frame [I].
+measures, a full frame over a copy: a scene alternating such a run
+with one small frame then loses under one copy a frame [I].
 
 **Probe d0 (10)** (under 5 minutes, a probe branch, meadow at both sizes):
 
 - Judged: back to back, off screen, into a private BGRA8 texture; K
-  (target and pass) and D (direct) alternate frame by frame in one
+  (render target and copy) and D (direct) alternate frame by frame in one
   run. A frame's GPU time is the union of its command buffers' spans.
   D's first frame equals `cpu`.
 - Reported (D-44): K in the window, `framebufferOnly` NO beside YES.
 - Rule, fixed before: the direct form goes to the owner as written if
-  D is below K by half of K's pass or more at both sizes; the fragment
+  D is below K by half of K's copy or more at both sizes; the fragment
   form is asked about if D is above K at either; anything between
   stops and asks.
-- It also gives the break-even: K's full frame over K's pass.
+- It also gives the break-even: K's full frame over K's copy.
 
 ## Steps
 
 | Step | What | Must pass |
 |---|---|---|
-| p1 | `present_pass`, `device()`; `Presenter` with paths and read-back; `SpinextWindow` on the kept target | the first frame read back equals `cpu`, red and blue swapped; a damaged frame equals a full one; no wait counted; the checks of sections 2 and 3 hold |
-| p2 | loss, skip, resize, counters | a stub that fails once gives `Lost`, then a full frame; a recovery that fails gives `Lost` again, then recovers; a hidden window asks for no drawable and its damage reaches the next frame; a resize with a pass in flight shows both sizes right |
+| p1 | `present_pass`, `device()`; `Presenter` with paths and read-back; `SpinextWindow` on the kept render target | the first frame read back equals `cpu`, red and blue swapped; a damaged frame equals a full one; no wait counted; the checks of sections 2 and 3 hold |
+| p2 | loss, skip, resize, counters | a stub that fails once gives `Lost`, then a full frame; a recovery that fails gives `Lost` again, then recovers; a hidden window asks for no window image and its damage reaches the next frame; a resize with a copy in flight shows both sizes right |
 
 Later, each by its own approval: d0; then the direct form, the timing,
-and `spinext-timing` on the shared pass.
+and `spinext-timing` on the shared copy.
 
 ## Portability notes
 
 Assumed of Metal (D-103): hazard tracking; `presentDrawable`; for the
-option, a drawable a kernel may write. On Vulkan (floor 1.3, D-135),
+option, a window image a kernel may write. On Vulkan (floor 1.3, D-135),
 all from memory, none read:
 
-- A swapchain image is a storage image only if the surface offers
+- A window image is a storage image only if the surface offers
   that usage; RGBA8, Android's usual format, must support storage,
   BGRA8 need not. Which phones offer it is [N].
 - A swapchain not matching Android's current transform is rotated by
-  the compositor at a cost. The pass rotates for nothing; direct maps
+  the compositor at a cost. The copy rotates for nothing; direct maps
   (x, y) at the last write [I].
 - The image's index gives its age by our count; old contents are not
   promised. `VK_KHR_incremental_present` passes the damage on.
@@ -272,7 +277,7 @@ New files only. Alternatives: in each section.
 ## Open questions introduced
 
 - A render thread, display link and scheduler for Shapeland.
-- `cpu` and `simd` through the same pass.
+- `cpu` and `simd` through the same copy.
 
 ## What approval covers
 
@@ -286,7 +291,7 @@ stops and names the line. Not covered: picks 8 to 11, d0 and section
 
 ## Not known
 
-- The pass at 4K, and back to back.
-- A kernel's write to a drawable; `framebufferOnly` NO's cost.
+- The copy at 4K, and back to back.
+- A kernel's write to a window image; `framebufferOnly` NO's cost.
 - What Metal shows after a failed command buffer.
 - Any figure on Vulkan, Android or a tile-based GPU.
