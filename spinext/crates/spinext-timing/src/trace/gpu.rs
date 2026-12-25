@@ -7,24 +7,37 @@
 //!
 //! - A **command buffer** runs from its GPU start to its GPU end, host
 //!   seconds, placed on the recorder's clock by [`Mapping::at`].
-//! - The **stages** have GPU ticks alone (OQ-48). Stage `i` runs from
-//!   marker `i`'s end to marker `i + 1`'s start, both placed by the GPU's
-//!   clock, a [`GpuClock`] read around the block. The markers are the first
-//!   pass's, so a render of several passes has no stage slice. What of a
-//!   stage lies outside its command buffer, at either end, is cut off, and
-//!   the stage carries the time cut off, microseconds, as `clamped`; one
-//!   that lies wholly outside is written at the buffer's nearer end with no
+//! - The **stages** have GPU ticks alone (OQ-48), read as nanoseconds.
+//!   Stage `i` runs from marker `i`'s end to marker `i + 1`'s start; with
+//!   `e` the last marker's end, it starts at the command buffer's end less
+//!   (`e` less marker `i`'s end). The markers are the first pass's, so a
+//!   render of several passes has no stage slice. A stage that would start
+//!   before its command buffer is cut at the buffer's start, its end
+//!   kept, and carries the time cut off, microseconds, as `clamped`; one
+//!   that lies wholly before it is written at the buffer's start with no
 //!   duration, all of it cut off.
-//! - **Without a GPU clock** a tick is read as a nanosecond and the last
-//!   marker's end `e` as the command buffer's: stage `i` starts at the
-//!   buffer's end less (`e` less marker `i`'s end), and is cut as above, at
-//!   the buffer's start alone.
+//!
+//! **Why a stage may be placed so.** It takes a tick for a nanosecond and
+//! the last marker's end for the command buffer's, and asks the device for
+//! neither. On the one machine it was checked on, an Apple M1 Max, both
+//! hold: readings of the CPU's and the GPU's clocks taken together
+//! (`sampleTimestamps:gpuTimestamp:`) moved 800 stages by 42 ns at most, one
+//! tick of the host's clock, where stages last tens to thousands of
+//! microseconds. Placing by such readings needs a call of its own in each
+//! graphics API, so it was taken out (D-180); it is in the history at
+//! 07cfa8d7.
+//!
+//! On another machine two rows of a sampled block would show it false. A
+//! tick that is no nanosecond makes `tick_ratio`, the markers' span over the
+//! command buffer's time, other than about 1. Work after the last marker is
+//! in `cb_outside_span` (a slice's `cb_outside_span_us`), 0 to 7 µs here:
+//! while a tick is a nanosecond that is the most a stage can be off by, so a
+//! value that matters beside the stages calls for the paired readings.
 //!
 //! Every host: the times come as plain numbers.
 
 use spinext_trace::{Track, Value};
 
-use super::clocks::GpuClock;
 use super::mapping::Mapping;
 
 #[cfg(test)]
@@ -115,26 +128,9 @@ pub struct Work {
 }
 
 /// The slices of a frame's GPU work: the `render`'s command buffer and,
-/// where the module says so, its stages, placed without a GPU clock, and a
-/// slice a flush of `flushes`, in their order.
+/// where the module says so, its stages, and a slice a flush of `flushes`,
+/// in their order.
 pub fn slices(render: Option<&Render>, flushes: &[Flush], m: &Mapping) -> Vec<GpuSlice> {
-    slices_by(render, flushes, m, None)
-}
-
-/// [`slices`], with the stages where `clock` puts their markers, when there
-/// is one: stage `i` from marker `i`'s end to marker `i + 1`'s start, each
-/// mapped by [`GpuClock::host_ns`]. What of a stage lies before its command
-/// buffer's slice or after it is cut off, `clamped` the time cut at both
-/// ends together; a stage wholly before it is at the slice's start and one
-/// wholly after it at its end, with no duration. `cb_outside_span_us` is
-/// the command buffer's time less the markers' span, both on host time.
-/// Without a clock, [`slices`].
-pub fn slices_by(
-    render: Option<&Render>,
-    flushes: &[Flush],
-    m: &Mapping,
-    clock: Option<&GpuClock>,
-) -> Vec<GpuSlice> {
     let mut out = Vec::with_capacity(flushes.len() + 1 + STAGES.len());
     if let Some(r) = render {
         let cb = command_buffer(
@@ -149,16 +145,9 @@ pub fn slices_by(
         );
         let (start, end) = (cb.start_ns, cb.start_ns + cb.dur_ns);
         out.push(cb);
-        let marks = r.marks.as_ref().filter(|_| r.passes == 1);
-        if let Some(ticks) = marks.and_then(whole) {
+        if let Some(marks) = r.marks.as_ref().filter(|_| r.passes == 1) {
             let cb_us = (r.gpu_end - r.gpu_start) * 1e6;
-            out.extend(match clock {
-                Some(c) => {
-                    let at = |t| m.at_ns(c.host_ns(t));
-                    stages_at(&ticks.map(|t| t.map(at)), (start, end), cb_us)
-                }
-                None => stages_from_end(&ticks, (start, end), cb_us),
-            });
+            out.extend(stages(marks, (start, end), cb_us).into_iter().flatten());
         }
     }
     out.extend(flushes.iter().map(|f| {
@@ -192,59 +181,32 @@ fn command_buffer(
     }
 }
 
-/// The ticks of `marks`; `None` with a sample that failed.
-fn whole(marks: &Marks) -> Option<[[u64; 2]; 5]> {
+/// The four stages of `marks`, placed from the end of their command
+/// buffer's slice (`start` to `end`, nanoseconds; `cb_us` its GPU time in
+/// microseconds) as the module says; `None` with a sample that failed.
+fn stages(marks: &Marks, (start, end): (u64, u64), cb_us: f64) -> Option<[GpuSlice; 4]> {
     let mut ticks = [[0; 2]; 5];
     for (t, m) in ticks.iter_mut().zip(marks) {
         *t = [m[0]?, m[1]?];
     }
-    Some(ticks)
-}
-
-/// Stage `i` from `start_ns` for `dur_ns`, `cut` nanoseconds of it cut off;
-/// `outside` is its `cb_outside_span_us`.
-fn stage(i: usize, (start_ns, dur_ns): (u64, u64), cut: u64, outside: f64) -> GpuSlice {
-    let mut args = vec![("cb_outside_span_us", Value::F64(outside))];
-    if cut > 0 {
-        args.push(("clamped", Value::F64(cut as f64 / 1e3)));
-    }
-    GpuSlice {
-        track: STAGE_TRACK,
-        name: STAGES[i],
-        start_ns,
-        dur_ns,
-        args,
-    }
-}
-
-/// The four stages of the markers `at`, each its start and end on the
-/// recorder's clock, cut at both ends of their command buffer's slice
-/// (`start` to `end`, nanoseconds; `cb_us` its GPU time in microseconds).
-fn stages_at(at: &[[i64; 2]; 5], (start, end): (u64, u64), cb_us: f64) -> [GpuSlice; 4] {
-    let outside = cb_us - (at[4][1] - at[0][0]) as f64 / 1e3;
-    std::array::from_fn(|i| {
-        let from = at[i][1];
-        let to = at[i + 1][0].max(from);
-        let within = |t: i64| t.clamp(start as i64, end as i64) as u64;
-        let (a, b) = (within(from), within(to));
-        let cut = (to - from) as u64 - (b - a);
-        stage(i, (a, b - a), cut, outside)
-    })
-}
-
-/// The four stages of the markers `ticks` without a GPU clock, placed from
-/// the end of their command buffer's slice (`start` to `end`, nanoseconds;
-/// `cb_us` its GPU time in microseconds) as the module says.
-fn stages_from_end(ticks: &[[u64; 2]; 5], (start, end): (u64, u64), cb_us: f64) -> [GpuSlice; 4] {
     let last = ticks[4][1];
     let outside = cb_us - last.saturating_sub(ticks[0][0]) as f64 / 1e3;
-    std::array::from_fn(|i| {
+    Some(std::array::from_fn(|i| {
         let from = ticks[i][1];
         let dur = ticks[i + 1][0].saturating_sub(from);
         // How far before the command buffer's start it would start.
         let before = (start + last.saturating_sub(from)).saturating_sub(end);
         let cut = before.min(dur);
-        let at = (end + before).saturating_sub(last.saturating_sub(from));
-        stage(i, (at, dur - cut), cut, outside)
-    })
+        let mut args = vec![("cb_outside_span_us", Value::F64(outside))];
+        if cut > 0 {
+            args.push(("clamped", Value::F64(cut as f64 / 1e3)));
+        }
+        GpuSlice {
+            track: STAGE_TRACK,
+            name: STAGES[i],
+            start_ns: (end + before).saturating_sub(last.saturating_sub(from)),
+            dur_ns: dur - cut,
+            args,
+        }
+    }))
 }

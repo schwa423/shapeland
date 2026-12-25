@@ -16,7 +16,6 @@
 //! ```
 //!
 //! - [`mapping`], the recorder's clock on Mach host time.
-//! - [`clocks`], the GPU's clock on Mach host time.
 //! - [`mod@file`], the trace file, its writer and its reader.
 //! - [`gpu`], a frame's GPU work as slices.
 //! - [`session`], a traced run's session and blocks, on the measuring
@@ -34,7 +33,6 @@ use std::path::{Path, PathBuf};
 
 use crate::checksum::{Checksum, checksum_reader};
 
-pub mod clocks;
 pub mod cost;
 pub mod diff;
 pub mod file;

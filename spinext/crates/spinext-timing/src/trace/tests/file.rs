@@ -39,7 +39,6 @@ fn sample() -> TraceFile {
         meta: Meta {
             build: "abc1234".into(),
             clock_slack_ns: 42,
-            gpu_clock_error_ns: None,
             dropped: 7,
             params: "size 1280x800 tile 16".into(),
         },
