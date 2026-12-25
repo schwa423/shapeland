@@ -383,7 +383,7 @@ item when he has gone over it. He may undo any of them.
       waiting. The rest: which error is returned when; copies go by colour
       channel for images stored in another order; a refused content leaves the
       other images of its update alone.
-- [ ] **When the GPU fails: small choices while building (design/030, steps g1
+- [x] (D-186) **When the GPU fails: small choices while building (design/030, steps g1
       and g2, branch `spinext-gf`).** Once a failure is known, every later
       question about a frame answers with the error, even for a frame that had
       finished before it. A call looks for the failure before it checks its

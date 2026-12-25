@@ -2582,3 +2582,11 @@ A refused hand-over does not enter the queue, so a wrong changed rectangle canno
 later ones; the next content is copied whole. design/028's latch keeps its own rule for
 refusals that are nobody's mistake (no memory, a lost GPU), with point 2 added when the
 session layer is built (roadmap M4).
+
+## D-186 — After a GPU failure the failure is told first; batches may end by tiles too (2026-12-25)
+
+Until the application recovers, every call about a frame returns the failure, also for a
+frame that had finished before it. For now: what an application should see is looked at
+again once there is a better model of one. And D-84's rule is widened: the number of
+coverage batches may follow the total of edge pieces and the total of tiles that shapes
+span, still never the number of shapes.
