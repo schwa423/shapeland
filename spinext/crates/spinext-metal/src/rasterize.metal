@@ -113,6 +113,15 @@ constant uint AREA_BIAS = 2047u;
 // R7's largest prepared vertex coordinate in magnitude.
 constant uint NARROW_COORD = 1u << 20;
 
+// A band piece at most this many times as wide as it is high has the
+// closed forms of `cover_column()` and of `walk()`'s count, which need no
+// division: 64·e + 1024 for the least e there is, 1.
+constant int CLOSED_WIDTH = 1088;
+
+// The largest d with 32·d² < 2^32: up to it R25's h·d² fits an unsigned
+// 32-bit integer whatever h is.
+constant uint NARROW_SQUARE = 11585u;
+
 // ⌊v / 32⌋ (R3).
 static inline int floor_sub(int v) {
     return v >> 5;
@@ -250,7 +259,10 @@ struct Band {
     int w;
 };
 
-// R25's K(c). WIDE: h·(c − xl)² may pass 32 bits (it is below 2^47).
+// R25's K(c). WIDE: h·(c − xl)² may pass 32 bits (it is below 2^47). It
+// does so only far from xl, while a segment is WIDE mostly for its length,
+// whatever the width of its band pieces: the test on d keeps those of a long
+// diagonal, with a division a column, in 32-bit arithmetic.
 template <bool WIDE>
 static inline int area_left(thread const Band& b, int c) {
     if (c <= b.xl) {
@@ -260,7 +272,7 @@ static inline int area_left(thread const Band& b, int c) {
         return b.h * b.w + 2 * b.h * (c - b.xr);
     }
     uint d = uint(c - b.xl);
-    if (WIDE) {
+    if (WIDE && d > NARROW_SQUARE) {
         return int(ulong(uint(b.h) * d) * ulong(d) / ulong(uint(b.w)));
     }
     return int(uint(b.h) * d * d / uint(b.w));
@@ -270,11 +282,17 @@ static inline int area_left(thread const Band& b, int c) {
 // every cell run it passes through finds the same: p = ⌊xl / 32⌋ where
 // T(p) ≠ 0 (T(p) is 0 only where the piece crosses the line at 32·p + 32
 // and h·e² < w, e ≤ 32 its distance from xl), otherwise the least i > p
-// with 64·(32·i − xl) + 1024 ≥ ⌈w / h⌉.
+// with 64·(32·i − xl) + 1024 ≥ ⌈w / h⌉. At i = p + 1 the left side is
+// 64·e + 1024 ≥ CLOSED_WIDTH, so q is p + 1 up to that slope. The test for
+// it is there for time alone: threads run in groups that step together, so
+// a division that one thread in dozens needs is waited for by all.
 static inline int cover_column(thread const Band& b, int p) {
     int e = SUB * p + SUB - b.xl;
     if (b.w <= e || b.h * e * e >= b.w) {
         return p;
+    }
+    if (b.w <= CLOSED_WIDTH * b.h) {
+        return p + 1;
     }
     int need = (b.w + b.h - 1) / b.h;
     return max(p + 1, (64 * b.xl + need + 1023) >> 11);
@@ -289,6 +307,21 @@ static inline int cover_column(thread const Band& b, int p) {
 // the buffer holds; design/017, "When a bound is wrong"), and skips the
 // write otherwise.
 //
+// Without `emit` only the number is wanted, and a band piece with
+// w ≤ CLOSED_WIDTH·h gives it without R25's division a column: its
+// columns, less p where the cover is not in it, less the last column e where
+// e > q and h·(xr − 32·e)² < w. For every other pair is not (0, 0):
+// - column q's has the cover, ±h;
+// - a column before q is p, as q ≤ p + 1, and T(p) = 0 there (R26);
+// - after q, with δ = xr − (32·i + 32), 64·h − T(i) is
+//   ⌊h·(δ + 32)² / w⌋ − ⌊h·δ² / w⌋ where δ > 0, and those quotients are
+//   h·(64·δ + 1024) / w ≥ 1 apart; in the last column it is
+//   ⌊h·(δ + 32)² / w⌋.
+// With the divisions the count pass would do the emit's arithmetic a second
+// time; the flatter band pieces keep them, since pairs of (0, 0) may lie
+// anywhere in those. `emit` is a constant at each call, so that each kernel
+// is compiled with its own half alone.
+//
 // A cell run is ITEM_CELLS cells along the major axis (design/008). Where
 // that is y a cell is a band piece, and the run holds whole ones. Where it
 // is x a cell is a pixel column, and the run holds those of its columns of
@@ -301,7 +334,7 @@ static inline int cover_column(thread const Band& b, int p) {
 // 2·ITEM_CELLS steps (`item_pieces()` in the model: the cuts of a segment
 // whose major axis is x are at least 32 apart; a band piece of one whose
 // major axis is y is at most 32 wide, so it has at most 2 columns), the
-// loop's bound.
+// loop's bound. A band piece counted in closed form takes one step.
 //
 // Each cut is measured from the run's anchor (U, q, r), through which the
 // segment passes at (U, q + r / d) exactly, U a major line (or u0 for cell
@@ -318,8 +351,9 @@ static inline int cover_column(thread const Band& b, int p) {
 // model proves and checks these bounds.
 //
 // Two operations need more: the anchor's division, whose numerator is
-// below |dx|·|dy|, and R25's, whose is below h·w². WIDE takes both in 64
-// bits; without it `walk_fits_32()` must admit `s`.
+// below |dx|·|dy|, and R25's, whose is below h·w². WIDE takes the first in
+// 64 bits, and the second where it needs them (`area_left()`); without it
+// `walk_fits_32()` must admit `s`.
 template <bool WIDE>
 static inline uint walk(Segment s, BatchItem item, bool emit, device ulong* keys, uint at,
                         thread const KeyPack& k, uint cap) {
@@ -430,6 +464,20 @@ static inline uint walk(Segment s, BatchItem item, bool emit, device ulong* keys
             cover_at = cover_column(b, p);
             c = max(sx > 0 ? p : -e, run_first);
             last = min(sx > 0 ? e : -p, run_last);
+            if (!emit && b.w <= CLOSED_WIDTH * b.h) {
+                if (c <= last) {
+                    int tail = b.xr - SUB * e;
+                    n += uint(last - c + 1);
+                    if (cover_at != p && (sx > 0 ? c : -last) == p) {
+                        n -= 1u;
+                    }
+                    if (e > cover_at && (sx > 0 ? last : -c) == e && b.h * tail * tail < b.w) {
+                        n -= 1u;
+                    }
+                    c = last + 1;
+                }
+                continue;
+            }
             near = area_left<WIDE>(b, SUB * sx * c + (sx > 0 ? 0 : SUB));
         }
         if (c <= last) {

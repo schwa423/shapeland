@@ -189,7 +189,9 @@ const M: i32 = 1 << 20;
 /// narrower than 2^13 (|dx| < 2^13, or |dx| ≤ 255·|dy|), each with
 /// whether it is within them: in all four directions from points on a
 /// pixel's corner, off it, and near two corners of R7's range, and each
-/// also from its other end.
+/// also from its other end. And in all directions and from both ends too,
+/// segments on both sides of the slope w = 1088·h up to which the kernels
+/// count a band piece in closed form, and of the product |dx|·|dy| = 2^31.
 pub fn limit_segments() -> Vec<(Segment, bool)> {
     let mut out = Vec::new();
     for (dx, dy, narrow) in [
@@ -203,8 +205,22 @@ pub fn limit_segments() -> Vec<(Segment, bool)> {
         (8416, 33, false),
         (10_200, 40, true),
         (10_201, 40, false),
+        // The closed count, in one subpixel row and in nine.
+        (1088, 1, true),
+        (1089, 1, true),
+        (9792, 9, false),
+        (9793, 9, false),
+        // The same in a whole row, and the product.
+        (34_816, 32, false),
+        (34_817, 32, false),
+        (46_340, 46_340, true),
+        (46_341, 46_341, false),
     ] {
         for (x, y) in [(0, 0), (-5, -7), (M - 10_240, M - 64), (10_240 - M, 64 - M)] {
+            // The longest leave R7's range from its corners.
+            if dx > 10_240 && x.abs() > 5 {
+                continue;
+            }
             for (sx, sy) in [(1, 1), (1, -1), (-1, 1), (-1, -1)] {
                 let (x1, y1) = (x + sx * dx, y + sy * dy);
                 out.push((seg(x, y, x1, y1), narrow));

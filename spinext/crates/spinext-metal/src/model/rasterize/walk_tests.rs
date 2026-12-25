@@ -115,7 +115,14 @@ fn kernel_fits_32(s: &Segment) -> bool {
     u64::from(adx) * u64::from(ady) < 1 << 31 && (adx < 1 << 13 || adx <= 255 * ady)
 }
 
-/// R25's K(c), the division in 64 bits when `wide`.
+/// `CLOSED_WIDTH`: the slope up to which a band piece's cover column and
+/// count take no division.
+const CLOSED_WIDTH: i64 = 1088;
+
+/// `NARROW_SQUARE`: the largest d whose 32·d² is below 2^32.
+const NARROW_SQUARE: i64 = 11585;
+
+/// R25's K(c), the division in 64 bits when `wide` and far from xl.
 fn k_of(b: &State, c: i64, wide: bool) -> i64 {
     if c <= b.xl {
         0
@@ -123,20 +130,26 @@ fn k_of(b: &State, c: i64, wide: bool) -> i64 {
         w(w(b.h * b.w) + w(2 * b.h * w(c - b.xr)))
     } else {
         let d = w(c - b.xl);
-        w(w_or(wide, w_or(wide, b.h * d) * d) / b.w)
+        let n = b.h * d * d;
+        if !(wide && d > NARROW_SQUARE) {
+            assert!(u32::try_from(n).is_ok(), "{n} exceeds 32 bits");
+        }
+        w(n / b.w)
     }
 }
 
 /// `walk()` of `rasterize.metal`, statement for statement, with every
 /// 32-bit quantity checked: the pieces of the item from cell `first` of
-/// `s` and the steps its loop took.
-fn kernel_walk(s: &Segment, first: u32, wide: bool) -> (Vec<Piece>, u32) {
+/// `s`, how many the kernel counts, and the steps its loop took. Without
+/// `emit`, as the count kernel runs it, no pieces.
+fn kernel_walk(s: &Segment, first: u32, wide: bool, emit: bool) -> (Vec<Piece>, u32, u32) {
     let b_cells = ITEM_CELLS;
     let (x0, y0, x1, y1) = ends(s);
     let (dx, dy) = (w(x1 - x0), w(y1 - y0));
     let mut out = Vec::new();
+    let mut n = 0;
     if dy == 0 {
-        return (out, 0);
+        return (out, n, 0);
     }
     let (rows_first, rows_step, rows_count) = grid_lines(y0, y1);
     let major_y = dy.abs() >= dx.abs();
@@ -230,11 +243,33 @@ fn kernel_walk(s: &Segment, first: u32, wide: bool) -> (Vec<Piece>, u32) {
             b.q = p;
             let e = 32 * p + 32 - b.xl;
             if b.w > e && w(b.h * e * e) < b.w {
-                let need = w(b.w + b.h - 1) / b.h;
-                b.q = (p + 1).max(w(w(64 * b.xl) + need + 1023) >> 11);
+                b.q = if b.w <= CLOSED_WIDTH * b.h {
+                    p + 1
+                } else {
+                    let need = w(b.w + b.h - 1) / b.h;
+                    (p + 1).max(w(w(64 * b.xl) + need + 1023) >> 11)
+                };
             }
             at = if sx > 0 { p } else { -last }.max(lo);
             to = if sx > 0 { last } else { -p }.min(hi);
+            if !emit && b.w <= CLOSED_WIDTH * b.h {
+                steps += 1;
+                if at <= to {
+                    let tail = b.xr - 32 * last;
+                    n += (to - at + 1) as u32;
+                    if b.q != p && (if sx > 0 { at } else { -to }) == p {
+                        n -= 1;
+                    }
+                    if last > b.q
+                        && (if sx > 0 { to } else { -at }) == last
+                        && w(b.h * tail * tail) < b.w
+                    {
+                        n -= 1;
+                    }
+                    at = to + 1;
+                }
+                continue;
+            }
             near = k_of(&b, 32 * (sx * at) + if sx > 0 { 0 } else { 32 }, wide);
         }
         steps += 1;
@@ -245,14 +280,17 @@ fn kernel_walk(s: &Segment, first: u32, wide: bool) -> (Vec<Piece>, u32) {
             let cover = if i == b.q { b.sign * b.h } else { 0 };
             let area = b.sign * if i < b.q { -t } else { 64 * b.h - t };
             if cover != 0 || area != 0 {
-                out.push((i, b.row, cover, area));
+                if emit {
+                    out.push((i, b.row, cover, area));
+                }
+                n += 1;
             }
             near = far;
             at += 1;
         }
     }
     assert!(at > to && stop, "{s:?} from {first}: the loop ran out");
-    (out, steps)
+    (out, n, steps)
 }
 
 /// Checks every item of `s`; returns whether one of them is empty.
@@ -292,9 +330,18 @@ fn check(s: &Segment) -> bool {
         item_pieces(s, first, ITEM_CELLS, |i, j, c, a| item.push((i, j, c, a)));
         for wide in [true, false] {
             if wide || walk_fits_32(s) {
-                let (got, steps) = kernel_walk(s, first, wide);
+                let (got, n, steps) = kernel_walk(s, first, wide, true);
                 assert_eq!(got, item, "{s:?} from {first}, wide {wide}");
+                assert_eq!(n as usize, item.len(), "{s:?} from {first}, wide {wide}");
                 assert!(steps <= 2 * ITEM_CELLS);
+                // The count kernel's pass: the scan places the emit's keys
+                // by it, so it must be the emit's number, in no more steps.
+                let (_, counted, count_steps) = kernel_walk(s, first, wide, false);
+                assert_eq!(counted, n, "{s:?} from {first}, wide {wide}: the count");
+                assert!(
+                    count_steps <= steps,
+                    "{s:?} from {first}: the count's steps"
+                );
             }
         }
         empty |= item.is_empty();
@@ -393,6 +440,50 @@ fn kernel_walk_at_the_narrow_limits() {
                     check(&s);
                 }
             }
+        }
+    }
+}
+
+/// Band pieces of every height on both sides of the slope up to which the
+/// kernels count in closed form, in all four directions and from both ends,
+/// off the pixel's corner by amounts that put the ends 1 to 32 from a column
+/// line: the pairs (0, 0) come first and last there, and past the slope
+/// between others too.
+#[test]
+fn kernel_walk_at_the_closed_counts_limit() {
+    for h in 1..=32 {
+        for dx in [
+            33 * h,
+            CLOSED_WIDTH * h - 1,
+            CLOSED_WIDTH * h,
+            CLOSED_WIDTH * h + 1,
+        ] {
+            for x in [0, 1, 15, 30, 31] {
+                for (sx, sy) in [(1, 1), (1, -1), (-1, 1), (-1, -1)] {
+                    let y = if sy > 0 { 0 } else { 32 };
+                    let (x1, y1) = (x + sx * dx, y + sy * h);
+                    check(&seg(x, y, x1, y1));
+                    check(&seg(x1, y1, x, y));
+                }
+            }
+        }
+    }
+}
+
+/// The largest d of R25 that takes 32 bits in a segment that does not fit
+/// them otherwise: h·d² fits there for every h, and one more does not for
+/// h = 32. `check` walks both sides, wide.
+#[test]
+fn the_narrow_square_is_the_largest() {
+    assert!(u32::try_from(32 * NARROW_SQUARE * NARROW_SQUARE).is_ok());
+    assert!(u32::try_from(32 * (NARROW_SQUARE + 1) * (NARROW_SQUARE + 1)).is_err());
+    // From x = 32 − (NARROW_SQUARE mod 32), and one less, a column line lies
+    // NARROW_SQUARE, and one more, from the band piece's left end.
+    let x = 32 - NARROW_SQUARE % 32;
+    for x in [x, x - 1] {
+        for (y0, y1) in [(0, 32), (32, 0)] {
+            check(&seg(x, y0, x + 12_000, y1));
+            check(&seg(x + 12_000, y0, x, y1));
         }
     }
 }

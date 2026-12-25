@@ -15,7 +15,7 @@ use spinext_metal::msl;
 pub const PLAIN: [(&str, u64); 5] = [
     ("composite.metal", 0x267c_b751_af7c_4d55),
     ("place.metal", 0x1006_e12b_5397_0778),
-    ("rasterize.metal", 0xeecd_1516_a079_2855),
+    ("rasterize.metal", 0xfbb9_850c_34db_f694),
     ("flat.metal", 0x87f7_1d5b_cd40_30f1),
     ("xform.metal", 0x9697_c721_e4e4_f7cd),
 ];
