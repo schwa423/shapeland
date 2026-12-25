@@ -594,3 +594,7 @@ item when he has gone over it. He may undo any of them.
   `spinext-pt8`): after the recovery `is_lost` says so for renders into images and for
   passes behind it, though the GPU did run them. design/030 speaks of failed command buffers
   only.
+- [ ] **Per-tile's last step: small test rulings** (2026-12-25, `spinext-pt9`): a test that
+  counted the timing tool's CPU rows now knows two more (a pan's worst and its total); four
+  tests of what only the radix sort path has are no longer run on per-tile, two of them get a
+  per-tile twin.
