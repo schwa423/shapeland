@@ -183,7 +183,7 @@ fn committed_exceptions_file_lists_the_approved_entries() {
     // "When the run stops and asks"). The evidence for each group of
     // entries is in research/spinext-corpus-failures.md. The list is in
     // byte order, the order `paths()` yields.
-    const APPROVED: [&str; 52] = [
+    const APPROVED: [&str; 51] = [
         "painting/context/in-marker.svg",
         "painting/context/in-nested-marker.svg",
         "painting/context/in-nested-use-and-marker.svg",
@@ -221,9 +221,8 @@ fn committed_exceptions_file_lists_the_approved_entries() {
         "shapes/line/no-y1-coordinate.svg",
         "shapes/line/simple-case.svg",
         "shapes/path/M-A-s.svg",
+        "shapes/path/M-A-trimmed.svg",
         "shapes/path/M-C-S.svg",
-        "shapes/path/M-C.svg",
-        "shapes/path/invalid-transform.svg",
         "shapes/polygon/ignore-odd-points.svg",
         "shapes/polygon/simple-case.svg",
         "shapes/polygon/stop-processing-on-invalid-data.svg",
