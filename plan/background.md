@@ -3,7 +3,8 @@
 *Distilled from [initial-prompt.md](initial-prompt.md) (2026-08-16). That file is
 preserved as the historical record; this file is the living restatement and wins
 when they conflict. Decisions live in [decisions.md](decisions.md); unresolved
-items live in [open-questions.md](open-questions.md); sequencing lives in
+items live in [open-questions.md](open-questions.md); words are settled in
+[glossary.md](glossary.md); sequencing lives in
 [roadmap.md](roadmap.md); what each unmerged branch is for lives in
 [branches.md](branches.md).*
 

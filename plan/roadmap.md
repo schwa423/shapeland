@@ -175,3 +175,5 @@ Goal: make "near-optimal" quantitative.
   Demo idea: text as a 2.5D shadow caster — move the lights around while
   animating text properties (weight/italic first; morphing typefaces would be
   sweet, later).
+- [ ] One pass over designs, SPEC, code and reports that fills the
+  [glossary](glossary.md) and aligns the wording (Josh, 2026-12-25; no date).
