@@ -1367,3 +1367,10 @@ section.
   the retention layer; curves good for a range of zoom) and comparing what the caller must
   know, what it can get wrong, and what breaks without the retention layer. Looked at again
   when the first caller other than our demo draws strokes. **Rests with the stroker (D-194).**
+- **OQ-122** Who sets the limit of kept shapes (D-196), and in what bytes? Pick: a setting of the
+  retention layer, given by whoever makes it (Shapeland for one renderer, a program without
+  Shapeland for itself), not an interface of Spinext. Shapeland may share it out among
+  applications (OQ-116). To settle in the design: under per-tile a chunk is free only once
+  every shape in it is gone (D-174), so dropping one old shape may give nothing back; the
+  layer needs from Spinext what is really in use, not only the sum of its shapes, and long-kept
+  shapes may want chunks of their own.
