@@ -2686,3 +2686,17 @@ is. Neither is built before per-tile lands.
    The caller says which of its shapes to keep beyond the frame, as text code would for glyphs.
    First count what a page of Chinese or Japanese needs; the count may show that today's rule
    (drop what a frame did not use) is enough.
+
+## D-197 — The new coverage rule (rule I) is approved, contingent on its checks (2026-12-25)
+
+Josh looked at the pixels ("Pixels look fine") and approved the rule: its text in `SPEC.md` and
+`COUNTERS.md` and the remade reference images and fixtures, as `spinext/reports/rule-i/`
+on `spinext-rule` lists them (`for-owner.md`, `final-list.md`). It merges into `spinext` as
+design/034's step r5 without another question if both hold:
+1. the Tiger's timing with the faster form (`rule-r4-5`): no `frame_wall` row established more
+   than 1.03 times today's, twice;
+2. the full check on the merged tree.
+If either fails, back to Josh with the numbers.
+
+Told to him with it: per-tile does not strictly need the rule. Under today's rule it draws the
+same pixels but loses its lead on speed (D-109).
