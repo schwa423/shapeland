@@ -1327,3 +1327,11 @@ section.
 - **OQ-118** Blurs and soft shadows beneath frosted glass are cut at the screen's edge, so
   the glass is slightly off where one of them crosses it. Later (Josh, 2026-12-25): render
   their images past the edge as well, by the glass's reach.
+- **OQ-119** The GPU image pool by lifetime (Josh, 2026-12-25). Images that apps make live
+  long; those of effects come and go as panels move and change size, and share one first-fit
+  pool with them, which can fragment. A blur's in-between steps are out of it already (one
+  scratch buffer, used again by each blur). Pick: one buffer with a zone for each lifetime,
+  app images from one end and effects' from the other, so that the kernels still see one
+  buffer; with a sparse buffer (after the Metal 4 probe) each zone gets address space of its
+  own and growth copies nothing. Also: a blur's full-size input need not be kept while all
+  of it changes every frame. First count the gaps on the frosted glass scene.
