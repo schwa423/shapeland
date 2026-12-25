@@ -2639,3 +2639,10 @@ Approved as a throwaway, nothing merged (OQ-120): a blur with its in-between ste
 and in textures; a render target in a compressed texture; the window image by the copy and
 drawn straight into. The question stays a topic of its own for the Vulkan and phone versions,
 where bandwidth is scarcer and compute writes lose compression on Mali.
+
+## D-193 — Our stroker: lines for a level, and never a hole (2026-12-25)
+
+Two of the six questions of `research/stroking-findings.md`; the design is still to be written,
+after design/036. Q1 (a): it emits lines at a level's tolerance, without a curve fit; which
+layer knows the level is OQ-121, and the design weighs it. Q2 (a): the swept shape, never a
+hole, and winding 0 or 1 wherever a local rule can give it.

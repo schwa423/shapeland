@@ -1357,3 +1357,12 @@ section.
   design/039's section 8 may gain nothing. The probe times both; GPU time does not show what
   the display reads, so it also needs a figure for bandwidth or power, or says that it is
   missing.
+- **OQ-121** Who knows the zoom level of a stroke? The stroker makes lines for one level
+  (D-193), which cuts across the layers' borders (Josh has doubts). Where it stands: the
+  retention layer already picks the level and hands it to whoever makes a missing shape
+  (`Flats::request_flat_checked(id, |level| ...)`), so an application need only give the
+  centre line and the style, as it gives a path today. Not a question of numbers: decide it in
+  the stroker's design by writing the same small caller both ways (lines at a level behind
+  the retention layer; curves good for a range of zoom) and comparing what the caller must
+  know, what it can get wrong, and what breaks without the retention layer. Looked at again
+  when the first caller other than our demo draws strokes.
