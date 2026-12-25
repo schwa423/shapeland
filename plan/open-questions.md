@@ -1324,3 +1324,6 @@ section.
   after it, then demand equality of all that follows. For the cards: compare the shadows'
   and the blur's images within a level, draw both renderers from the same images, and ask
   for equal frames.
+- **OQ-118** Blurs and soft shadows beneath frosted glass are cut at the screen's edge, so
+  the glass is slightly off where one of them crosses it. Later (Josh, 2026-12-25): render
+  their images past the edge as well, by the glass's reach.

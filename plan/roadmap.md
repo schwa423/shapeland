@@ -186,3 +186,5 @@ Goal: make "near-optimal" quantitative.
 - [ ] Cleanup, first after per-tile lands: one way to allow small pixel differences in tests
   (OQ-117), together with `simd` in the place of `cpu` as the GPU tests' reference, if its
   measurement is worth it (`spinext/steps/tst.md`).
+- [ ] Shapeland's scene layer: backgrounds and scrolled content reach past the screen where
+  frosted glass needs them (D-189).

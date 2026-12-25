@@ -2608,3 +2608,9 @@ two so that it does not depend on one tool (Josh). The fifteen small rulings of 
 walkthrough are kept; the demo's wait for frames with effects is looked at again when it is
 made into a product. The renderer's part of design/025 waits for a recording of real frosted
 glass under per-tile.
+
+## D-189 — Frosted glass reads the scene beyond the screen's edge (2026-12-25)
+
+Kept as built. The layer above is to give the scene content there, such as a background that
+reaches past the screen; Spinext's public documentation says so (`spinext/README.md`, and
+`spinext-effects`' own at its next step). Images of effects beneath the glass: OQ-118.

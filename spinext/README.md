@@ -8,6 +8,16 @@ same pixels on every backend: `cpu` (the simple reference), `simd` and `metal`.
 - `../design/`: one document for each design; `../plan/`: decisions, open questions, the
   glossary. `PROGRESS.md`: the log of the work.
 
+## For the layer above
+
+- **Give frosted glass something beyond the screen.** Glass near the edge blurs what lies
+  beyond the edge too, as far as the blur reaches. Spinext renders whatever the scene has
+  there: the frame's background colour reaches it by itself, but a shape made exactly as
+  large as the screen ends at the edge, and the glass then mixes in what is behind it. So
+  let backgrounds, wallpapers and content that scrolls in reach past the screen, by the
+  blur's reach (`shapeland_effects::reach`); nothing of it is drawn where no glass needs it.
+  Not yet: a blur or a soft shadow beneath the glass is still cut at the edge (OQ-118).
+
 ## Principles
 
 - **Strict input.** Spinext returns an error for input that its spec does not allow and

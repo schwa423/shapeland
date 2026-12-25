@@ -300,7 +300,7 @@ item when he has gone over it. He may undo any of them.
   shapes flattened ahead, 24.0 with them uploaded too. On top of shared levels
   it would save 12 to 14 ms on one frame a level in a smooth zoom out, about
   10 inward, nothing on a jump. Pick: wait until shared levels are merged.
-- [ ] **Frosted glass, small readings** (`steps/e8.md`): content past the
+- [x] (D-189) **Frosted glass, small readings** (`steps/e8.md`): content past the
   screen's edge is drawn for the blur, so a panel at the edge does not darken,
   at some cost; the background counts as beneath; a panel inside a blur or
   inside another panel is refused for now. Blurs and shadows
