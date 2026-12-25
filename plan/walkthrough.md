@@ -540,3 +540,7 @@ item when he has gone over it. He may undo any of them.
   open): 66 calls make a renderer without saying which path, so a build option,
   off by default, makes per-tile the default for one stage of the full check. No
   app is changed by a stray environment variable.
+- [ ] **Gradients, before they merge** (2026-12-24; one page:
+  `spinext/reports/paints-for-owner.md`): the text of the two new rules, two
+  departures from design/029, and four small test edits outside its list. Asked
+  after the new coverage rule has merged.
