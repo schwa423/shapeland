@@ -19,6 +19,12 @@ same pixels on every backend: `cpu` (the simple reference), `simd` and `metal`.
   mixes in what is behind it. (The frame's own background colour never ends.) So let content
   reach past the screen by the blur's reach (`shapeland_effects::reach`).
   Not yet: a blur or a soft shadow beneath the glass is still cut at the edge (OQ-118).
+- **Shapes without curves are cheaper to zoom.** A path of straight edges only is prepared
+  once for every zoom level (`spinext-retain`); a single curve in it means that the whole path
+  is prepared again at each new level. Where a picture joins separate pieces in one path,
+  some straight and some curved, two paths can be cheaper. Split only pieces that do not
+  touch, overlap or lie inside one another: a hole is part of its shape, and two shapes that
+  share an edge show a seam.
 
 ## Principles
 

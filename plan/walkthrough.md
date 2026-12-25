@@ -326,7 +326,7 @@ item when he has gone over it. He may undo any of them.
   22 ms on frames made heavy for the test); the same image made by a pass
   blocks nothing. No real scene has shown it yet: blur is the first candidate.
   To be gone over with Josh first, as he asked.
-- [ ] **Accept shared levels (design/027, and 032 on top) with its main row
+- [x] (D-190) **Accept shared levels (design/027, and 032 on top) with its main row
   unjudged?** Zooming Paris out to a level seen before took 73 to 76 ms and now
   takes 43 to 44, in three runs out of three (ratios 0.593, 0.578, 0.591), but
   the GPU's clock probe moved each time, so our rule never judged it. The other
@@ -370,7 +370,7 @@ item when he has gone over it. He may undo any of them.
   its own; the new test file for the rules lies with the images' one
   (`fixtures-map`), not beside the prototype; the layer's function adds half a
   unit before rounding down (choice 7 of the one-pager).
-- [ ] **To revisit with Josh (D-148):** design/028's give-back from the CPU;
+- [x] (D-190) **To revisit with Josh (D-148):** design/028's give-back from the CPU;
   design/033, less waiting for the GPU, with its test helper; design/027 and
   032 merged on timing alone, one main row never officially judged.
 - [x] (D-185) **Images from outside: eight small choices while building (design/028,

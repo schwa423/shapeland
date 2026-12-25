@@ -187,3 +187,6 @@ Goal: make "near-optimal" quantitative.
   (OQ-117).
 - [ ] Shapeland's scene layer: backgrounds and scrolled content reach past the screen where
   frosted glass needs them (D-189).
+- [ ] design/028 step o3, once a real producer exists: record how long a producer waits for
+  the CPU's signal after the GPU is done (D-190).
+- [ ] Shared levels on against off once more under D-166, in a long quiet run (18 min).

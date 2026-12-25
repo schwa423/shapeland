@@ -2614,3 +2614,12 @@ glass under per-tile.
 Kept as built. The layer above is to give the scene content there, such as a background that
 reaches past the screen; Spinext's public documentation says so (`spinext/README.md`, and
 `spinext-effects`' own at its next step). Images of effects beneath the glass: OQ-118.
+
+## D-190 — The CPU tells a producer that its image is free; shared levels stay (2026-12-25)
+
+- design/028's question 3, gone over: option (a) stays. A signal by the GPU is looked into only
+  if profiling shows the wait for the CPU to matter; the note stands in `latch.rs`, and step
+  o3 records the time.
+- design/027 and 032 stay. The unjudged row is timed again under D-166's rule in a long
+  quiet run; nothing waits for it. The README tells the layer above when a path is cheap to
+  zoom.
