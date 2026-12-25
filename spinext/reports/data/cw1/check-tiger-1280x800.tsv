@@ -1,0 +1,8 @@
+check	tiger-1280x800	bench-zoom	A	chains 1	bound 8583	used 5735	slots 23419
+model	Ok(())
+check	tiger-1280x800	bench-zoom	B	chains 1	bound 8670	used 5775	slots 23762
+model	Ok(())
+check	tiger-1280x800	bench-second-zoom	A	chains 1	bound 21574	used 5736	slots 23435
+check	tiger-1280x800	bench-second-zoom	B	chains 1	bound 21771	used 5776	slots 23762
+check	tiger-1280x800	crossing-back-in	A	chains 1	bound 21574	used 5736	slots 23435
+check	tiger-1280x800	crossing-back-in	B	chains 1	bound 117770	used 18674	slots 244763

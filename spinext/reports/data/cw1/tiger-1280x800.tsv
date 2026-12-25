@@ -1,0 +1,115 @@
+levels	[8.0]
+use	rest	frames 2	made in all 1.47	worst frame 0: 1.47, bound 5.52, chains 1	frames that make 1
+row	rest	4	shapes	1.468	1.470	0.002	0.1	0.002	0.000	4.06	5.53	1.468	0.002	0.1	359	359	0
+row	rest	4	holdings	1.468	1.470	0.002	0.1	0.002	0.000	4.06	5.53	1.468	0.002	0.1	359	359	0
+row	rest	16	shapes	1.468	1.475	0.006	0.4	0.006	0.000	4.06	5.54	1.468	0.006	0.4	90	90	0
+row	rest	16	holdings	1.468	1.475	0.006	0.4	0.006	0.000	4.06	5.54	1.468	0.006	0.4	90	90	0
+row	rest	32	shapes	1.468	1.475	0.006	0.4	0.006	0.000	4.06	5.54	1.468	0.006	0.4	45	45	0
+row	rest	32	holdings	1.468	1.475	0.006	0.4	0.006	0.000	4.06	5.54	1.468	0.006	0.4	45	45	0
+row	rest	64	shapes	1.468	1.507	0.039	2.6	0.039	0.000	4.06	5.57	1.468	0.039	2.6	23	23	0
+row	rest	64	holdings	1.468	1.507	0.039	2.6	0.039	0.000	4.06	5.57	1.468	0.039	2.6	23	23	0
+row	rest	128	shapes	1.468	1.573	0.104	6.6	0.104	0.000	4.06	5.64	1.468	0.104	6.6	12	12	0
+row	rest	128	holdings	1.468	1.573	0.104	6.6	0.104	0.000	4.06	5.64	1.468	0.104	6.6	12	12	0
+row	rest	256	shapes	1.468	1.573	0.104	6.6	0.104	0.000	4.19	5.77	1.468	0.104	6.6	6	6	0
+row	rest	256	holdings	1.468	1.573	0.104	6.6	0.104	0.000	4.19	5.77	1.468	0.104	6.6	6	6	0
+row	rest	1024	shapes	1.468	2.097	0.629	30.0	0.629	0.000	4.19	6.29	1.468	0.629	30.0	2	2	0
+row	rest	1024	holdings	1.468	2.097	0.629	30.0	0.629	0.000	4.19	6.29	1.468	0.629	30.0	2	2	0
+claims	rest	4	a chain 1	groups with a block 362	chunks by group 544	their waste 0.76	a tile 5736
+claims	rest	16	a chain 1	groups with a block 362	chunks by group 362	their waste 4.46	a tile 5736
+claims	rest	32	a chain 1	groups with a block 362	chunks by group 362	their waste 10.39	a tile 5736
+claims	rest	64	a chain 1	groups with a block 362	chunks by group 362	their waste 22.26	a tile 5736
+claims	rest	128	a chain 1	groups with a block 362	chunks by group 362	their waste 45.98	a tile 5736
+claims	rest	256	a chain 1	groups with a block 362	chunks by group 362	their waste 93.43	a tile 5736
+claims	rest	1024	a chain 1	groups with a block 362	chunks by group 362	their waste 378.12	a tile 5736
+levels	[8.0]
+use	zoom, one level	frames 13	made in all 17.88	worst frame 0: 1.47, bound 5.52, chains 1	frames that make 13
+row	zoom, one level	4	shapes	2.914	2.916	0.002	0.1	0.002	0.000	3.99	6.91	1.297	0.002	0.1	4366	359	1
+row	zoom, one level	4	holdings	2.914	2.916	0.002	0.1	0.002	0.000	3.99	6.91	1.297	0.002	0.1	4366	359	1
+row	zoom, one level	16	shapes	2.914	2.916	0.002	0.1	0.002	0.000	4.00	6.91	1.297	0.014	1.1	1092	90	1
+row	zoom, one level	16	holdings	2.914	2.916	0.002	0.1	0.002	0.000	4.00	6.91	1.297	0.014	1.1	1092	90	1
+row	zoom, one level	32	shapes	2.914	2.916	0.002	0.1	0.002	0.000	4.00	6.91	1.297	0.014	1.1	546	45	1
+row	zoom, one level	32	holdings	2.914	2.916	0.002	0.1	0.002	0.000	4.00	6.91	1.297	0.014	1.1	546	45	1
+row	zoom, one level	64	shapes	2.914	2.949	0.035	1.2	0.035	0.000	4.00	6.95	1.297	0.014	1.1	273	23	1
+row	zoom, one level	64	holdings	2.914	2.949	0.035	1.2	0.035	0.000	4.00	6.95	1.297	0.014	1.1	273	23	1
+row	zoom, one level	128	shapes	2.914	3.015	0.100	3.3	0.100	0.000	3.93	6.95	1.297	0.145	10.0	137	12	1
+row	zoom, one level	128	holdings	2.914	3.015	0.100	3.3	0.100	0.000	3.93	6.95	1.297	0.145	10.0	137	12	1
+row	zoom, one level	256	shapes	2.914	3.146	0.231	7.4	0.231	0.000	3.93	7.08	1.297	0.276	17.5	69	6	1
+row	zoom, one level	256	holdings	2.914	3.146	0.231	7.4	0.231	0.000	3.93	7.08	1.297	0.276	17.5	69	6	1
+row	zoom, one level	1024	shapes	2.876	4.194	1.318	31.4	0.898	0.420	3.15	8.39	1.297	1.849	58.8	18	2	2
+row	zoom, one level	1024	holdings	2.876	4.194	1.318	31.4	0.898	0.420	3.15	8.39	1.297	1.849	58.8	18	2	2
+claims	zoom, one level	4	a chain 1	groups with a block 362	chunks by group 544	their waste 0.76	a tile 5736
+claims	zoom, one level	16	a chain 1	groups with a block 362	chunks by group 362	their waste 4.46	a tile 5736
+claims	zoom, one level	32	a chain 1	groups with a block 362	chunks by group 362	their waste 10.39	a tile 5736
+claims	zoom, one level	64	a chain 1	groups with a block 362	chunks by group 362	their waste 22.26	a tile 5736
+claims	zoom, one level	128	a chain 1	groups with a block 362	chunks by group 362	their waste 45.98	a tile 5736
+claims	zoom, one level	256	a chain 1	groups with a block 362	chunks by group 362	their waste 93.43	a tile 5736
+claims	zoom, one level	1024	a chain 1	groups with a block 362	chunks by group 362	their waste 378.12	a tile 5736
+levels	[8.0, 16.0, 32.0]
+use	zoom, crossing	frames 13	made in all 40.73	worst frame 12: 4.78, bound 30.15, chains 1	frames that make 13
+row	zoom, crossing	4	shapes	9.407	9.409	0.001	0.0	0.000	0.001	28.28	37.69	4.781	0.004	0.1	9943	1167	12
+row	zoom, crossing	4	holdings	9.407	9.409	0.001	0.0	0.000	0.001	28.28	37.69	4.781	0.004	0.1	9943	1167	12
+row	zoom, crossing	16	shapes	9.407	9.421	0.014	0.1	0.004	0.009	28.20	37.62	4.781	0.020	0.4	2486	292	12
+row	zoom, crossing	16	holdings	9.407	9.421	0.014	0.1	0.004	0.009	28.20	37.62	4.781	0.020	0.4	2486	292	12
+row	zoom, crossing	32	shapes	9.407	9.437	0.030	0.3	0.004	0.026	28.15	37.58	4.781	0.036	0.8	1243	146	12
+row	zoom, crossing	32	holdings	9.407	9.437	0.030	0.3	0.004	0.026	28.15	37.58	4.781	0.036	0.8	1243	146	12
+row	zoom, crossing	64	shapes	9.407	9.503	0.095	1.0	0.037	0.058	27.92	37.42	4.781	0.069	1.4	622	73	12
+row	zoom, crossing	64	holdings	9.407	9.503	0.095	1.0	0.037	0.058	27.92	37.42	4.781	0.069	1.4	622	73	12
+row	zoom, crossing	128	shapes	9.407	9.568	0.161	1.7	0.037	0.124	27.79	37.36	4.781	0.069	1.4	311	36	12
+row	zoom, crossing	128	holdings	9.407	9.568	0.161	1.7	0.037	0.124	27.79	37.36	4.781	0.069	1.4	311	36	12
+row	zoom, crossing	256	shapes	9.407	9.699	0.292	3.0	0.168	0.124	27.00	36.70	4.781	0.200	4.0	156	18	12
+row	zoom, crossing	256	holdings	9.407	9.699	0.292	3.0	0.168	0.124	27.00	36.70	4.781	0.200	4.0	156	18	12
+row	zoom, crossing	1024	shapes	9.110	10.486	1.376	13.1	0.754	0.622	24.12	42.99	4.781	0.462	8.8	39	5	11
+row	zoom, crossing	1024	holdings	9.110	10.486	1.376	13.1	0.754	0.622	24.12	42.99	4.781	0.462	8.8	39	5	11
+claims	zoom, crossing	4	a chain 1	groups with a block 2661	chunks by group 2865	their waste 6.95	a tile 18674
+claims	zoom, crossing	16	a chain 1	groups with a block 2661	chunks by group 2661	their waste 38.82	a tile 18674
+claims	zoom, crossing	32	a chain 1	groups with a block 2661	chunks by group 2661	their waste 82.42	a tile 18674
+claims	zoom, crossing	64	a chain 1	groups with a block 2661	chunks by group 2661	their waste 169.61	a tile 18674
+claims	zoom, crossing	128	a chain 1	groups with a block 2661	chunks by group 2661	their waste 344.00	a tile 18674
+claims	zoom, crossing	256	a chain 1	groups with a block 2661	chunks by group 2661	their waste 692.78	a tile 18674
+claims	zoom, crossing	1024	a chain 1	groups with a block 2661	chunks by group 2661	their waste 2785.48	a tile 18674
+levels	[32.0]
+use	pan at 4 times	frames 82	made in all 29.95	worst frame 0: 4.78, bound 30.15, chains 1	frames that make 10
+row	pan at 4 times	4	shapes	7.255	7.258	0.003	0.0	0.003	0.000	22.89	30.15	3.155	0.023	0.7	7312	1168	7
+row	pan at 4 times	4	holdings	6.787	19.538	12.751	65.3	0.004	12.748	27.57	47.11	3.155	2.825	47.2	7312	1168	70
+row	pan at 4 times	16	shapes	7.255	7.258	0.003	0.0	0.003	0.000	22.90	30.16	3.155	0.089	2.7	1828	292	7
+row	pan at 4 times	16	holdings	6.787	19.579	12.792	65.3	0.004	12.789	27.54	47.12	3.155	2.825	47.2	1828	292	70
+row	pan at 4 times	32	shapes	6.990	7.406	0.415	5.6	0.015	0.401	22.77	30.18	3.155	0.154	4.7	914	146	59
+row	pan at 4 times	32	holdings	6.787	19.628	12.841	65.4	0.020	12.822	27.49	47.12	3.155	2.841	47.4	914	146	70
+row	pan at 4 times	64	shapes	6.694	7.930	1.235	15.6	0.065	1.170	22.28	30.21	3.155	0.318	9.2	457	73	52
+row	pan at 4 times	64	holdings	6.787	19.726	12.940	65.6	0.020	12.920	27.46	47.19	3.155	2.874	47.7	457	73	70
+row	pan at 4 times	128	shapes	6.694	8.520	1.825	21.4	0.065	1.760	21.76	30.28	3.155	0.777	19.8	229	37	52
+row	pan at 4 times	128	holdings	6.787	19.923	13.136	65.9	0.020	13.116	27.26	47.19	3.155	3.005	48.8	229	37	70
+row	pan at 4 times	256	shapes	6.694	9.961	3.267	32.8	0.196	3.071	20.45	38.01	3.155	1.039	24.8	115	19	52
+row	pan at 4 times	256	holdings	6.787	20.447	13.661	66.8	0.151	13.510	27.00	47.45	3.155	3.136	49.8	115	19	70
+row	pan at 4 times	1024	shapes	6.444	15.729	9.285	59.0	0.779	8.506	22.02	37.75	3.155	2.088	39.8	29	5	41
+row	pan at 4 times	1024	holdings	6.787	23.069	16.282	70.6	0.151	16.131	24.12	47.19	3.155	4.185	57.0	29	5	70
+claims	pan at 4 times	4	a chain 1	groups with a block 2661	chunks by group 2865	their waste 6.95	a tile 18674
+claims	pan at 4 times	16	a chain 1	groups with a block 2661	chunks by group 2661	their waste 38.82	a tile 18674
+claims	pan at 4 times	32	a chain 1	groups with a block 2661	chunks by group 2661	their waste 82.42	a tile 18674
+claims	pan at 4 times	64	a chain 1	groups with a block 2661	chunks by group 2661	their waste 169.61	a tile 18674
+claims	pan at 4 times	128	a chain 1	groups with a block 2661	chunks by group 2661	their waste 344.00	a tile 18674
+claims	pan at 4 times	256	a chain 1	groups with a block 2661	chunks by group 2661	their waste 692.78	a tile 18674
+claims	pan at 4 times	1024	a chain 1	groups with a block 2661	chunks by group 2661	their waste 2785.48	a tile 18674
+levels	[32.0]
+use	pan, three laps	frames 226	made in all 76.39	worst frame 0: 4.78, bound 30.15, chains 1	frames that make 26
+row	pan, three laps	4	shapes	7.255	7.258	0.003	0.0	0.003	0.000	22.89	30.15	3.155	0.023	0.7	18649	1168	7
+row	pan, three laps	4	holdings	6.787	19.538	12.751	65.3	0.004	12.748	27.57	47.11	3.155	2.825	47.2	18649	1168	70
+row	pan, three laps	16	shapes	7.255	7.258	0.003	0.0	0.003	0.000	22.90	30.16	3.155	0.138	4.2	4663	292	7
+row	pan, three laps	16	holdings	6.787	19.579	12.792	65.3	0.004	12.789	27.54	47.12	3.155	2.841	47.4	4663	292	70
+row	pan, three laps	32	shapes	6.990	7.471	0.481	6.4	0.029	0.452	22.71	30.18	3.155	0.187	5.6	2332	146	131
+row	pan, three laps	32	holdings	6.787	19.628	12.841	65.4	0.020	12.822	27.49	47.12	3.155	2.874	47.7	2332	146	70
+row	pan, three laps	64	shapes	6.694	7.930	1.235	15.6	0.065	1.170	22.28	30.21	3.155	0.384	10.8	1166	73	52
+row	pan, three laps	64	holdings	6.787	19.726	12.940	65.6	0.020	12.920	27.46	47.19	3.155	2.874	47.7	1166	73	70
+row	pan, three laps	128	shapes	6.694	8.651	1.956	22.6	0.047	1.910	21.63	30.28	3.155	0.646	17.0	583	37	124
+row	pan, three laps	128	holdings	6.787	19.923	13.136	65.9	0.020	13.116	27.26	47.19	3.155	2.874	47.7	583	37	70
+row	pan, three laps	256	shapes	6.694	9.961	3.267	32.8	0.196	3.071	20.45	38.01	3.155	1.039	24.8	292	19	52
+row	pan, three laps	256	holdings	6.787	20.447	13.661	66.8	0.151	13.510	27.00	47.45	3.155	3.136	49.8	292	19	70
+row	pan, three laps	1024	shapes	6.444	15.729	9.285	59.0	0.779	8.506	22.02	37.75	3.155	2.088	39.8	73	5	41
+row	pan, three laps	1024	holdings	6.787	23.069	16.282	70.6	0.151	16.131	24.12	47.19	3.155	3.136	49.8	73	5	70
+claims	pan, three laps	4	a chain 1	groups with a block 2661	chunks by group 2865	their waste 6.95	a tile 18674
+claims	pan, three laps	16	a chain 1	groups with a block 2661	chunks by group 2661	their waste 38.82	a tile 18674
+claims	pan, three laps	32	a chain 1	groups with a block 2661	chunks by group 2661	their waste 82.42	a tile 18674
+claims	pan, three laps	64	a chain 1	groups with a block 2661	chunks by group 2661	their waste 169.61	a tile 18674
+claims	pan, three laps	128	a chain 1	groups with a block 2661	chunks by group 2661	their waste 344.00	a tile 18674
+claims	pan, three laps	256	a chain 1	groups with a block 2661	chunks by group 2661	their waste 692.78	a tile 18674
+claims	pan, three laps	1024	a chain 1	groups with a block 2661	chunks by group 2661	their waste 2785.48	a tile 18674

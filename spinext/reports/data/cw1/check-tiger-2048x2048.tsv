@@ -1,0 +1,8 @@
+check	tiger-2048x2048	bench-zoom	A	chains 1	bound 22575	used 16123	slots 140456
+model	Ok(())
+check	tiger-2048x2048	bench-zoom	B	chains 1	bound 22848	used 16296	slots 143255
+model	Ok(())
+check	tiger-2048x2048	bench-second-zoom	A	chains 1	bound 74517	used 16122	slots 140456
+check	tiger-2048x2048	bench-second-zoom	B	chains 1	bound 75568	used 16297	slots 143255
+check	tiger-2048x2048	crossing-back-in	A	chains 1	bound 74517	used 16122	slots 140456
+check	tiger-2048x2048	crossing-back-in	B	chains 2	bound 310232	used 38130	slots 1136544
