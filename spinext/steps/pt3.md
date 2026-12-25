@@ -31,3 +31,19 @@ stage, and hand back; I say when to compile (at most 3 jobs). GPU work then only
 the lock, small cases first; a case that times out twice stops the work.
 
 Rules: `o1.md` "Rules"; "Kernel safety" of `g3.md`; `pt0k.md`'s last section.
+
+**Rulings on what the tests' author found open** (tests: 66583803 on `spinext-pt3`; the
+names to mend stand in `spinext-metal/tests/per_tile_frame/names.rs`):
+
+1. The blend for a one-page pool has no choice of page in its code (a function constant):
+   otherwise the timing compares the choice with itself.
+2. The limit until t6 is on a tile's keys, not on its candidates or the frame's items; a
+   long list under an opaque shape is refused too; a long tile without damage is fine. The
+   error is `Unsupported`, given before any tile is drawn.
+3. `render_in_place` works at t3 and is waited for before it returns.
+4. More candidates than one pass holds means several passes: "constant dispatches" is per
+   pass.
+5. A row of the blend's timing counts as over only if its interval excludes 1.
+6. The first timing of t2's chains found chunks 4 to 8% dearer than one range; another
+   agent works on that in `../spinext-pt2`. Keep how a block's address is decoded in one
+   kernel function and one Rust function, so that its outcome can be taken over.
