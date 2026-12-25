@@ -180,6 +180,16 @@ pub struct Take {
 }
 
 /// What the caller did with a [`Take`].
+///
+/// Whoever acts on it, and on [`Latch::release`], is the one that tells the
+/// producer that its texture is free, **from the CPU**, once all work up to
+/// the done value has completed (D-190). So the producer waits for that
+/// program to wake as well as for the GPU. TODO: when this is first built
+/// (design/028, step o3), record the time from the GPU's completion to the
+/// signal. If that is what a producer waits for, look into a signal by the GPU
+/// itself: it is safe only where a later signal cannot pass earlier work,
+/// and it would change this interface, since the renderer would then need the
+/// producer's event when the work is encoded and not after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Settled {
     /// [`Take::copy`] is copied into the image. The content goes back to its
