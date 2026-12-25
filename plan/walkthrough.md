@@ -481,7 +481,8 @@ item when he has gone over it. He may undo any of them.
   rows were, at 2048 x 2048: `early_window` of Paris `crossing` (1.037, 1.025)
   and `gpu_gap` of `crossing-out` (1.32, 27.6, very unsteady). It was kept
   because no whole frame was slower, a reason given after the result. Josh
-  decides: keep as his exception, or take it out.
+  answered (D-170): such a case is investigated first, with its full pros and
+  cons, and brought to him. In progress (`spinext/steps/ci1.md`).
 - [x] **design/036's stop for its second step was met** (settled: D-169) (2026-12-24): modelled
   paths lost area. Asked: keep it, a path that holds a curve tighter than half
   the width being left as kurbo makes it; or drop it.

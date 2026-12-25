@@ -2415,3 +2415,25 @@ stroker's tolerance, s2 is dropped").
   155 mended corners, and kurbo leaves holes of its own there.
 - The limit is written down in the code and in design/036's text on tight
   curves. Our own stroker (OQ-105) has to do such curves right.
+
+## D-170 — A partial row slower twice is investigated, not waved through (2026-12-24)
+
+D-66 stands: a row established slower in two runs forces the step out. Asked
+whether only whole-frame and total CPU rows should have that force from now on,
+Josh said no to a relaxed rule. Instead, where the slower rows are parts of a
+frame (a gap, a span, one stage) and no whole frame or total CPU row is slower:
+
+- the step is held as it is, neither dropped nor called passed, while its full
+  pros and cons are investigated: what the row measures, why it grew, what could
+  come of it later, and what the step gains;
+- with a clear winner the main session acts on it and tells Josh, who
+  acknowledges it; without one, Josh decides.
+
+The first case is `cpu1-C` (curves counted once), which was kept without asking.
+It stays in until its investigation is with Josh.
+
+## D-171 — design/031 waits (2026-12-24)
+
+Preparing the next detail level ahead of a zoom is not built now. It is looked at
+again after per-tile has landed at the earliest, since per-tile changes how the
+frame that crosses a level is prepared.
