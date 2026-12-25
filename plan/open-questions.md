@@ -1339,3 +1339,11 @@ section.
   buffer; with a sparse buffer (after the Metal 4 probe) each zone gets address space of its
   own and growth copies nothing. Also: a blur's full-size input need not be kept while all
   of it changes every frame. First count the gaps on the frosted glass scene.
+- **OQ-120** Textures for a blur's in-between steps (Josh, 2026-12-25). For images drawn by the
+  renderer a plain buffer was as fast as a private texture on an M1 Max
+  (`spinext/reports/image-probe.md`, within 1.5%). A blur reads many neighbours in two
+  directions, which is what a texture's layout and its sampler are for, and nobody timed it:
+  today `effects.metal` reads half floats from a buffer one by one. The steps share one
+  reused scratch, so a texture there costs no fitting into gaps; and a blur may already differ
+  by a level between CPU and GPU, so a sampler's weights are allowed. Probe: the same blur both
+  ways, throwaway, after per-tile's comparison; again on the first Vulkan device.
