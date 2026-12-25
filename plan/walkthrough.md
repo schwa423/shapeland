@@ -345,7 +345,7 @@ item when he has gone over it. He may undo any of them.
   the older tests of the effects allowance counted on four frosted areas a
   display, and the default is now one (your card 11 decides the final rule), so
   they set four themselves. A new test read a counter one step too late.
-- [ ] **The third CPU saving kept though two part-of-frame rows read slower
+- [x] (D-184) **The third CPU saving kept though two part-of-frame rows read slower
   twice** (`spinext/reports/cpu-savings-1.md`): whole frames are level or 3%
   faster; my reading is that only whole frames decide.
 - [ ] **Rounding allowed in the picture check of the cards' timing blocks**
@@ -477,7 +477,7 @@ item when he has gone over it. He may undo any of them.
   `--limit-area` and `--limit-passes`; all three are refused for scenes other
   than `cards`. A frame that fails to release its shapes now counts as a failed
   frame, so the next one is drawn whole.
-- [ ] **A CPU saving was kept against the rule set beforehand** (2026-12-24,
+- [x] (D-184) **A CPU saving was kept against the rule set beforehand** (2026-12-24,
   found by an agent reading this list). `cpu1-C` (curves counted once): the
   step's own rule drops a saving when a row is established slower twice. Two
   rows were, at 2048 x 2048: `early_window` of Paris `crossing` (1.037, 1.025)
@@ -488,7 +488,7 @@ item when he has gone over it. He may undo any of them.
 - [x] **design/036's stop for its second step was met** (settled: D-169) (2026-12-24): modelled
   paths lost area. Asked: keep it, a path that holds a curve tighter than half
   the width being left as kurbo makes it; or drop it.
-- [ ] **GPU failure recovery costs a little CPU time** (2026-12-24, `gf-1`): up
+- [x] (D-184) **GPU failure recovery costs a little CPU time** (2026-12-24, `gf-1`): up
   to 0.1 ms on Paris frames of 20 to 75 ms, in the work for early batches. No
   whole frame is confirmed slower, so it passes design/030's rule and goes into
   tonight's combined check. Not looked into.
@@ -507,7 +507,7 @@ item when he has gone over it. He may undo any of them.
   (2026-12-24, `demo/window.rs`): both had changed the demo's frame of effects.
   It now waits so that a failure is reported, presents only a good frame, and
   shows costs beside it; after a recovery the old costs are forgotten.
-- [ ] **`cpu1-C` investigated** (2026-12-24, D-170; `reports/cpu1-c-investigated.md`):
+- [x] (D-184) **`cpu1-C` investigated** (2026-12-24, D-170; `reports/cpu1-c-investigated.md`):
   no clear winner before one more run. The two slower rows give no reason to drop
   it. But ten frames that prepare nothing read about 0.1 ms slower both times,
   perhaps from how the program is laid out in memory. Tonight: today's Spinext

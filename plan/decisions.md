@@ -2560,3 +2560,9 @@ the GPU, since the real sizes then replace their upper bounds, and only where th
 make room; after it the answer is an error with nothing changed. All of per-tile's kernels
 are compiled when the renderer is made, until the start is measured in a new process.
 Later, if needed: OQ-114, OQ-115.
+
+## D-184 — The curve count saving stays; failure recovery's small CPU cost is accepted (2026-12-25)
+
+Josh acknowledged `cpu1-C` after its investigation (D-170): kept. Recovery from GPU
+failures makes the CPU's work for early batches up to 0.1 ms longer on Paris frames that
+prepare new shapes: accepted, and tracked down after per-tile lands if it is still there.

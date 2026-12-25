@@ -180,3 +180,4 @@ Goal: make "near-optimal" quantitative.
 - [ ] One pass over designs, SPEC, code and reports that fills the
   [glossary](glossary.md) and aligns the wording (Josh, 2026-12-25; no date).
 - [ ] After per-tile lands: GPU steps side by side again (D-181, OQ-110).
+- [ ] After per-tile lands: where failure recovery's 0.1 ms of CPU time goes (D-184).
