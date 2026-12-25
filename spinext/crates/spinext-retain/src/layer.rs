@@ -171,6 +171,13 @@ impl Flats<'_> {
     /// under an old id draws the old outline, with no error: it needs a new
     /// id, or every flat taken. Turning the setting off and on frees the
     /// shared flats only. Panics in a frame without [`Layer::begin_frame`].
+    // Inline, since it is not generic: otherwise it is compiled in this
+    // crate alone, and every placed miss of a caller elsewhere (each path
+    // of a zoom) pays for one more call, which saves and restores the
+    // registers the flattening of a path not held needs. The generic
+    // requests below are compiled in the caller's crate, where the
+    // compiler can already inline them.
+    #[inline]
     pub fn request_path(
         &mut self,
         path: u64,
