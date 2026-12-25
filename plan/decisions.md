@@ -2498,3 +2498,9 @@ Josh approved steps s1 to s3 with the picks of D-172 and D-175, and the one line
 that changes in `crates/render/src/spinext_tests.rs`. They start once the new
 coverage rule and then the gradients have merged. Not covered: Spinext putting its
 own picture in the window (a design of its own, next), the limits against Vello.
+
+## D-177 — Chunks stay at 64 KB, looked at again when it can be timed (2026-12-24)
+
+After the counts for 4 KB to 1 MB (`spinext/reports/chunk-sizes.md`) Josh keeps
+design/037's 64 KB. The size is compared again, 16 KB against 64 KB on Paris's pans
+first, once per-tile draws whole frames on the GPU (OQ-106).

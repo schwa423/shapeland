@@ -1261,6 +1261,9 @@ section.
   (perhaps for imported pictures too). To settle: what counts as idle, what the
   extra GPU work costs a phone's battery, and whether to copy the blocks or make
   the shapes again.
+  The size of a chunk belongs here too (D-177): 16 KB would halve what Paris's
+  pan at 2048 wastes (49 to 25 MB), at four times the chunks. To be timed on the
+  GPU once design/034's step t3 draws whole frames.
 - **OQ-107 — Coverage memory by need (per-tile).** design/037's part B
   (draft): stock what recent frames used; on a miss drop the frame, redo it
   with the exact need, and name the client (Josh, OQ-83). Built only if a
