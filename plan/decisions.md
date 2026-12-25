@@ -2392,3 +2392,26 @@ is dropped with S, as the design says.
 - The branch `spinext-stream` stays as a record. If per-tile rendering
   changes how the frame divides between CPU and GPU, M's saving may be asked
   for again on its own.
+
+## D-168 — The approved-exceptions test follows the approved list (2026-12-24)
+
+Josh approved the edit of the literal list in
+`spinext-testkit/tests/compare.rs` on branch `spinext-rule`: `M-A-trimmed.svg`
+joins (D-162), `M-C.svg` and `invalid-transform.svg` leave, since the new
+coverage rule no longer needs them; 52 names become 51. The merge of that
+branch still waits for his word on the final list and the rule's text.
+
+## D-169 — Our stroke corners beside curves stay, with no fallback (2026-12-24)
+
+Josh chose to keep design/036's second step everywhere, as an exception to its
+own stop ("if any corpus, Tiger or random outline loses covered area beyond the
+stroker's tolerance, s2 is dropped").
+
+- Counted: no path of the corpus (2,566) or the Tiger (52) loses area that
+  kurbo's outline has; one Tiger path gains. Losses are known only in built
+  cases, about 1 in 1,000 random paths full of curves tighter than half the
+  width.
+- A fallback to kurbo at tight curves would have given up 80 of the Tiger's
+  155 mended corners, and kurbo leaves holes of its own there.
+- The limit is written down in the code and in design/036's text on tight
+  curves. Our own stroker (OQ-105) has to do such curves right.

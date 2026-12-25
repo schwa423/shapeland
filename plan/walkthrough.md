@@ -482,14 +482,14 @@ item when he has gone over it. He may undo any of them.
   and `gpu_gap` of `crossing-out` (1.32, 27.6, very unsteady). It was kept
   because no whole frame was slower, a reason given after the result. Josh
   decides: keep as his exception, or take it out.
-- [ ] **design/036's stop for its second step was met** (2026-12-24): modelled
+- [x] **design/036's stop for its second step was met** (settled: D-169) (2026-12-24): modelled
   paths lost area. Asked: keep it, a path that holds a curve tighter than half
   the width being left as kurbo makes it; or drop it.
 - [ ] **GPU failure recovery costs a little CPU time** (2026-12-24, `gf-1`): up
   to 0.1 ms on Paris frames of 20 to 75 ms, in the work for early batches. No
   whole frame is confirmed slower, so it passes design/030's rule and goes into
   tonight's combined check. Not looked into.
-- [ ] **Stroke corners beside curves: the count is in** (2026-12-24). On the
+- [x] **Stroke corners beside curves: the count is in** (settled: D-169) (2026-12-24). On the
   corpus (2,566 stroked paths) and the Tiger (52), ours loses area to kurbo on
   no path; kurbo loses to ours on one Tiger path. Losses exist only in built
   cases, about 1 in 1,000 random paths full of very tight curves. Falling back
