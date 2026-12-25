@@ -179,3 +179,4 @@ Goal: make "near-optimal" quantitative.
   sweet, later).
 - [ ] One pass over designs, SPEC, code and reports that fills the
   [glossary](glossary.md) and aligns the wording (Josh, 2026-12-25; no date).
+- [ ] After per-tile lands: GPU steps side by side again (D-181, OQ-110).

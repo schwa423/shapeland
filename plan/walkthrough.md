@@ -143,7 +143,7 @@ item when he has gone over it. He may undo any of them.
       run on the CPU. Also: a position's fraction is kept to 1/256 pixel; a
       blur under 0.3 pixel counts as 0.3; only rounded rectangles cast them
       so far.
-- [ ] **Steps side by side on the GPU are dropped** (2026-12-23;
+- [x] (stays dropped; again after per-tile lands, D-181) **Steps side by side on the GPU are dropped** (2026-12-23;
       `spinext/reports/dispatch-cost.md`): the test saved 99.5
       microseconds a round where the line, set before, was 100. A real
       saving of about 8% on that test, just under the line. He may still

@@ -2534,3 +2534,12 @@ lines, 750 of tests and a check command); it stays in the history at 07cfa8d7. T
 replaces D-129's second point. Kept: images on the GPU, though the timing their step asked
 for came late; the demo's title and size tests; no trace slice for the parts of one very
 large fill in `simd` (its count only).
+
+## D-181 — GPU steps side by side stay dropped; kurbo's error split is tried with the corner fix (2026-12-25)
+
+Steps side by side saved 99.5 us a round where 100 was the bar, an estimated 2 to 4% of
+Paris's zoom frames: dropped, to be thought of again once per-tile lands, together with
+OQ-110. Another split of the allowed error between kurbo's curve fitting and our
+flattening (20 to 43% less stroke time on Tiger, 9 to 14% more edges, slightly other
+pixels; `spinext/reports/stroke-probe.md`) is built with design/036's step s3, whose
+reference images are remade anyway, and kept only if whole frames get faster.
