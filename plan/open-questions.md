@@ -1268,3 +1268,7 @@ section.
   (draft): stock what recent frames used; on a miss drop the frame, redo it
   with the exact need, and name the client (Josh, OQ-83). Built only if a
   memory row asks for it.
+- **OQ-108** The GPU step that moves and turns outlines (`flat.metal`, design/017) uses
+  64-bit integers and 256 threads a group; design/034 keeps both out of per-tile's kernels
+  for phones. Per-tile's step t5 uses it as it is. A Vulkan or Android port needs its own
+  form: decide with design/026.

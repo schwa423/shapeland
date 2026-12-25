@@ -52,3 +52,19 @@ Rules: `o1.md` "Rules"; "Kernel safety" of `g3.md`; `pt0k.md`'s last section. No
 `wip t5-t: ...` on this branch, by path. Hand back: files, cases, what the designs leave
 unclear (with the reading you took), the commands to run, and which cases are likeliest to
 find a fault.
+
+## After the review of the code (for the tests' author, second round)
+
+1. `gpu_per_tile_setting.rs`: `placed_shapes_are_refused` goes, with its `match` row,
+   `placed()` and what only it uses: t5 ends what it states, and the new suite holds the
+   working case.
+2. A fresh renderer whose only upload has no segment: placed, drawn, released.
+3. The limit of 4,096 records in a slot for placed shapes, at it and one past, by outlines
+   of more than 4,096 segments in all, so that the CPU counts them; the same with the
+   crowded slot outside the trim (not refused); the same after a compaction in that call.
+4. After a compaction the old arena's command buffer has been committed (`queued_fills()`
+   counts only the new call's).
+5. A shape too large by its record count P when whole, and small when trimmed: as the code
+   and its docs then say (the builder chooses between code and docs).
+6. The renderer's shared transform outputs: a small placed chain, a large one that makes the
+   buffer grow, a small one, all held back, then `check_rasters`.
