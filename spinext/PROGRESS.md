@@ -1474,3 +1474,4 @@ them are in the log below (search for "S2").
 - 2026-12-25 08:23 PST: D-180: the tracer's paired clock reading is being taken out (`spinext-unclk`); images stay in; four small test edits kept.
 - 2026-12-25 08:27 PST: D-181 (steps side by side stay dropped; kurbo's error split tried with s3). `spinext-pt6` af2063f0: the GPU case for a call stocked once, fails under its mutation.
 - 2026-12-25 08:28 PST: `spinext-unclk`: the paired clock reading is out (1,522 lines out, 70 in); its GPU trace tests are running. It merges with the next full check.
+- 2026-12-25 08:31 PST: `spinext-unclk` passes the tracer's GPU tests. OQ-113: Josh's idea of a pool that gets memory by the page; the driver here supports it.

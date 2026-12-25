@@ -1292,3 +1292,12 @@ section.
   its own (design/039). Until then a late frame is not noticed.
 - **OQ-112** Should Spinext's CPU renderers use design/039's copy as well, in place of
   wgpu's upload (design/039)?
+- **OQ-113** Per-tile's coverage pool as one large address range whose pages get memory
+  only when needed, in place of copying into a larger buffer (Josh, 2026-12-25). Metal has
+  it: a placement sparse buffer (`newBufferWithLength:options:placementSparsePageSize:`,
+  macOS 26), pages of 16, 64 or 256 KB, so a page can be a chunk; this Mac says it supports
+  it (`supportsPlacementSparse`, macOS 26.4) and made one of 1 GiB with 0 bytes behind it.
+  The shader stays the one-buffer form. Not known: the time to map and unmap, how a mapping
+  made on Metal 4's queue is ordered against our queue, whether an ordinary command buffer
+  may use such a buffer, and which phones have Vulkan's counterpart. A probe, after the
+  joined per-tile build is tested.
