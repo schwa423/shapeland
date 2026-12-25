@@ -191,7 +191,8 @@ const M: i32 = 1 << 20;
 /// pixel's corner, off it, and near two corners of R7's range, and each
 /// also from its other end. And in all directions and from both ends too,
 /// segments on both sides of the slope w = 1088·h up to which the kernels
-/// count a band piece in closed form, and of the product |dx|·|dy| = 2^31.
+/// count a band piece in closed form, and of the product |dx|·|dy| = 2^31;
+/// and ties of that count.
 pub fn limit_segments() -> Vec<(Segment, bool)> {
     let mut out = Vec::new();
     for (dx, dy, narrow) in [
@@ -228,6 +229,26 @@ pub fn limit_segments() -> Vec<(Segment, bool)> {
             }
         }
     }
+    // One band piece each of whose ends lies δ from the column line inside
+    // it, with h·δ² = w exactly. The first and the last column's quotient
+    // h·δ² / w is then 1, the least that is not 0, so both pairs are counted:
+    // the closed count's test at either end must be a strict one.
+    for (x, w, h) in [(16, 256, 1), (14, 324, 1), (26, 108, 3)] {
+        for (y0, y1) in [(0, h), (h, 0)] {
+            out.push((seg(x, y0, x + w, y1), true));
+            out.push((seg(x + w, y0, x, y1), true));
+        }
+    }
+    // The same tie in the first of a segment's two band pieces, from x = 30
+    // to 34 with h = 1, where δ = 2 and h·δ² = w = 4: its one cell run emits
+    // 4 pairs, and 3 are counted if the last column's test, h·δ² < w, takes
+    // equality too.
+    out.push((seg(30, 1, 83, -12), true));
+    // The least d past the kernels' NARROW_SQUARE, 11,585: column 362's far
+    // line, x = 11,616, is 11,586 from the left end of a band piece with
+    // h = 32, so that h·d² passes 2^32 by 565,376 and an area of the cell run
+    // from cell 360 is wrong if that constant is one more.
+    out.push((seg(30, 0, 12_030, 32), false));
     out
 }
 
