@@ -533,3 +533,6 @@ item when he has gone over it. He may undo any of them.
 - [x] **design/038, Spinext behind Shapeland's renderer interface** (approved, D-176) (2026-12-24,
   draft, reviewed and revised): eight picks, approval for steps s1 to s3 only. s1
   shows the harness's moving shapes drawn by Spinext, on the CPU and the GPU.
+- [ ] **Shapeland on Spinext, small rulings for step s1** (2026-12-24): a shape past
+  the limits is refused by name until s2 cuts it; a colour outside 0 to 1 is held to
+  that range; the two old calls still panic at a lost GPU, the new one returns it.
