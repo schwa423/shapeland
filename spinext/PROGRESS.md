@@ -1380,3 +1380,4 @@ them are in the log below (search for "S2").
 - 2026-12-24 19:38 PST: the display-link test (paced4) is built and its tests pass; it waits until Josh is done with the Mac.
 - 2026-12-24 19:39 PST: **Curve splitting, state of the art: done** (`research/spinext-curve-splitting-findings.md`). The best published method (parabola measure) comes within 9% of the fewest lines but goes over its tolerance on about 1 in 10 random cubics; two methods with a proved bound are proposed instead and are counted next on drawings (fl2). For fills nothing changes.
 - 2026-12-24 19:40 PST: design/037 drafted (per-tile's coverage memory in chunks, Josh's idea); a reviewer reads it before Josh does.
+- 2026-12-24 19:54 PST: design/037 revised after its review (6 must fix, all taken); a model of its bookkeeping passes 300 random histories. Ready for Josh: four questions. Pushes of notes are bundled from now on: the online checks have a long queue.
