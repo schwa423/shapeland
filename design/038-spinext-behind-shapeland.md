@@ -2,7 +2,7 @@
 Status: Draft
 Answers: OQ-24 (the scene mapping, and the picture's first way to the
 screen). Bears on OQ-36, OQ-53, OQ-102, D-37 items 3 and 4. Picks 1
-and 2 are answered (D-172); 3 to 8 are open.
+and 2 are answered (D-172), 3 and 4 too (D-175); 5 to 8 are open.
 
 Marks: [R] read, in the code or document named; [M] measured, report
 under `spinext/reports/`; [I] inferred here; [N] not known. Times: one Apple M1 Max, frames back to back,
@@ -24,8 +24,8 @@ picture in the window is the next step, with a design of its own.**
 | 1 (answered) | Where it stands | a new crate, `crates/render-spinext`, on one new trait in `crates/render`, `PixelRenderer` | today's trait cannot be implemented elsewhere [R]; a renderer that writes bytes needs no wgpu type; Forma is one | one trait to keep |
 | 2 (answered) | Way to the screen | bytes, uploaded by today's engine, for all three forms; `metal` by a copy back first | no new GPU code, no `unsafe`; runs wherever wgpu does, Android included | a copy back and an upload a frame; measured in s3 |
 | 2b | Presenting alone | the next step after s3, by a design of its own | D-172; s3 times the copies so that its gain is known | section 8 |
-| 3 | What the interface must say | names for shapes; a lost GPU and a refusal as errors of one call; the rest as today | section 3 | the list is sent whole each frame |
-| 4 | Identity | an owner above the renderers issues names, in a crate without graphics; each renderer is told to put and to drop a path | two renderers then draw one scene; the scene graph can hold a name | callers state a shape once and move it by transform |
+| 3 (answered) | What the interface must say | names for shapes; a lost GPU and a refusal as errors of one call; the rest as today | section 3 | the list is sent whole each frame |
+| 4 (answered) | Identity | an owner above the renderers issues names, in a crate without graphics; each renderer is told to put and to drop a path | two renderers then draw one scene; the scene graph can hold a name | callers state a shape once and move it by transform |
 | 5 | Choice and comparison | an environment variable at start; a second renderer may draw the same scenes off screen | one window, one present | the limits against Vello are the owner's, from a histogram |
 | 6 | Shapes past the limits | cut to the surface in the new crate | a scene is never dropped for one shape's size | Spinext's clipper moves to a crate both use |
 | 7 | May wait | images and gradients on Spinext, effects, sweep, two windows, strokes | none is in the harness's demo | |
@@ -69,7 +69,7 @@ frames; a route that fits Forma unmodified and a Vulkan port (floor
 | Option | Cost |
 |---|---|
 | (a) A module of `crates/render`, beside Vello | one crate builds both renderers on every host; `metal` later lifts `forbid(unsafe_code)` there |
-| (b) A new crate on one new trait (pick) | the trait; a public constructor on `Engine` |
+| (b) A new crate on one new trait (answered) | the trait; a public constructor on `Engine` |
 | (c) Three crates: interface, Vello, Spinext | (b), and Vello's tests move; nothing reaches the screen sooner |
 
 `PixelRenderer`, in `crates/render`, names no graphics type:
@@ -92,7 +92,7 @@ target's order differs. The portable crates gain no dependency.
 
 | Way | Copies a frame | Waits | Needs |
 |---|---|---|---|
-| A. Bytes, uploaded (pick) | the upload, 4.1 MB at most, 9.8 MB at scale 2 [I]; the engine's copy out [R]; `metal`'s copy back | `metal`: one | nothing new |
+| A. Bytes, uploaded (answered) | the upload, 4.1 MB at most, 9.8 MB at scale 2 [I]; the engine's copy out [R]; `metal`'s copy back | `metal`: one | nothing new |
 | B. A Metal texture wrapped as a wgpu texture (`texture_from_raw`, `unsafe` [R, wgpu-hal 29.0.4]) | buffer to texture, at least 12 µs, 38 at 2048 × 2048 [M, `image-probe.md`]; the copy out | one a frame, two queues being unordered: about 200 µs warm, 740 after 20 ms idle [M, `research/spinext-metal-cost-audit.md`] | Spinext on wgpu's device (no such constructor [R]); wgpu's inner API |
 | C. `metal` presents alone, as Spinext's demo [R, `window/present.rs`] | one whole-surface pass, in no report [N] | the same one | section 8 |
 
@@ -100,7 +100,7 @@ On Vulkan and Android, A runs through wgpu as it stands [I]. C there
 needs its own swapchain, pre-rotation and a lost surface [I; design/026
 leaves presentation out [R]].
 
-### 3. What the interface must say
+### 3. What the interface must say (answered, D-175)
 
 | Matter | Today [R] | Options | Pick |
 |---|---|---|---|
@@ -114,7 +114,7 @@ leaves presentation out [R]].
 
 `run_frame` and `run_scene` stay as they are.
 
-### 4. Identity
+### 4. Identity (answered, D-175)
 
 A new crate without graphics, `crates/paths`: `Path` (lines, quadratics,
 cubics), `FillRule`, `PathId`, and `Paths`, which issues names and never
@@ -126,7 +126,7 @@ curves and draws them every frame.
 
 | Who names | Whole-pixel pan | Zoom, fractional pan | Typing, a path a glyph |
 |---|---|---|---|
-| (a) An owner above (pick) | every raster found: Tiger 0.82 ms, Paris 4.4 [M, `gpu-transform-g7.md`] | every raster new: 2.7 and 66.7 ms [M, same, first preparation] | 0.49 to 0.52 ms [M, `sort-passes.md`] |
+| (a) An owner above (answered) | every raster found: Tiger 0.82 ms, Paris 4.4 [M, `gpu-transform-g7.md`] | every raster new: 2.7 and 66.7 ms [M, same, first preparation] | 0.49 to 0.52 ms [M, `sort-passes.md`] |
 | (b) Each engine, as images | the same; two renderers need a translation, and a portable scene graph cannot hold a name from a crate with wgpu | | |
 | (c) The renderer, by hashing geometry | (a) and a hash of every point a frame [N] | | |
 
