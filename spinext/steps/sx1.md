@@ -17,3 +17,9 @@ Rulings on what the design leaves open:
 - **Rows** of the renderer's bytes are tightly packed.
 - `cpu` is not a choice of `SHAPELAND_RENDERER`: it is the witness, for tests.
 - `metal`'s recovery (design/030) is on `spinext` and arrives with the merge.
+
+Written ahead (2026-12-25): the design starts s1 after the coverage rule and the
+gradients have merged. The code is written now on the side branch `spinext-sx1`, which
+stands on the gradients' branch, and is joined with both before anything of it merges.
+Until the timing run ends, writing only: no cargo, rustc, xcrun, GPU or window.
+`Cargo.lock` is edited by hand for the two workspace members, or left for the first build.
