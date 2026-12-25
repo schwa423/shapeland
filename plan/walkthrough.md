@@ -536,3 +536,7 @@ item when he has gone over it. He may undo any of them.
 - [ ] **Shapeland on Spinext, small rulings for step s1** (2026-12-24): a shape past
   the limits is refused by name until s2 cuts it; a colour outside 0 to 1 is held to
   that range; the two old calls still panic at a lost GPU, the new one returns it.
+- [ ] **How the old GPU tests run on per-tile** (2026-12-24, design/034 left it
+  open): 66 calls make a renderer without saying which path, so a build option,
+  off by default, makes per-tile the default for one stage of the full check. No
+  app is changed by a stray environment variable.
