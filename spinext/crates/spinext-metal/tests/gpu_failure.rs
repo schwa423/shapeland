@@ -275,7 +275,7 @@ cases! {
     /// it reports them.
     ///
     /// Mutations: a drop that panics at the failed poll or wait, or reads
-    /// the words after it.
+    /// the words after it; one that does not wait for a chunked fill.
     drops_with_overflow_words_unread;
     /// The same words unread at a recovery: neither a drop nor a later
     /// flush reads or waits for them, though their lost value is then at
@@ -3018,6 +3018,20 @@ mod cases {
     }
 
     fn drops_with_overflow_words_unread() {
+        // Behind a long frame: the drop waits, once, for the chunked
+        // fill's value, and reports. (For a chain it would not wait.)
+        repeated("a chunked fill running at the drop", |what| {
+            let mut w = World::new(what, fresh(Stages::All));
+            w.long().expect("nothing fails");
+            overflow_prepared(&mut w.r, KINDS[1], false);
+            let World { r, .. } = w;
+            let start = tally();
+            let text = panic_text(what, move || drop(r));
+            assert!(text.contains(PIECE_OVERFLOW_TEXT), "{what}: {text:?}");
+            // No wait: its poll found the fill complete already.
+            tally().since(start).waits == 1
+        });
+
         for kind in KINDS {
             let control = overflowed_prepared(kind, false);
             assert_reported(&format!("{kind}, the control"), control, tv(1));
