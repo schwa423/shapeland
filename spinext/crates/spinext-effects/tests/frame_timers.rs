@@ -153,6 +153,8 @@ fn take(timers: &mut FrameTimers<Hand>, waiting: &mut VecDeque<Frame>) {
 /// command buffer kept after its time was told.
 #[test]
 fn every_frame_gets_its_own_times_however_late() {
+    // The most frames that waited together, for each seed.
+    let mut queues = Vec::new();
     for seed in 1..=20 {
         let mut rng = Rng::new(seed);
         let mut timers = FrameTimers::default();
@@ -221,8 +223,14 @@ fn every_frame_gets_its_own_times_however_late() {
             take(&mut timers, &mut waiting);
         }
         assert_eq!(timers.take(), Ok(Vec::new()), "seed {seed}: all is told");
-        assert!(longest > 3, "seed {seed}: at most {longest} frames waited");
+        queues.push(longest);
     }
+    // Of the mix and not of the timers. With hardly a frame behind another
+    // the model would agree with timers that let one overtake, that lose the
+    // frames behind a failed one, or that give a time to the wrong frame. A
+    // single seed may be short of frames, so all are looked at together.
+    let long = queues.iter().filter(|longest| **longest > 3).count();
+    assert!(2 * long >= queues.len(), "few frames waited: {queues:?}");
 }
 
 /// A frame of which only the last part runs is not told of, however many
