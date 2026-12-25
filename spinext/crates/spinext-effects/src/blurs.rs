@@ -44,6 +44,9 @@ use crate::{BlurJob, CopyJob, MOST_REACH, Passes};
 ///
 /// Its place is in pixels of what it is drawn into: of the surface, or from
 /// the origin of the blur it is inside, whether or not that one falls back.
+///
+/// A shape in it whose offset is past the renderer's limit, in the image or on
+/// the surface it is drawn into, is left out: no pixel of it can be reached.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlurNode {
     /// The node, once a frame.
@@ -79,7 +82,9 @@ pub struct BlurNode {
 /// origin.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Content {
-    /// A raster with its colour. Its group is 0.
+    /// A raster with its colour. Its group is 0. One whose offset is past the
+    /// renderer's limit where it is drawn is left out: no pixel of it can be
+    /// reached.
     Instance(Instance),
     /// Another blur.
     Blur(BlurNode),
