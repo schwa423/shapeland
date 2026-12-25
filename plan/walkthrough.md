@@ -585,3 +585,8 @@ item when he has gone over it. He may undo any of them.
   2026-12-25): five questions with picks (no full switch of queues; copying stays as the
   fallback; one probe row that times the new queue; OQ-110 on the old queue; a table of
   what each step reads and writes). Wait until after per-tile's comparison.
+- [ ] **The side-scroller's memory under per-tile passes our limit** (computed, 2026-12-25,
+  `spinext-pt9` `per_tile_row_capacity.rs`): 1.41 times today's at 3840 x 2160 (1.48 with
+  two frames in flight), 1.19 and 1.26 at 1920 x 1080; the limit is 1.25. A 53 MB pool
+  against 36 MB, of which 16 MB is really used: the rest is room for upper bounds
+  (OQ-115). To be weighed at the comparison before per-tile becomes the default.
