@@ -8,45 +8,44 @@ study"), D-140, D-84, design/014, design/030.
 
 ## Summary
 
-**Today's plan gives each chain a range of the pool sized by a bound made before the
-GPU has placed the outline, up to 8 times what is used. Proposed: coverage lives in
-chunks of 64 KB in up to 8 buffers; the GPU places each chain's coverage at one
-running counter; the CPU keeps enough free chunks listed ahead of it. Part A stocks
-them by the bound, so no frame can run short. On the eight measured rows it needs
-less memory than today when each frame is waited for, and no more with two frames
-in flight. Part B, stocking by need with a redo on a miss, is described and not
-proposed.**
+**Today's plan gives each chain a range of the pool sized by a bound, up to 8 times
+what is used. Proposed: coverage lives in chunks of 64 KB in up to 8 buffers; the
+GPU places each chain's coverage at one running counter; the CPU keeps enough free
+chunks listed ahead of it. Part A stocks them by the bound, so no frame can run
+short. On the eight measured rows it needs less memory than today with each frame
+waited for, and no more with two in flight. Part B, stock by need with a redo on
+a miss, is described and not proposed.**
 
 - **Gained, for coverage:** no compaction; no copy for the first eight growths, then
-  one page at most; no second pool beside the first (up to 973 MB today); OQ-56's
-  binding limit met.
+  one page at most; no second pool beside the first (up to 973 MB today); OQ-56 met.
 - **Prices:** the blend chooses among buffers for each block it reads (measured in
   t3). The pool ends at 1 GiB; today's model allows 4. **Shapes of mixed age: at
-  worst one kept block holds 64 KB, and an hour of such typing fills the pool; the
-  repair, making the emptiest chunks' shapes again, is built when a row asks.**
+  worst one kept block holds 64 KB, and an hour of such typing fills the pool;
+  after Paris's pans 39 to 49 MB stay dead (Q5). The repair, making the emptiest
+  chunks' shapes again, is built when a row asks.**
 - **Not ended:** Tiger at 2048 x 2048 crossing a detail level needs 1.30 of the
   sort-based pool (89 MB against 68), 1.52 with two frames in flight. Agreed is
   1.25; D-140 allowed 1.71.
 
 | Question for the owner | Pick |
 |---|---|
-| Q1. Several buffers from the start | yes; one buffer if t3's figure fails |
-| Q2. Chunk size | 64 KB |
+| Q1. Several buffers (answered) | yes; one buffer if t3's figure fails |
+| Q2. Chunk size (answered) | 64 KB |
 | Q3. Stock (answered) | by the bound, plus a spare set at creation; by need refused until part B |
 | Q4. When | before t2, as a follow-up to the CPU model |
+| Q5. What a chunk waits for | every shape in it, by 4 bytes a shape read back |
 
 ## Terms
 
 - **Slot word**: 4 bytes for a 16 x 16 pixel tile of a shape: empty, solid, or the
   place of a **block** (256 coverage bytes). **Chain**: the fixed dispatches that
-  turn a batch of shapes into slot words and blocks. **Holding**: what a batch's
-  rasters keep of the pool. **Bound**, **use**: the CPU's limit on a chain's
-  blocks; those written.
+  turn a batch of shapes into slot words and blocks. **Bound**, **use**: the
+  CPU's limit on a chain's blocks; those written.
 - **Chunk**: 256 blocks in a row. **Page**: one buffer of chunks. **Stock**: free
   chunks listed ahead of the counter. **Read**: the CPU taking a completed chain's
   totals at a poll, never a wait.
 - Marks: [M] replayed from logged requests (the study); [R] read in source; [C]
-  computed; [I] inferred. Nothing here has been timed.
+  computed; [I] inferred. Nothing is timed.
 
 ## Context
 
@@ -56,8 +55,8 @@ holes, compaction and copy at growth. t2 waits for the rule's merge.
 
 ## Goals / Non-goals
 
-Goals: part A, ready to build, and the figures that judge it. Non-goals: a
-tighter bound; fewer bytes (OQ-84); building part B.
+Goal: part A, ready to build. Non-goals: a tighter bound; fewer bytes (OQ-84);
+building part B.
 
 ## Design
 
@@ -76,8 +75,7 @@ pages       [ 0 ][ 1 ] ... at most 8, each at most 128 MiB;  words: a buffer apa
    `layout.rs` carries both]. No block index is assumed contiguous or ascending.
 2. **Slot words stay ranges.** Their number is exact before a chain is encoded, so
    the CPU hands them out in whole-raster runs, in a buffer of their own, which
-   grows by a quarter or is compacted by today's copy (`rebase` stays). They are
-   0.2 to 12 MB of the rows.
+   grows by a quarter or is compacted by today's copy (`rebase` stays).
 3. **The claim.** One 32-bit word, `next`, counts blocks. `args`, which reads only
    the totals [R], moves before `slots` and makes the claim: no dispatch is added
    (D-84). One invocation adds min(need, bound) to `next` (the need is the low 20
@@ -103,26 +101,32 @@ pages       [ 0 ][ 1 ] ... at most 8, each at most 128 MiB;  words: a buffer apa
    stated in them and they outlive a change of chunk size. The default, 0, covers the bound: no frame runs short. More means fewer growths
    in mid-scene, for that much memory; a phone sets 0. The setting's other side,
    stock by need, is refused at creation until part B exists.
-6. **When a chunk is free again.** A holding lists (first, count) for each chain
-   that made it, once read; a chunk counts the holdings with blocks in it. It
-   goes to the free list, once, when its count is 0 and `low` is past its last
-   block. No wait: the chain that reuses it is committed after every render that
-   could name the raster (design/014). A release before the read is settled at
-   the read.
+6. **When a chunk is free again (Q5).** Once, when no live shape has a block in
+   it and `low` is past its last block. No wait: the chain that reuses it is
+   committed after every render that could name the raster (design/014).
+   - **Read back** with a chain's totals: 4 bytes a shape, its rank at its first
+     slot, which the prefix sum already holds [R, `slots`: `ranks[f.slot_base]`];
+     that slot's thread stores it. No dispatch more. A shape's blocks are the run
+     from its rank to the next shape's.
+   - **The CPU** keeps each shape's run (8 bytes) and each chunk's live blocks:
+     added a chain at the read, subtracted a shape at its release, in one or two
+     chunks. Paris releases about 50,000 shapes in a zoom frame: about 1 ms, an
+     estimate [I], in frames of 26 to 64 ms.
+   - Item 5's invariant does not change. A shape released before its chain is
+     read is subtracted at the read. The same figures name the client that asks
+     too much (part B).
 7. **Growth, and the largest frame.** The first eight growths add pages, the
    larger of what is missing and a quarter of the pool; nothing is copied. With
    eight pages, the smallest page's buffer is replaced by a larger one under the
    same page number: a GPU copy, chunks at the same offsets, no word, id or ring
-   entry changed, the old buffer alive until the copy completes. **The largest pool is 1 GiB.** A chain whose bound does not
-   fit is refused before it is encoded: `PoolFull`, nothing changed, as today.
+   entry changed, the old buffer alive until the copy completes. **The largest
+   pool is 1 GiB.** A chain whose bound does not fit is refused before it is
+   encoded: `PoolFull`, as today.
 8. **Recovery.** `recover()` (design/030) empties ring, counts, free list and
    unread totals, and sets `next` to 0.
-9. **Mixed ages.** A chunk is held while one block in it lives. Worst case [C]: 20
-   short-lived blocks a frame and one 1-block shape kept from each chunk hold
-   176 MiB after ten minutes and the whole pool after an hour, for 4.3 MB in
-   use; then `PoolFull`. Typical cases are far below [I]. "Blocks held in chunks"
-   is counted from t1c on. The repair, later: where held passes twice the use and
-   16 MiB, the rasters of the emptiest chunks are made again (OQ-106).
+9. **Mixed ages.** One live block still holds its chunk: at worst an hour of
+   such typing fills the pool [C]. The repair, later: where blocks held pass
+   twice the use and 16 MiB, the emptiest chunks' rasters are made again (OQ-106).
 10. **Memory** [M]. Waited for: use(n−1) + bound(n), and both views' words. Two
     in flight: bound(n) + bound(n+1), the frame before being read and released by
     then; if it is not, its use is added (13 to 529 MB).
@@ -139,34 +143,29 @@ pages       [ 0 ][ 1 ] ... at most 8, each at most 128 MiB;  words: a buffer apa
     not known. The four prepared rows have no figure.
 11. **The CPU model** (branch `spinext-pt-model`) [R, counted]: `pool.rs` (228
     lines, 83 of tests) keeps ranges for words and gains chunks; 43 to 60 lines
-    in six other files; 209 lines of pool tests. About 500 lines rewritten of
-    4,000, and 150 for a queue that runs late [I].
+    in six other files; 209 lines of pool tests. The steps' table has the sum.
 12. **Counters.** Added: chunks stocked, blocks held in chunks, pages.
     `FrameParams.blocks` goes.
-13. **Tests that pin places** compare through the word: each slot's kind and the
-    256 bytes it names: the pool's move test, `assert_marks`, `slots_of`, the
-    growth, compaction and refusal tests, `replaced` in the panning test, the
-    chain test of bytes outside its range, two places in
-    `per_tile_model_equals_cpu.rs`. New: the counter started 1,000 blocks below
-    2^32; two frames in flight; a release before the read; a chunk shared by
-    chains released apart; I12; a chain past its limit writes nothing and reports
-    its need (by a hook); with a spare, the stock past `high` holds bound plus
-    spare after each chain while the pool can grow, and stock by need is refused.
+13. **Tests that pin places** (the study's list, with `slots_of`, the refusals
+    and `replaced`) compare through the word: each slot's kind and the 256 bytes
+    it names. New: the counter started 1,000 blocks below 2^32; two frames in
+    flight; a release before the read; a chunk shared by shapes released apart;
+    I12; a chain past its limit writes nothing and reports its need (by a hook);
+    the stock past `high` holds bound plus spare; stock by need is refused.
 
-A model of items 3 to 7 ran 300 random histories of 400 frames with no short
-chain and no block handed out twice; four other readings of the text each failed
-in all 300 [C].
+A model of items 3 to 7 ran 300 random histories of 400 frames, by chain and by
+shape, with no short chain, no block handed out twice and no chunk let go under
+a live shape; five other readings each failed in all 300 [C].
 
 ### Part B, not proposed
 
 Stock by need: the bound times the highest use-to-bound ratio read, times 1.25.
-Tiger 2048 crossing falls to 31 MB, or 85 with the views in the other order and
-one redo; 7 of 1,102 logged frames run short [M]. The owner's policy: drop the
-frame and redo it (the study, section 3). The blend is a direct dispatch [R,
-model `blend.rs`]; B would give it indirect arguments or a test of one word.
-**A holds ready, and nothing more:** `ERR_SHORT` apart from a wrong bound; a
-short chain writes no block and reports its whole need; a chain's inputs outlive
-the read of its totals.
+Tiger 2048 crossing falls to 31 MB, or 85 in the other order of views with one
+redo; 7 of 1,102 logged frames run short [M], and are dropped and redone (the
+study, section 3). The blend is a direct dispatch [R, model `blend.rs`]; B would
+give it indirect arguments or a test of one word. **A holds ready, and nothing
+more:** `ERR_SHORT` apart from a wrong bound; a short chain writes no block and
+reports its whole need; a chain's inputs outlive the read of its totals.
 
 ### What decides it
 
@@ -177,24 +176,24 @@ the read of its totals.
   with `BLOCK_BITS` 24: growth then copies the whole buffer, ids and words do not
   change, the rest of part A stands, and pages return at a port.
 - **The raster part.** t2 times a chain with and without the ring and the page
-  choice. Over 1.02, twice, goes to the owner.
+  choice: over 1.02, twice, goes to the owner.
 
 ## Steps: what changes in design/034's
 
-Another agent writes each step's tests first (D-19), t1c's included.
+Another agent writes each step's tests first (D-19).
 
 | Step | Loses | Gains | Lines [I] |
 |---|---|---|---|
-| t1c (new, on `spinext-pt-model`, before its merge) | block ranges and their moves | items 3 to 9, the spare; a late queue for tests | 650 |
-| t2 | base and end in a chain's parameters | `next`, the ring, `ERR_SHORT`, a totals word, the page chosen in `cover` (one a group); its timing | +80 |
+| t1c (new, on `spinext-pt-model`, before its merge) | block ranges and their moves | items 3 to 9, the spare, runs and live blocks a shape; a late queue for tests | 730 |
+| t2 | base and end in a chain's parameters | `next`, the ring, `ERR_SHORT`, a totals word, the page chosen in `cover` (one a group), a rank a shape; its timing | +95 |
 | t3 | | the page chosen in the blend; a hook to force pages; its timing | +60 |
-| t4 | growth by copy and compaction for blocks; "the replay gives the computed capacities" | free list, pages, a page enlarged, I12, the reset, the spare as an argument at creation; "the replayed capacity, page rule included" | −100 |
+| t4 | growth by copy and compaction for blocks; "the replay gives the computed capacities" | free list, pages, a page enlarged, I12, the reset, the spare as an argument at creation, release by shape; "the replayed capacity, page rule included" | −60 |
 | t5 | "all twelve rows within 0.02 of computed" | the eight placed rows not above the waited column by more than 0.02 | 0 |
-| t6 | | the page chosen in `resolve`; a split shape's holding of several chains | +30 |
-| t8 | | chunks shared by chains released apart; a paced row with two frames in flight | +120 |
+| t6 | | the page chosen in `resolve`; a split shape's runs, one a chain | +30 |
+| t8 | | chunks shared by shapes released apart; a paced row with two frames in flight | +160 |
 | t9, t10, c1 | the row "old and new pool together" | item 10's capacities: Tiger 2048 crossing up to 1.32 waited for, 1.54 paced | 0 |
 
-design/034's recovery row reads "its holdings, and its bound
+design/034's recovery row reads "its shapes' runs, and its bound
 leaves `high`".
 
 ## Portability notes
@@ -204,10 +203,9 @@ leaves `high`".
   a driver must give (OQ-56). The blend binds about 13 buffers, 16 with images
   [R]; eight pages make 20 and 23, against 4 a stage in Vulkan's core and 30 in
   its 2022 profile (design/026). Robust access is off in timing runs: the ring's
-  test is the kernel's own. The claim is one add a chain by one invocation, so
-  nothing contends; chain k+1 must see chain k's sum, which on Vulkan needs a
-  barrier. A switch over constant bindings always works; the number of pages
-  compiled in (1, 2, 4, 8) lets a one-page pool pay nothing [I].
+  test is the kernel's own. The claim is one add a chain, so nothing contends;
+  on Vulkan a barrier lets chain k+1 see chain k's sum. A switch over constant
+  bindings always works [I].
 - **Metal** gives buffer atomics the relaxed order only [R, `metal_atomic` in the
   system's runtime compiler].
 
@@ -220,33 +218,39 @@ give item 10's two columns.
 
 - **Ranges with the end returned; one counter in a range:** holes, waits in
   mid-frame, copies of up to 3.4 GB [M]. **Joining eight pages:** passes 128 MiB.
-  **A chunk a shape:** 3,263 MB lost on Paris [M].
+  **A chunk a shape:** 3,263 MB lost on Paris [M]. **A claim a group of 64 tiles,
+  or a tile:** 24,142 and 445,101 claims in Paris 2048's worst frame, against 8.
 
 ## Questions for the owner
 
-**Q1. Several buffers from the start.** (a) Yes; one buffer if t3's figure fails
-(pick): the first eight growths copy nothing. Price: the blend's choice, measured
-before anything rests on it, and a pool that ends at 1 GiB, beyond which a frame
-is refused. (b) One buffer on Metal, pages at a port: 4 GiB; growth copies up to
-1,449 MB over a scene's first frames, and the port finds the blend's cost late.
+**Q1. Several buffers: answered (a).** One buffer if t3's figure fails; the pool
+ends at 1 GiB.
 
-**Q2. Chunk size.** (a) 64 KB (pick). (b) 16 KB: a kept block holds a quarter as
-much; the ring is four times as long. (c) 256 KB: the reverse. Not measured.
+**Q2. Chunk size: answered (a), 64 KB.** Counted: under 0.2 MB wasted in 18 of 26
+rows; 16 KB would save 14 to 24 MB on Paris's pans for four times the ring.
 
 **Q3. Stock: answered.** By the bound, with the spare of item 5 a setting at
 creation; stock by need is that setting's refused side until part B.
 
-**Q4. When.** (a) Before t2 (pick): one step on the model; t2 to t4 are built
-once. (b) After the comparison: it judges ranges, and t2 to t4 are built twice.
+**Q4. When.** (a) Before t2 (pick): t2 to t4 are built once. (b) After the
+comparison: it judges ranges, and t2 to t4 are built twice.
+
+**Q5. What a chunk waits for.** Pans remake the shapes on the guard rectangle's
+edge and leave survivors in old chains [C, `spinext/reports/chunk-sizes.md`].
+(a) Every shape in it (pick): 39 to 49 MB dead after Paris's pans, about 1 on the
+Tiger; item 6's read-back and CPU time. (b) Every chain, with chains of their own
+for shapes cut to the guard rectangle: 50 to 89 MB and 3 to 5; nothing read back.
+(c) Every chain: 72 to 140 and 13 to 29 at any chunk size, as today's ranges.
+Zooms, not pans, set Paris 2048's largest pool (528 MB against 330 to 413): at
+stake is memory held afterwards, not the peak.
 
 ## What approval covers
 
 t1c; design/034's steps as amended; I12; D-140's exception read as 1.30 and 1.52,
-each with 0.02; the two stop figures; the 1 GiB limit. Not covered: part B; item
-9's repair; any kernel before the rule's merge.
+each with 0.02; the two stop figures; the 1 GiB limit; Q5's pick. Not covered:
+part B; item 9's repair.
 
 ## Open questions introduced
 
-- **OQ-106 — Chunks held by rasters of mixed age:** what typing and scrolling
-  really hold, and when item 9's repair is built.
+- **OQ-106 — Chunks held by rasters of mixed age:** when item 9's repair is built.
 - **OQ-107 — Stock by need (part B):** built only when a memory row asks.
