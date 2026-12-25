@@ -524,3 +524,9 @@ item when he has gone over it. He may undo any of them.
   middle colour; just before, the picture shows its last stop, so a disc squashed
   through zero flashes. Asked: paint the last stop instead, as Vello does. Amends
   the approved design's section 5 and two tests.
+- [ ] **Failure recovery and the new coverage rule joined** (2026-12-24, branch
+  `spinext-rule`): the rule added counts that the GPU reports late; a recovery did
+  not know them and the next frame would have crashed on old ones. Now it forgets
+  them, with two new tests. A mistake of ours that shows at the same moment as a
+  GPU failure is no longer reported. design/030's list of what a recovery forgets
+  is now shorter than the code's; its approved text is not edited.
