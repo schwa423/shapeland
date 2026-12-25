@@ -1406,3 +1406,4 @@ them are in the log below (search for "S2").
 - 2026-12-24 22:12 PST: tests for design/038's s1 written (`spinext-sx1`, 32, not compiled). Begun, writing only: draft design/039 (Spinext's own picture in the window), the gradients' report and package.
 - 2026-12-24 22:18 PST: tests for per-tile's first GPU step written (`spinext-pt2`, 41970c5d, not compiled); its builder begins, writing only until the timing ends.
 - 2026-12-24 22:20 PST: the gradients' report, final list and page for Josh are written (`spinext-paint-core`, 4bdf915b). Owed there: the rule first, six conflicts (one with care, `blurs.rs`), a test of mapped paints far off, a timing switch for the paints form, a full check.
+- 2026-12-24 22:21 PST: draft design/039 (Spinext's own picture in the window; drawing straight into the window's image as an option) written, under review. The window pass was measured all along: 73 µs of GPU at 1080p, display-paced.
