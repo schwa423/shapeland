@@ -2623,3 +2623,12 @@ reaches past the screen; Spinext's public documentation says so (`spinext/README
 - design/027 and 032 stay. The unjudged row is timed again under D-166's rule in a long
   quiet run; nothing waits for it. The README tells the layer above when a path is cheap to
   zoom.
+
+## D-191 — The full check: the sort's GPU suite when needed, the timing tests once (2026-12-25)
+
+Josh approved both (`spinext/reports/test-reference.md`), about 11 of 36 minutes:
+
+- `spinext-sort`'s GPU suite runs when the crate, the dependencies, the compiler or macOS has
+  changed since it last passed on this machine.
+- `spinext-timing`'s tests run once, with the features; the few that only the default build has
+  run there. Given up: seeing a fault that shows only without the features.
