@@ -43,6 +43,8 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-pt7` | Per-tile with images and effects (design/034 t7), on `spinext-pt5`; tests first | active | Merges with the later steps |
 | `spinext-pt8` | Per-tile with two frames on the GPU at once (design/034 t8), on `spinext-pt5`; tests first | active | Merges with the later steps |
 | `spinext-pt9` | Per-tile in the demo, the retention layer and the timing harness, markers, less work for pans past the guard (design/034 t9), on `spinext-pt7`; tests first | active | Merges with the later steps |
+| `spinext-tst` | The cards' picture check bounds each pixel; report on what `cpu` costs the GPU tests | active | Merges with the next full check |
+| `spinext-pt8t` | The test author's tree beside `spinext-pt8` | active | Merged into `spinext-pt8` as it goes |
 | `spinext-unclk` | Takes the paired clock reading out of the tracer (D-180) | active | Merges with the next full check |
 | `spinext-sx1` | Shapeland draws with Spinext, step s1 (design/038, D-176), from `spinext-paint-core`; tests first | done, waiting | Merges after the gradients |
 | `spinext-stroke` | Stroke outlines without overlaps at inner corners (design/036) | active | merges after the new coverage rule |

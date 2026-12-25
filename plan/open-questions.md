@@ -1324,6 +1324,10 @@ section.
   after it, then demand equality of all that follows. For the cards: compare the shadows'
   and the blur's images within a level, draw both renderers from the same images, and ask
   for equal frames.
+  Measured 2026-12-25: `cpu` takes 0 to 8% of the five longest GPU suites, so `simd` in its
+  place would save under 2% of the full check; the reference stays `cpu`
+  (`spinext/reports/test-reference.md`, branch `spinext-tst`). The cards' check now bounds
+  each pixel.
 - **OQ-118** Blurs and soft shadows beneath frosted glass are cut at the screen's edge, so
   the glass is slightly off where one of them crosses it. Later (Josh, 2026-12-25): render
   their images past the edge as well, by the glass's reach.
