@@ -1,9 +1,8 @@
-# Rule I: the final list as of step r3
+# Rule I: the final list as of step r4
 
 design/034 section 1's table with counts filled in, on branch
-`spinext-rule` with `cpu` and `simd` on rule I. `metal` moves in r4, on
-`spinext-rule-metal`: its files are marked "still to come". r4 adds the GPU
-tests, none of which ran here. Paths are under
+`spinext-rule`, with `cpu`, `simd` and, from `spinext-rule-metal`, `metal`
+on rule I. Paths are under
 `spinext/crates/` unless they start with `spinext/`. `files.md` is the list
 as expected before anything ran.
 
@@ -24,10 +23,10 @@ as expected before anything ran.
 | `goldens/images/` | stored pictures | 14 of 19 |
 | `spinext-testkit/corpus-exceptions.txt` | done (D-153, D-162). `M-C.svg` and `invalid-transform.svg` left; `M-A-trimmed.svg` entered | two out, one in |
 | testkit `src/fixtures/examples.rs` | example 9.2 | done. `conformance/accuracy.rs` and `clips.rs` **do not change**: the constant stays 129 |
-| Tests whose text pins pieces or the walk | done: `spinext-cpu/tests/counters.rs`, `spinext-cpu/src/{rasterize,lib,coverage}.rs`, `spinext-core/src/raster.rs`, `spinext-timing/src/workloads/flat_bounds.rs` (r2); `spinext-simd/src/raster.rs` (example 9.2's literals), `spinext-simd/src/kernels/vector_tests.rs` (the area limit, 2016 to 2047) (r3) | 8 of 21; the rest still to come (r4) |
+| Tests whose text pins pieces or the walk | done: `spinext-cpu/tests/counters.rs`, `spinext-cpu/src/{rasterize,lib,coverage}.rs`, `spinext-core/src/raster.rs`, `spinext-timing/src/workloads/flat_bounds.rs` (r2); `spinext-simd/src/raster.rs` (example 9.2's literals), `spinext-simd/src/kernels/vector_tests.rs` (the area limit, 2016 to 2047) (r3); `spinext-metal`'s (r4) | 8 before r4; r4's are by name below |
 | `spinext-timing/tests/demo_second_checked.rs` | done: 14 recorded frame hashes, all changed (below) | 1 file |
-| `spinext-metal/tests/image_sources/mod.rs` | hash of `rasterize.metal`'s source | still to come (r4) |
-| Comments in `spinext-metal/tests/gpu_early.rs`, `spinext-timing/tests/gpu_flush_overlap_rows.rs` | today's piece counts | still to come (r4) |
+| `spinext-metal/tests/image_sources/mod.rs` | hash of `rasterize.metal`'s source | done: one of the five hashes; the shared header keeps the old bias, which only `rasterize.metal` used |
+| Comments in `spinext-metal/tests/gpu_early.rs`, `spinext-timing/tests/gpu_flush_overlap_rows.rs` | piece counts | **do not change**: they are sums of piece bounds, and the bound is as before |
 
 ## Files outside the table
 
@@ -59,36 +58,26 @@ By name, the files the table gives as a group:
   `example_clipped-windows`, `fixture_alpha-extremes-0`, `fixture_depth-32`,
   `fixture_random-00`, `multiapp_glyph`.
 
-**Must change, and is in no list so far:** `spinext-testkit/tests/compare.rs`,
-`committed_exceptions_file_lists_the_approved_entries`. It holds the approved
-exceptions by name so that a change to them is noticed. **Not edited yet.**
-`shapes/path/M-A-trimmed.svg` goes in after `M-A-s.svg`, `M-C.svg` and
-`invalid-transform.svg` go out, and 52 entries become 51 (D-153, D-162).
+`spinext-testkit/tests/compare.rs`,
+`committed_exceptions_file_lists_the_approved_entries`, holds the approved
+exceptions by name so that a change to them is noticed; changed with them, 52
+entries to 51 (D-153, D-162, D-168).
 
-Still to come, expected with r4: `spinext-core/src/layout.rs`
-(`PIECE_AREA_BIAS`, 2016 to
-2047), `spinext-metal/tests/model_narrow_coverage.rs` (the area maximum in
-samples and comments) and `spinext-metal/tests/gpu_render.rs` (a comment).
+Changed by r4, by name: `spinext-core/src/layout.rs` (`PIECE_AREA_BIAS`,
+2016 to 2047), and in `spinext-metal/`:
 
-Changed so far on `spinext-rule-metal`, by name, still to come here (at
-`a66364d3`; r4 makes the list final): `spinext-core/src/layout.rs`,
-`spinext-metal/src/batch_hooks.rs`, `spinext-metal/src/flat.rs`,
-`spinext-metal/src/model.rs`, `spinext-metal/src/model/batch.rs`,
-`spinext-metal/src/model/rasterize.rs`,
-`spinext-metal/src/model/rasterize/walk_tests.rs`, `spinext-metal/src/msl.rs`,
-`spinext-metal/src/raster.rs`, `spinext-metal/src/rasterize.metal`,
-`spinext-metal/src/renderer.rs`, `spinext-metal/tests/gpu_narrow_walk.rs`,
-`spinext-metal/tests/gpu_rule_walk.rs`,
-`spinext-metal/tests/image_sources/mod.rs`,
-`spinext-metal/tests/model_anchor.rs`, `spinext-metal/tests/model_batch.rs`,
-`spinext-metal/tests/model_items.rs`,
-`spinext-metal/tests/model_narrow_coverage.rs`,
-`spinext-metal/tests/model_narrow_walk.rs`,
-`spinext-metal/tests/model_rule_walk.rs`,
-`spinext-metal/tests/narrow_walk/mod.rs`,
-`spinext-metal/tests/rule_cases/mod.rs`,
-`spinext-metal/tests/stage_check/mod.rs`,
-`spinext-metal/tests/stage_checks.rs`.
+- `src/`: `batch_hooks.rs`, `flat.rs`, `model.rs`, `model/batch.rs`,
+  `model/rasterize.rs`, `model/rasterize/walk_tests.rs` (new), `msl.rs`,
+  `raster.rs`, `rasterize.metal`, `renderer.rs`.
+- `tests/`: `gpu_narrow_walk.rs`, `gpu_rule_walk.rs` (new),
+  `image_sources/mod.rs`, `model_anchor.rs`, `model_batch.rs`,
+  `model_items.rs`, `model_narrow_coverage.rs`, `model_narrow_walk.rs`,
+  `model_rule_walk.rs` (new), `narrow_walk/mod.rs`, `rule_cases/mod.rs`
+  (new), `stage_check/mod.rs`, `stage_checks.rs`.
+
+Not changed: `spinext-metal/tests/gpu_render.rs`. Its comment on the case
+`rasterize` names, as a mutation that fails it, an emit that leaves out a
+piece of cover 0; rule I itself leaves out a pair of cover 0 and area 0.
 
 `spinext-timing/src/demo/clip.rs`, which `files.md` feared for, passes
 unchanged, as does its twin in `tests/demo_clip.rs`. The comment there that
@@ -139,33 +128,27 @@ to 4.1 levels at worst; the smallest margin below is 17.
 
 ## Failing tests
 
-Measured at the end of r3, release build. The tests of `core`, `testkit`,
-`cpu`, `simd`, `retain`, `effects` and `timing` ran, without the GPU: the
-`gpu_*` targets of `timing` and tests named `gpu_*` were left out, and
-`effects`' GPU tests skip themselves. Of `metal`'s tests only
-`whole_suite_passes_on_cpu` ran.
+None. Measured at the end of r4 in the release build, each GPU test in a
+process of its own; ignored tests were not run.
 
 | Crates | Pass | Fail |
 |---|---|---|
-| `spinext-core`, `spinext-testkit`, `spinext-cpu` | 623 (8 ignored) | 1 |
-| `spinext-simd` | 119 | 0 |
-| `spinext-retain` | 53 | 0 |
-| `spinext-effects` | 73 | 0 |
-| `spinext-timing` | 526 (one after its hashes were renewed, run alone) | 0 |
+| `spinext-metal`, with Metal | 504 | 0 |
+| `spinext-metal`, the tests of its CPU model and of the kernels' sources | 215 | 0 |
+| `spinext-effects`, with Metal | 23 | 0 |
+| `spinext-effects`, the rest | 45 | 0 |
+| `spinext-timing`, the library and the files with GPU cases | 350 | 0 |
+| `spinext-timing`, the other files | 231 | 0 |
+| `spinext-timing`, tests that exist only with `baselines` and `app-blocks` | 164 | 0 |
+| `core`, `testkit`, `cpu`, `simd`, `retain`, `trace` and the workspace's other crates | 978 | 0 |
 
-| Cause | Tests | Where |
-|---|---|---|
-| The approved exceptions are held by name | 1 | `spinext-testkit/tests/compare.rs`, above |
-| `metal`'s model is on the old rule: **still to come (r4)**, count from r2, not run again | 39 | `spinext-metal/tests/`: `model_batch`, `model_conformance` (9), `model_counts`, `model_equals_cpu`, `model_fill_bounds`, `model_goldens`, `model_narrow_walk`, `model_packed`, `model_solid`, `model_stages` |
+With debug assertions and overflow checks on (D-123): the 134 tests of the
+model, and 65 GPU tests of seven files (`gpu_rule_walk`, `gpu_narrow_walk`,
+`gpu_items`, `gpu_flat_bounds`, `gpu_early`, `gpu_staging`,
+`gpu_trace_sites`), all pass.
 
-- Gone since r2: the 3 tests that waited for `corpus-exceptions.txt`
-  (`spinext-cpu/tests/conformance.rs`, 2, and `spinext-metal`'s
-  `whole_suite_passes_on_cpu`), the 56 that waited for `simd`, and
-  `demo_second_checked`.
-- **The `metal` cause is read from the messages** (each compares the model
-  with `cpu` or with new data). r4 confirms it.
-- A test that passes today and must change with r4: example 9.2's pieces in
-  `spinext-metal/src/model/rasterize.rs`.
+The 39 tests r2 put down to `metal`'s model being on the old rule pass, so
+that cause was right.
 
 `demo_second_checked.rs`: the hashes are of `cpu`'s frames, and `simd`'s, at
 all threads and at one, are byte-equal to them. Counts, levels and bytes held do not change. The frames are the same
@@ -181,8 +164,8 @@ at levels kept 1 and 2.
 
 ## Still owed
 
-- r4: `metal`, its model, the area bias, the source hash, the GPU tests.
-- `spinext-testkit/tests/compare.rs`, on the coordinator's or the owner's word.
+- `metal`'s judged time against the replaced rule (stop above 1.03 of a
+  `frame_wall` row, twice).
 - `simd`'s judged time against the replaced rule (stop above 1.15).
 - The owner's word on this list before the merge. `M-A-trimmed.svg` has it
   (D-162).
