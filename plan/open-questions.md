@@ -1080,6 +1080,13 @@ section.
   a level change, blocks reserved are 7 times those used, 91% of them from
   outline length; the tighter bound brings the reserve to 0.77 of today's,
   not to the 0.715 needed, so Tiger's exception (D-140) stays either way.
+  2026-12-24, by the per-tile CPU model: with the count of pieces it can take
+  from the finished outline in place of an estimate from the outline's
+  length, the memory of all eight affected views would fall, Tiger's at 2048
+  from 1.71 to about 0.52 of today's (approximate: requests scaled evenly).
+  The price is not known: the outline must be walked on the CPU at its place
+  on screen, or counted on the GPU and read back.
+
 - **OQ-84 — Coverage in fewer bytes (per-tile).** Raised by D-140, studied in
   `research/spinext-coverage-storage-findings.md`: keep only the 4 x 4 cells
   of a tile that an edge can touch. Exact, perhaps a quarter to half fewer
