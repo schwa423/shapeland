@@ -2672,3 +2672,17 @@ coverage, byte for byte and zero elsewhere, in place of R47's item 2. The exact 
 `SPEC.md`, with one more sentence for R30, are shown to Josh before per-tile merges. Coverage
 is not stored on disk. What this buys is written for newcomers in `spinext/TESTING.md`;
 diagrams come later (Josh). Also kept: what lies behind a wrong coverage batch counts as lost.
+
+## D-196 — Scrolled content snaps to whole pixels; a memory limit for kept shapes (2026-12-25)
+
+Both above Spinext, which places a shape wherever it is told and does not know what a glyph
+is. Neither is built before per-tile lands.
+1. **Snapping** is the default of whoever turns a scroll offset into positions (the UI toolkit
+   or Shapeland's client library), and an application can turn it off. Everything in one
+   scrolled area snaps by the same amount. **Josh looks at slow scrolling of body text in a
+   window, snapped and not, before the default is settled.** Kept phases between pixels only
+   if he sees jerks.
+2. **A limit in bytes, least recently used first**, in the retention layer, which knows keys and sizes only.
+   The caller says which of its shapes to keep beyond the frame, as text code would for glyphs.
+   First count what a page of Chinese or Japanese needs; the count may show that today's rule
+   (drop what a frame did not use) is enough.

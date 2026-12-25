@@ -195,3 +195,5 @@ Goal: make "near-optimal" quantitative.
 - [ ] Vulkan and phones: choose image or buffer for the render target, a blur's steps and kept
   images from timings on the device, compression included (OQ-120).
 - [ ] Documentation for newcomers: diagrams, first for `spinext/TESTING.md` (D-195).
+- [ ] After per-tile lands: a demo of slow scrolling body text, snapped and unsnapped, for Josh
+  to look at; the count for a CJK page (D-196).
