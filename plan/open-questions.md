@@ -1240,3 +1240,10 @@ section.
   at a level's tolerance, no curve fit; a width-free part kept per path; six
   questions for Josh, none answered. Probe P1 (edges, time, error against
   kurbo) comes before a design.
+- **OQ-106 — Chunks held by shapes of mixed age (per-tile).** Raised by
+  design/037 (draft): while typing or scrolling, a chunk stays taken as long as
+  one shape in it lives. How much stays half used is not known.
+- **OQ-107 — Coverage memory by need (per-tile).** design/037's part B
+  (draft): stock what recent frames used; on a miss drop the frame, redo it
+  with the exact need, and name the client (Josh, OQ-83). Built only if a
+  memory row asks for it.
