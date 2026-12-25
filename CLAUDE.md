@@ -62,6 +62,11 @@ Rust/macOS with toy versions of Fuchsia platform primitives. Start with
 - Keep the core-portable subset (scene graph, sessions, linking, damage
   rects) modular and free of prototype-only features (2.5D lighting,
   effects), per plan/background.md "Portability to Fuchsia".
+- Check input where it enters. The layer that talks to clients refuses what is
+  illegal, with a reason, before queuing it. Layers below are strict: Spinext
+  returns an error and never repairs its input, and Shapeland treats that error
+  as our own bug. Lower layers report only what couldn't be checked earlier, such
+  as running out of memory or losing the GPU. (D-185)
 - Sub-crates are testable and orthogonal; pure-logic crates (toy kernel,
   scene graph) must not depend on graphics crates.
 - Code-comment style: no em-dashes (—) or Unicode ellipsis (…); ASCII `...`

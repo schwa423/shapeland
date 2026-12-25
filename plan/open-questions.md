@@ -126,6 +126,8 @@ section.
   in a Metal buffer the renderer owns, with no wait and no copy back.
   Handing that to wgpu or a swapchain, and the scene mapping, stay
   open.
+  **Resolved (2026-12-24, D-176)** by design/038: a crate of its own, pixels copied
+  first, names issued above the renderers.
 
 - **OQ-25 — Gradients and images in Spinext.** Can gradients be
   specified so that Spinext's three implementations still agree byte for
@@ -859,8 +861,10 @@ section.
   a nanosecond. On Vulkan the counterpart would be calibrated
   timestamps (from memory). Status: **Resolved on Metal** (D-129;
   `spinext/reports/tracing.md`): on this Mac a GPU tick is one
-  nanosecond, and stages are placed by paired readings of both clocks,
-  to 42 ns. Open for Vulkan.
+  nanosecond, and paired readings of both clocks moved 800 stages by
+  42 ns at most, so the pairing is taken out again and stages are placed by
+  counting back from their command buffer's end (D-180). Open for Vulkan, and
+  for a Mac whose GPU tick is not a nanosecond.
 
 - **OQ-49 — When a located difference is established.** Raised by
   design/021. `trace-diff` and two sampling profiles report which
@@ -897,6 +901,8 @@ section.
   7, D-156).**
 - **OQ-56 — A coverage pool in pages under a 128 MiB binding:** page
   size, how the blend selects a binding, what it costs.
+  **Resolved (2026-12-24, D-174):** design/037 keeps coverage in chunks of 64 KB in
+  up to eight buffers of at most 128 MiB each.
 - **OQ-57 — Slots when a frame issues several renders:** design/024
   section 2 proposes one slot a frame, as design/025.
   Status: **Resolved** by design/025 (approved, D-122); the renderer's
@@ -1098,6 +1104,8 @@ section.
   stored place is a chunk number and an offset in it. Worst case in bytes:
   Paris at 2048 reserves about 441 MB and uses about 133 MB. The same table
   of chunks might answer OQ-56.
+  **Resolved in part (2026-12-24, D-174):** design/037. The bound itself stays; what
+  it costs is only spare chunks. The rest is OQ-107.
   When the chunks run out in the middle of a frame (Josh): drop the frame and
   do it again with a larger allowance, so that it shows only as a hitch, which
   the app and the system should have avoided; ideally the accounting names the
@@ -1247,10 +1255,122 @@ section.
   19% fewer stroke edges, about a third more time, and P is fragile on tiny
   control legs. The bound for strokes is a sketch and one corpus stroke broke it
   in one form of G. For Josh, with the design.
+  **Parked (D-194)**, with what would bring it back.
 - **OQ-106 — Chunks held by shapes of mixed age (per-tile).** Raised by
   design/037 (draft): while typing or scrolling, a chunk stays taken as long as
-  one shape in it lives. How much stays half used is not known.
+  one shape in it lives. Counted: with chunks freed shape by shape (D-173), 39 to
+  49 MB stay held after Paris's pans, about 1 on the Tiger. Josh's idea for the
+  rest: move live blocks out of nearly empty chunks a little at a time while idle
+  (perhaps for imported pictures too). To settle: what counts as idle, what the
+  extra GPU work costs a phone's battery, and whether to copy the blocks or make
+  the shapes again.
+  The size of a chunk belongs here too (D-177): 16 KB would halve what Paris's
+  pan at 2048 wastes (49 to 25 MB), at four times the chunks. To be timed on the
+  GPU once design/034's step t3 draws whole frames.
 - **OQ-107 — Coverage memory by need (per-tile).** design/037's part B
   (draft): stock what recent frames used; on a miss drop the frame, redo it
   with the exact need, and name the client (Josh, OQ-83). Built only if a
   memory row asks for it.
+- **OQ-108** The GPU step that moves and turns outlines (`flat.metal`, design/017) uses
+  64-bit integers and 256 threads a group; design/034 keeps both out of per-tile's kernels
+  for phones. Per-tile's step t5 uses it as it is. A Vulkan or Android port needs its own
+  form: decide with design/026.
+- **OQ-109** Per-tile's pool in several buffers costs 4 to 10% of making coverage and 6.5
+  to 8% of the blend on Paris, all of it the choice of a buffer in the kernel
+  (`spinext/reports/data/chain-times/`). The Mac uses one buffer. A phone that limits a
+  buffer to 128 MB needs a cheaper choice (a table of buffer addresses, a chain that writes
+  to one buffer only) or pays: decide with the port.
+- **OQ-110** Starting frame 2's coverage on the GPU while frame 1 still draws into the
+  target, with a barrier only before frame 2's own drawing (Josh, 2026-12-25). Today
+  Metal's tracking runs the two frames one after the other, since making coverage writes
+  the pool and the slot words that frame 1 reads: it needs ranges known to be apart, and
+  barriers of our own in place of the tracking. Steps side by side saved 8% in one probe
+  (`research/spinext-overlap.md` has the bounds within a frame). No use case asks for it
+  yet; the likeliest is a zoom that makes much new coverage while the GPU is the limit.
+  **To be looked at again after per-tile lands**, with the steps side by side within a
+  frame (D-181).
+- **OQ-111** Shapeland's frame timing: a render thread, a display link and a scheduler of
+  its own (design/039). Until then a late frame is not noticed.
+- **OQ-112** Should Spinext's CPU renderers use design/039's copy as well, in place of
+  wgpu's upload (design/039)?
+- **OQ-113** Per-tile's coverage pool as one large address range whose pages get memory
+  only when needed, in place of copying into a larger buffer (Josh, 2026-12-25). Metal has
+  it: a placement sparse buffer (`newBufferWithLength:options:placementSparsePageSize:`,
+  macOS 26), pages of 16, 64 or 256 KB, so a page can be a chunk; this Mac says it supports
+  it (`supportsPlacementSparse`, macOS 26.4) and made one of 1 GiB with 0 bytes behind it.
+  The shader stays the one-buffer form. Not known: the time to map and unmap, how a mapping
+  made on Metal 4's queue is ordered against our queue, whether an ordinary command buffer
+  may use such a buffer, and which phones have Vulkan's counterpart. A probe, after the
+  joined per-tile build is tested.
+  Studied (`research/spinext-metal4.md`): keep our queue, add one Metal 4 queue that only
+  maps; memory goes back by the heap we map from, not by the page. Its probe (p1 to p8)
+  runs after per-tile's comparison; its five questions are for Josh then.
+- **OQ-114** A shorter start for per-tile (Josh, 2026-12-25): compile piece by piece, or
+  save compiled kernels to disk (Metal: `MTLBinaryArchive`, macOS 11; Vulkan: a pipeline
+  cache). First measure whether macOS keeps them for a new process.
+- **OQ-115** Upper bounds under memory pressure (Josh, 2026-12-25): a batch reserves the
+  most it could need (about 7 times the real size for Tiger), so near the limit a batch
+  that would fit is refused or waits. Ways: tighter bounds, smaller batches, or a counting
+  pass first and the room taken once the count is known.
+- **OQ-116** A model of an application (Josh, 2026-12-25). What an application sees of a
+  limit or a failure depends on it. Josh's case: room for two frosted panels of a size and
+  three applications that each ask for one. Today the two in front get theirs and the one
+  behind is told that there is no room, though it did nothing wrong. Focus, a share for each,
+  or the shell's choice? Applications will rarely handle a refusal themselves, so what
+  Shapeland passes on, and what it does by itself, matters more than the renderer's error.
+  Also what an application sees after a GPU failure (D-186).
+- **OQ-117** One way to allow small pixel differences in tests (Josh, 2026-12-25). Several
+  exist: against `resvg`, against Vello, the effects' tests, the cards' timing check, each
+  with an allowance of its own. D-158 has the shape: compare a stage that may differ right
+  after it, then demand equality of all that follows. For the cards: compare the shadows'
+  and the blur's images within a level, draw both renderers from the same images, and ask
+  for equal frames.
+  Measured 2026-12-25: `cpu` takes 0 to 8% of the five longest GPU suites, so `simd` in its
+  place would save under 2% of the full check; the reference stays `cpu`
+  (`spinext/reports/test-reference.md`, branch `spinext-tst`). The cards' check now bounds
+  each pixel.
+- **OQ-118** Blurs and soft shadows beneath frosted glass are cut at the screen's edge, so
+  the glass is slightly off where one of them crosses it. Later (Josh, 2026-12-25): render
+  their images past the edge as well, by the glass's reach.
+- **OQ-119** The GPU image pool by lifetime (Josh, 2026-12-25). Images that apps make live
+  long; those of effects come and go as panels move and change size, and share one first-fit
+  pool with them, which can fragment. A blur's in-between steps are out of it already (one
+  scratch buffer, used again by each blur). Pick: one buffer with a zone for each lifetime,
+  app images from one end and effects' from the other, so that the kernels still see one
+  buffer; with a sparse buffer (after the Metal 4 probe) each zone gets address space of its
+  own and growth copies nothing. Also: a blur's full-size input need not be kept while all
+  of it changes every frame. First count the gaps on the frosted glass scene.
+- **OQ-120** Textures for a blur's in-between steps (Josh, 2026-12-25). For images drawn by the
+  renderer a plain buffer was as fast as a private texture on an M1 Max
+  (`spinext/reports/image-probe.md`, within 1.5%). A blur reads many neighbours in two
+  directions, which is what a texture's layout and its sampler are for, and nobody timed it:
+  today `effects.metal` reads half floats from a buffer one by one. The steps share one
+  reused scratch, so a texture there costs no fitting into gaps; and a blur may already differ
+  by a level between CPU and GPU, so a sampler's weights are allowed. Probe: the same blur both
+  ways, throwaway, after per-tile's comparison; again on the first Vulkan device. Bandwidth is
+  the other reason (Josh): only a texture can be compressed without loss by the driver, and a
+  buffer never is. That concerns the render target and large kept images most, and phones more
+  than this Mac. By Arm's guide compression on Mali is lost where compute writes an image, so
+  there it would also ask for the pass to be a render pass.
+  **The window image (Josh):** the copy into it is a render pass, which leaves the driver free
+  to compress it, and the display reads it at each refresh. `composite` drawing straight into
+  it saves the copy but writes from compute, which may cost that compression; so the option of
+  design/039's section 8 may gain nothing. The probe times both; GPU time does not show what
+  the display reads, so it also needs a figure for bandwidth or power, or says that it is
+  missing.
+- **OQ-121** Who knows the zoom level of a stroke? The stroker makes lines for one level
+  (D-193), which cuts across the layers' borders (Josh has doubts). Where it stands: the
+  retention layer already picks the level and hands it to whoever makes a missing shape
+  (`Flats::request_flat_checked(id, |level| ...)`), so an application need only give the
+  centre line and the style, as it gives a path today. Not a question of numbers: decide it in
+  the stroker's design by writing the same small caller both ways (lines at a level behind
+  the retention layer; curves good for a range of zoom) and comparing what the caller must
+  know, what it can get wrong, and what breaks without the retention layer. Looked at again
+  when the first caller other than our demo draws strokes. **Rests with the stroker (D-194).**
+- **OQ-122** Who sets the limit of kept shapes (D-196), and in what bytes? Pick: a setting of the
+  retention layer, given by whoever makes it (Shapeland for one renderer, a program without
+  Shapeland for itself), not an interface of Spinext. Shapeland may share it out among
+  applications (OQ-116). To settle in the design: under per-tile a chunk is free only once
+  every shape in it is gone (D-174), so dropping one old shape may give nothing back; the
+  layer needs from Spinext what is really in use, not only the sum of its shapes, and long-kept
+  shapes may want chunks of their own.

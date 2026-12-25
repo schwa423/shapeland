@@ -32,12 +32,11 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use spinext_core::flat::{CheckedFlat, CheckedPlaced, place_figures};
+use spinext_core::flat::{CheckedPlaced, place_figures};
 use spinext_core::flat_renderer::FlatRenderer;
 use spinext_core::{
     Color, Fill, Frame, Group, GroupClip, Instance, Intermediates, Path, PathCommand, Point,
     PreparedFill, Preparer, RasterId, Rect, Renderer, SurfaceSize, Target, TileSize, Transform,
-    flatten,
 };
 use spinext_cpu::CpuRenderer;
 use spinext_metal::renderer::MetalRenderer;
@@ -469,8 +468,12 @@ pub struct RasterCache {
 
 impl Default for RasterCache {
     fn default() -> RasterCache {
+        // design/032 section 5: off here, though a layer's own default is
+        // on; [`Stage::set_shared_levels`] turns it on.
+        let mut rasters = Layer::new();
+        rasters.set_shared_levels(None);
         RasterCache {
-            rasters: Layer::new(),
+            rasters,
             guard: None,
             boxes: Boxes::default(),
             loops: LoopCache::default(),
@@ -1092,9 +1095,7 @@ fn full(
             let want = cache.rasters.request_with(
                 key,
                 |preparer, flats| -> Result<(Make, Held), String> {
-                    let flat = flats.request_flat_checked(u64::from(fill.0), |level| {
-                        CheckedFlat::new(flatten(&f.path, f.rule, level)?)
-                    });
+                    let flat = flats.request_path(u64::from(fill.0), &f.path, f.rule);
                     let lm = Transform::new(m[0][0], m[0][1], m[1][0], m[1][1]);
                     let placement = match flat {
                         Ok((r, fig)) if !refuse.contains(&fill) => {
@@ -1444,6 +1445,29 @@ impl Stage {
     /// design/018 section 2 (a): the stage's levels kept, its layer's.
     pub fn levels_kept(&self) -> u8 {
         self.cache.rasters.levels_kept()
+    }
+
+    /// design/027 section 5: sets, between frames, `Layer::set_shared_levels`
+    /// on the stage's layer: with `Some(cap)`, the second preparation holds
+    /// each fill whose path has no curve flattened once for every level,
+    /// under a cap in bytes; `None`, the stage's default, is off. The
+    /// setting is kept by [`Stage::switch`], [`Stage::clear`] and
+    /// [`Stage::set_preparation`]. It changes no frame's bytes, only the
+    /// flat counts of [`Stage::second`]. Going off retires the shared
+    /// flats, which the next frame that is not a move releases.
+    pub fn set_shared_levels(&mut self, cap: Option<u64>) {
+        self.cache.rasters.set_shared_levels(cap);
+    }
+
+    /// design/027: the cap in bytes when the setting is on, else `None`.
+    pub fn shared_levels(&self) -> Option<u64> {
+        self.cache.rasters.shared_levels()
+    }
+
+    /// design/027: the shared flats the stage's layer holds, which
+    /// [`SecondBuilt::flats_held`] includes.
+    pub fn flats_shared(&self) -> usize {
+        self.cache.rasters.flats_shared()
     }
 
     /// Tests: the fills `fills` are treated as refused by the second

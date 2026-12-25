@@ -3,7 +3,8 @@
 *Distilled from [initial-prompt.md](initial-prompt.md) (2026-08-16). That file is
 preserved as the historical record; this file is the living restatement and wins
 when they conflict. Decisions live in [decisions.md](decisions.md); unresolved
-items live in [open-questions.md](open-questions.md); sequencing lives in
+items live in [open-questions.md](open-questions.md); words are settled in
+[glossary.md](glossary.md); sequencing lives in
 [roadmap.md](roadmap.md); what each unmerged branch is for lives in
 [branches.md](branches.md).*
 
@@ -278,3 +279,14 @@ subset of the functionality. Constraints this imposes:
   ([D-1](decisions.md)); process encoded in `.claude/skills/design-doc/`.
 - Test tooling built deliberately: pixel-comparison (`PixelsMatch`),
   offscreen render harnesses, golden images as appropriate.
+
+### Where input is checked
+
+Input is checked where it enters. The layer that talks to clients (sessions, and the
+checks of a scene before it is drawn) refuses what is illegal, with a reason, before it is
+queued. Layers below are strict and need not be forgiving: Spinext returns an error and
+never repairs its input, and Shapeland treats that error as our own bug. It is an error and
+not an assertion, since other programs may use Spinext without that layer. A lower layer
+reports only what could not be checked earlier, such as running out of memory or losing the
+GPU. A client is told of a refusal and why (D-185); what an application should do with it
+is OQ-116.

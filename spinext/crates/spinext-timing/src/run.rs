@@ -74,6 +74,10 @@
 //!   `image-cover` (design/024 prediction 9: `bench`'s move frame of Paris
 //!   under one last instance that covers the surface, `--cover`, with
 //!   markers: `image-cover:paris-1280x800`, `image-cover:paris-2048x2048`),
+//!   `shared-levels` (design/027 section 5: level crossings and the zoom
+//!   frame of Tiger and Paris at 1280 × 800, their stages at the one
+//!   setting of shared levels, `shared-levels:tiger-1280x800`,
+//!   `shared-levels:paris-1280x800`),
 //!   `windows` (a desktop of eight windows, glyph by glyph, one window moved
 //!   or one page scrolled: `windows:1280x800`, `windows:3840x2160`) and
 //!   `cards` (the demo's cards with shadows, one of them moving, without the
@@ -101,7 +105,8 @@
 //!   `xform`, `flat`, `flat-frame`, `flat-bench`, `bench-tiles`,
 //!   `flat-frame-metal`, `flat-frame-chains`, `flat-frame-gpu`,
 //!   `bench-second`, `baselines`, `flush-apart`, `bench-paced`,
-//!   `image-cover`, `windows` and `cards` only when named). The units
+//!   `image-cover`, `shared-levels`, `windows` and `cards` only when named).
+//!   The units
 //!   run in that order rotated left by the number of runs already in
 //!   `runs.tsv`.
 //! - `--size` (default `1280x800`) and `--tile` (default 16): every
@@ -174,8 +179,8 @@ use crate::workloads::{
     BlockResult, CARDS_UNITS, CHURN_UNITS, DAMAGE_UNITS, FIRST_HEAVY_UNITS, FLAT_BENCH_UNITS,
     FLAT_FRAME_CHAINS_UNITS, FLAT_FRAME_GPU_UNITS, FLAT_FRAME_METAL_UNITS, FLAT_FRAME_UNITS,
     FLAT_UNITS, FLUSH_APART_UNITS, GAME_UNITS, IMAGE_COVER_UNITS, PACED_FULL_PREFIX, PACED_UNITS,
-    PREPARE_UNITS, Params, Profile, STAGE_UNITS, TEXT_BASELINES_UNITS, TEXT_UNITS, TILE_COPY_UNITS,
-    TYPING_UNITS, Unit, WINDOWS_UNITS, XFORM_UNITS,
+    PREPARE_UNITS, Params, Profile, SHARED_LEVELS_UNITS, STAGE_UNITS, TEXT_BASELINES_UNITS,
+    TEXT_UNITS, TILE_COPY_UNITS, TYPING_UNITS, Unit, WINDOWS_UNITS, XFORM_UNITS,
     bench::{BENCH_TILES_UNITS, BENCH_UNITS, BenchKind, Cover},
 };
 
@@ -229,6 +234,7 @@ fn unit_by_name(name: &str) -> Option<Unit> {
         .chain(&FLUSH_APART_UNITS)
         .chain(&BENCH_PACED_UNITS)
         .chain(&IMAGE_COVER_UNITS)
+        .chain(&SHARED_LEVELS_UNITS)
         .copied()
         .find(|u| u.name() == name)
 }
@@ -423,6 +429,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
                         "flush-apart" => units.extend(FLUSH_APART_UNITS),
                         "bench-paced" => units.extend(BENCH_PACED_UNITS),
                         "image-cover" => units.extend(IMAGE_COVER_UNITS),
+                        "shared-levels" => units.extend(SHARED_LEVELS_UNITS),
                         "baselines" => units.extend(baselines_units()?),
                         // The group's name is its one unit's name too.
                         "tile-copy" => units.extend(tile_copy_units()?),

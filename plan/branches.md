@@ -15,8 +15,8 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 
 | Branch | What it is | Status | What happens next |
 |---|---|---|---|
-| `spinext-sl` | Straight-edged paths shared across zoom levels: as built (design/027), then automatic (design/032) | waiting | Built and tested; the automatic form is timed against the one as built in the next quiet run (D-121, D-138), then Josh decides |
-| `spinext-sl-asked` | design/027 as first built, on today's `spinext`: the yardstick for design/032 | active experiment | Never: goes when `spinext-sl` is judged |
+| `spinext-sl` | Straight-edged paths shared across zoom levels, found by the renderer itself (design/027, 032) | merged | Merged 2026-12-25 (D-148): timed no slower than the form as built, full check passed on the joined tree. Can be removed |
+| `spinext-sl-asked` | design/027 as first built, on today's `spinext`: the yardstick for design/032 | done | `spinext-sl` is judged and merged: can be removed |
 | `spinext-pt0` | Per-tile rendering, panning and zooming (design/023) | experiment | Trimmed and timed: faster on all 12 zoom rows or level (`spinext/reports/per-tile-zoom-trimmed.md`). A memory count, a repeat of one row and a pan timing come before Josh decides |
 | `spinext-vk` | Whether independent GPU steps run faster side by side, on Metal (design/026, m1) | experiment | Measured and reported; the rest of the port waits for the per-tile decision (D-128) |
 | `probe-pad` | What one more dispatch costs in a real frame | throwaway measurement, never merged | `spinext/steps/pad.md` |
@@ -31,9 +31,22 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-e6` | Blur in the demo, and shadows made on the GPU (design/022, step e6) | merged | In `spinext` since 2026-12-23; can be cleaned up |
 | `spinext-dmg` | Counts damaged tiles whose pixels do not change (OQ-69) | experiment | Counted; its findings are on `spinext`, the program stays here |
 | `spinext-rule` | The new coverage rule in the product (design/034, r0 to r5) | active | merges only after Josh has seen the final file list and the rule's text |
+| `spinext-rule-fast` | From `spinext-rule`: win back the 6 to 10% that the new coverage rule costs the sort-based path's GPU flush (brief `r4b.md`) | active | joins `spinext-rule` if it helps |
 | `spinext-rule-metal` | The sort-based GPU path on the new rule (design/034, r4) | active | merges back into `spinext-rule` |
 | `spinext-pt-model` | Per-tile's CPU model (design/034, t1) | active | merges after the rule has merged |
-| `spinext-chunks` | Per-tile's coverage memory in chunks, CPU model only (design/037, draft) | active | Merges with per-tile, only if Josh approves the design |
+| `spinext-chunks` | Per-tile's coverage memory in chunks, CPU model only (design/037, approved, D-174) | done, waits | Merges after the new coverage rule (step r5) |
+| `spinext-pt2` | Per-tile's first GPU step (design/034 t2): equal to the CPU model everywhere tried | done | Contained in `spinext-pt3` |
+| `spinext-pt3` | Per-tile draws whole frames (design/034 t3), and timings of what chunks cost | active | Merges after the new coverage rule (step r5) |
+| `spinext-pt4` | Per-tile's memory: chunks freed, pool grown, early commits (design/034 t4), on `spinext-pt3` | active | Merges with t3 |
+| `spinext-pt5` | Per-tile draws shapes given as an outline and a placement (design/034 t5), on `spinext-pt4`; tests first | active | Merges with t3 and t4 |
+| `spinext-pt6` | Per-tile with very many shapes on one tile (design/034 t6), on `spinext-pt5`; tests first | active | Merges with the later steps |
+| `spinext-pt7` | Per-tile with images and effects (design/034 t7), on `spinext-pt5`; tests first | active | Merges with the later steps |
+| `spinext-pt8` | Per-tile with two frames on the GPU at once (design/034 t8), on `spinext-pt5`; tests first | active | Merges with the later steps |
+| `spinext-pt9` | Per-tile in the demo, the retention layer and the timing harness, markers, less work for pans past the guard (design/034 t9), on `spinext-pt7`; tests first | active | Merges with the later steps |
+| `spinext-tst` | The cards' picture check bounds each pixel; report on what `cpu` costs the GPU tests | active | Merges with the next full check |
+| `spinext-pt8t` | The test author's tree beside `spinext-pt8` | active | Merged into `spinext-pt8` as it goes |
+| `spinext-unclk` | Takes the paired clock reading out of the tracer (D-180) | active | Merges with the next full check |
+| `spinext-sx1` | Shapeland draws with Spinext, step s1 (design/038, D-176), from `spinext-paint-core`; tests first | done, waiting | Merges after the gradients |
 | `spinext-stroke` | Stroke outlines without overlaps at inner corners (design/036) | active | merges after the new coverage rule |
 | `probe-stroke` | Lines made directly from strokes, against kurbo (stroking study, P1 and P4) | probe | never merged |
 | `probe-levels` | How far pixels differ, and what a device's record would cost to store (D-158) | probe | never merged |
@@ -43,7 +56,7 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-cost2` | Reports of what effects cost (design/035, c2) | merged 2026-12-24 | Remove with its worktree |
 | `spinext-pt1` | The new coverage rule on the CPU renderers | waiting | decided (D-151, D-156): the source for `spinext-rule`, not merged itself |
 | `spinext-n4` | Skipping empty rows when drawing | parked | Two GPU failures stopped it; taken up again only if the GPU hang investigation clears it. Both patches are kept, not applied |
-| `spinext-h3` | Flattening curves on extra CPU threads (design/018, h3) | parked | Dropped (D-125): zoom hitches about 10% shorter, steady zooming 3 to 5% slower. The branch stays until the timing of `spinext-sl` is in |
+| `spinext-h3` | Flattening curves on extra CPU threads (design/018, h3) | parked | Dropped (D-125): zoom hitches about 10% shorter, steady zooming 3 to 5% slower. The timing it was kept for is in: can be removed |
 | `spinext-e1` | Probes for blur and soft shadows (design/022, e1 and e2) | kept as a record | Nothing; results are in the design and its notes |
 | `spinext-i0` | Probe for reading images on the GPU (design/024, i0) | kept as a record | Nothing; results are in the design's notes |
 | `probe-d2` | Per-tile coverage probe of 2026-12-21 | kept as a record | Holds uncommitted probe code; look before removing |

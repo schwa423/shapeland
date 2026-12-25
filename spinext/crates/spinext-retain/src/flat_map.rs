@@ -1,8 +1,8 @@
 // Copyright 2026 the Shapeland Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The flat paths a layer holds at one level (design/017), searched for
-//! in the order they were last asked for.
+//! The flat paths a layer holds, at one level (design/017) or for every
+//! level (design/027), searched for in the order they were last asked for.
 //!
 //! Frames ask for much the same paths in much the same order. So each
 //! entry names the one asked for after it last time, and a request tries
@@ -18,16 +18,17 @@
 //! very many may copy those (about 150 bytes each) once.
 
 use std::collections::{BTreeMap, btree_map};
+use std::mem;
 
 use spinext_core::flat::FlatFigures;
 use spinext_core::flat_renderer::FlatId;
 
-/// A key: (path, the level's bits).
-type FlatKey = (u64, u64);
+/// The key of a flat held at a level: (path, the level's bits).
+pub(crate) type FlatKey = (u64, u64);
 
 /// A held flat path.
-struct Entry {
-    key: FlatKey,
+struct Entry<K> {
+    key: K,
     held: (FlatId, FlatFigures),
     /// The position of the entry found after this one the last time this
     /// one was found; until then, the position after this one's. It may
@@ -35,15 +36,14 @@ struct Entry {
     next: u32,
 }
 
-/// A map from [`FlatKey`] to a held flat path. Entries leave only all
-/// together, so a position stays its entry's.
-#[derive(Default)]
-pub(crate) struct FlatMap {
+/// A map from a key to a held flat path. Entries leave all together or by
+/// [`FlatMap::retain`], and a position is its entry's until then.
+pub(crate) struct FlatMap<K = FlatKey> {
     /// Each key's position in `entries`, in key order: the order the
     /// flats are listed in.
-    index: BTreeMap<FlatKey, u32>,
+    index: BTreeMap<K, u32>,
     /// The entries, in insertion order.
-    entries: Vec<Entry>,
+    entries: Vec<Entry<K>>,
     /// The position of the entry found last.
     last: Option<usize>,
     /// Searches of `index` made by [`FlatMap::find`].
@@ -51,11 +51,23 @@ pub(crate) struct FlatMap {
     pub(crate) searches: usize,
 }
 
-impl FlatMap {
+impl<K> Default for FlatMap<K> {
+    fn default() -> Self {
+        Self {
+            index: BTreeMap::new(),
+            entries: Vec::new(),
+            last: None,
+            #[cfg(test)]
+            searches: 0,
+        }
+    }
+}
+
+impl<K: Copy + Ord> FlatMap<K> {
     /// The flat path held for `key`: the entry expected after the one
     /// found last if it is `key`'s, else the one found last if it is, else
     /// by a search, which corrects what is expected next time.
-    pub(crate) fn find(&mut self, key: FlatKey) -> Option<(FlatId, FlatFigures)> {
+    pub(crate) fn find(&mut self, key: K) -> Option<(FlatId, FlatFigures)> {
         if let Some(last) = self.last {
             let at = self.entries[last].next as usize;
             if let Some(entry) = self.entries.get(at)
@@ -87,7 +99,7 @@ impl FlatMap {
     }
 
     /// Holds `held` for `key`, in place of what was held for it.
-    pub(crate) fn insert(&mut self, key: FlatKey, held: (FlatId, FlatFigures)) {
+    pub(crate) fn insert(&mut self, key: K, held: (FlatId, FlatFigures)) {
         match self.index.entry(key) {
             btree_map::Entry::Occupied(e) => self.entries[*e.get() as usize].held = held,
             btree_map::Entry::Vacant(e) => {
@@ -115,14 +127,45 @@ impl FlatMap {
             .map(move |at| entries[at as usize].held.0)
     }
 
+    /// Keeps the flats that `keep`, called in key order, says to. Those
+    /// kept stay in insertion order, each followed by the entry it was, if
+    /// that is kept too.
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(FlatId) -> bool) {
+        const GONE: u32 = u32::MAX;
+        let mut moved = vec![GONE; self.entries.len()];
+        for &at in self.index.values() {
+            if keep(self.entries[at as usize].held.0) {
+                moved[at as usize] = 0;
+            }
+        }
+        for (len, at) in (0..).zip(moved.iter_mut().filter(|at| **at != GONE)) {
+            *at = len;
+        }
+        self.index.retain(|_, at| {
+            *at = moved[*at as usize];
+            *at != GONE
+        });
+        let old = mem::take(&mut self.entries).into_iter().zip(&moved);
+        self.entries = old
+            .filter(|&(_, &at)| at != GONE)
+            .map(|(entry, &at)| {
+                let next = moved.get(entry.next as usize).filter(|&&next| next != GONE);
+                Entry {
+                    next: next.copied().unwrap_or(at + 1),
+                    ..entry
+                }
+            })
+            .collect();
+        self.last = None;
+    }
+
     /// Empties the map.
     pub(crate) fn clear(&mut self) {
         *self = Self::default();
     }
 
     /// The keys, in order.
-    #[cfg(test)]
-    pub(crate) fn keys(&self) -> impl Iterator<Item = &FlatKey> {
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &K> {
         self.index.keys()
     }
 
@@ -132,6 +175,17 @@ impl FlatMap {
         self.index
             .values()
             .map(|&at| &self.entries[at as usize].held)
+    }
+}
+
+#[cfg(test)]
+impl<K: Copy + Ord> FromIterator<(K, (FlatId, FlatFigures))> for FlatMap<K> {
+    fn from_iter<I: IntoIterator<Item = (K, (FlatId, FlatFigures))>>(flats: I) -> Self {
+        let mut map = Self::default();
+        for (key, held) in flats {
+            map.insert(key, held);
+        }
+        map
     }
 }
 
@@ -302,6 +356,41 @@ mod tests {
         order.remove(40);
         assert_eq!(frame(&order), 1);
         assert_eq!(frame(&order), 0);
+    }
+
+    /// `retain` asks in key order, keeps what it is told to, and leaves the
+    /// order asked in: a frame of the kept paths searches for its first
+    /// one alone, as does the next, where it follows the last one kept.
+    #[test]
+    fn retain_keeps_the_rest_and_their_order() {
+        const N: u64 = 100;
+        let order: Vec<u64> = (0..N).map(|k| k * 37 % N).collect();
+        let held = |path: u64| (FlatId(path as u32), figures(path as u32));
+        let mut map: FlatMap<u64> = order.iter().map(|&path| (path, held(path))).collect();
+        for &path in &order {
+            map.find(path);
+        }
+        let gone = |path: u64| [order[0], order[50], order[N as usize - 1]].contains(&path);
+        let mut asked = Vec::new();
+        map.retain(|id| {
+            asked.push(u64::from(id.0));
+            !gone(u64::from(id.0))
+        });
+        assert!(asked.into_iter().eq(0..N), "asked in key order");
+        assert_eq!(map.len(), N as usize - 3);
+        assert!(map.keys().copied().eq((0..N).filter(|&path| !gone(path))));
+        for want in [1, 1, 0] {
+            let before = map.searches;
+            for &path in &order {
+                if !gone(path) {
+                    assert_eq!(map.find(path), Some(held(path)), "path {path}");
+                }
+            }
+            assert_eq!(map.searches - before, want);
+        }
+        assert_eq!(map.find(order[50]), None);
+        map.retain(|_| false);
+        assert_eq!((map.len(), map.keys().count()), (0, 0));
     }
 
     /// The searches made for paths asked for more than once a frame: none

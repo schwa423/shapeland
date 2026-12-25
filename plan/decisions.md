@@ -2437,3 +2437,266 @@ It stays in until its investigation is with Josh.
 Preparing the next detail level ahead of a zoom is not built now. It is looked at
 again after per-tile has landed at the earliest, since per-tile changes how the
 frame that crosses a level is prepared.
+
+## D-172 — How Spinext reaches Shapeland's screen (2026-12-24)
+
+Josh, on the draft design/038, which is not approved yet:
+
+- **Q1 (a):** a new crate for Spinext, on one new trait in `crates/render` that
+  names no graphics library.
+- **Q2 (a):** finished pixels are copied and uploaded first. **Spinext putting its
+  own picture in the window is the definite next step**, with a design of its own;
+  it no longer depends on what the copies cost, which is still measured.
+- **Wanted as an option after that:** Spinext drawing straight into the window's
+  image, for scenes such as games where most of the picture changes each frame.
+  Nothing is known of what that image held, so such a frame draws everything.
+
+## D-173 — Coverage chunks: when, and what frees one (2026-12-24)
+
+Josh, on the draft design/037, which is not approved yet:
+
+- **Q4 (a):** built before per-tile's first GPU step.
+- **Q5 (a):** a chunk is free once every shape in it is gone.
+- **In addition, later:** move the live blocks out of nearly empty chunks a little
+  at a time while the renderer is idle. The same principle could serve imported
+  pictures. It adds to (a) and does not replace it (OQ-106).
+
+## D-174 — design/037 approved; design/029 amended in two places (2026-12-24)
+
+- **design/037** (per-tile's coverage memory in chunks) is approved by Josh with
+  each question as its option (a), D-173's included: growth by exactly what is
+  missing while a new page can be made, then in sixteenths of the pool; Tiger's
+  crossing at 2048 may take 1.31 of today's memory waited for and 1.53 with two
+  frames in flight, each with 0.02 (D-140 allowed 1.71); at most 1 GiB; one buffer
+  if several slow the drawing past the design's stop. Not covered: stock by need
+  with a dropped frame (OQ-107), moving blocks while idle (OQ-106).
+- **design/029, section 3:** the figure for uneven stops was true of some colours
+  only; the text now states the bound the tests hold.
+- **design/029, section 5:** a gradient that has no map shows its last stop's
+  colour, not the middle one, so a disc squashed through nothing does not flash.
+  Two tests change with it.
+
+## D-175 — Shapeland names shapes; two errors reach the caller (2026-12-24)
+
+Josh, on the draft design/038 (not approved yet):
+
+- **Q3:** what the interface gains is a lasting name for a shape, an error for a
+  failed GPU and an error for a scene the renderer refuses. The list of items is
+  still sent whole, damage stays rectangles.
+- **Q4 (a):** an owner above the renderers issues the names.
+- **Q5:** the renderer is chosen by a setting when Shapeland starts; a second one
+  may draw the same scene off screen. Spinext against `cpu` is byte for byte;
+  against Vello a histogram is measured first, then Josh sets the limits.
+- **Q6:** a shape past the coordinate limits is cut to about the surface's size.
+- **Q7:** images, gradients and effects on Spinext, sweep gradients, strokes and two
+  windows come later; the first version draws filled shapes.
+- **Q8:** built after `spinext-paint-core` has merged, in steps s1 to s3.
+
+## D-176 — design/038 approved: Shapeland draws with Spinext (2026-12-24)
+
+Josh approved steps s1 to s3 with the picks of D-172 and D-175, and the one line
+that changes in `crates/render/src/spinext_tests.rs`. They start once the new
+coverage rule and then the gradients have merged. Not covered: Spinext putting its
+own picture in the window (a design of its own, next), the limits against Vello.
+
+## D-177 — Chunks stay at 64 KB, looked at again when it can be timed (2026-12-24)
+
+After the counts for 4 KB to 1 MB (`spinext/reports/chunk-sizes.md`) Josh keeps
+design/037's 64 KB. The size is compared again, 16 KB against 64 KB on Paris's pans
+first, once per-tile draws whole frames on the GPU (OQ-106).
+
+## D-178 — A glossary, and its first words (2026-12-25)
+
+Josh asked for a glossary (`plan/glossary.md`): one word for one thing, entries added
+as he decides them, and one pass over all documents and code later. First entries:
+**render target** ("target" alone only where it repeats close by and is clear), **window
+image** for Metal's drawable and Vulkan's swapchain image, and **draw** and **copy** for
+the two steps. design/039 (a draft) is brought into line now; approved documents wait
+for the later pass.
+
+## D-179 — design/039 approved: Spinext copies its render target into the window (2026-12-25)
+
+Josh approved picks 1 to 7 and steps p1 and p2, on macOS, after design/038's s3. Spinext
+draws into one render target, and a copy on the same GPU queue takes it to the window
+image, with no wait on the CPU and up to two frames in flight. The whole window is copied
+each frame on macOS, where a window image's age is unknown. After a GPU failure up to two
+bad frames may show before a full redraw. While the window is hidden nothing is drawn: the
+changed areas are gathered, and the next visible frame draws the current scene in them.
+Not covered: drawing straight into the window image (picks 8 to 11, d0), Vulkan, a display
+link in Shapeland.
+
+## D-180 — The tracer's paired clock reading comes out; images stay in; four small test edits kept (2026-12-25)
+
+The placing of GPU stages before D-129's step t7 was right to about 42 ns on this Mac,
+which is close enough for stages of tens to thousands of microseconds, and a port to
+another graphics API would need a reading of its own. So t7 is taken out again (about 300
+lines, 750 of tests and a check command); it stays in the history at 07cfa8d7. This
+replaces D-129's second point. Kept: images on the GPU, though the timing their step asked
+for came late; the demo's title and size tests; no trace slice for the parts of one very
+large fill in `simd` (its count only).
+
+## D-181 — GPU steps side by side stay dropped; kurbo's error split is tried with the corner fix (2026-12-25)
+
+Steps side by side saved 99.5 us a round where 100 was the bar, an estimated 2 to 4% of
+Paris's zoom frames: dropped, to be thought of again once per-tile lands, together with
+OQ-110. Another split of the allowed error between kurbo's curve fitting and our
+flattening (20 to 43% less stroke time on Tiger, 9 to 14% more edges, slightly other
+pixels; `spinext/reports/stroke-probe.md`) is built with design/036's step s3, whose
+reference images are remade anyway, and kept only if whole frames get faster.
+
+## D-182 — Per-tile's pool is one buffer on the Mac; a shape's work is limited (2026-12-25)
+
+One large buffer that is copied when it grows, for now (choosing among eight cost 4 to 10%
+of making coverage); several stay built for phones. A pool that gets its memory by the
+page is looked into (OQ-113), and with it Metal 4's queue (`research/spinext-metal4.md`),
+not before per-tile's comparison. A single shape estimated at more than about 1 s of GPU
+time is refused before anything is drawn, one more of the "absurd refusals"; the figure is
+timed before per-tile merges.
+
+## D-183 — Per-tile waits once when its pool is full, and compiles everything at the start (2026-12-25)
+
+A batch of shapes that does not fit waits once for the coverage batches already handed to
+the GPU, since the real sizes then replace their upper bounds, and only where that could
+make room; after it the answer is an error with nothing changed. All of per-tile's kernels
+are compiled when the renderer is made, until the start is measured in a new process.
+Later, if needed: OQ-114, OQ-115.
+
+## D-184 — The curve count saving stays; failure recovery's small CPU cost is accepted (2026-12-25)
+
+Josh acknowledged `cpu1-C` after its investigation (D-170): kept. Recovery from GPU
+failures makes the CPU's work for early batches up to 0.1 ms longer on Paris frames that
+prepare new shapes: accepted, and tracked down after per-tile lands if it is still there.
+
+## D-185 — Client mistakes with images stop at the session layer; the renderer is strict (2026-12-25)
+
+As in Flatland, the layer that talks to clients checks what they send (format, size, part
+shown, changed rectangles) before it is queued, so nothing illegal reaches the renderer.
+What still arrives there wrong is a fault of ours: Spinext refuses the call, and the layer
+above treats that as a bug, not as a client's mistake. For a refused content:
+
+1. The client is told which content and why, apart from one skipped for being late.
+2. The image keeps its previous content, in shapes newly filled with it too.
+3. A debug mode draws a loud pattern in every shape that shows a refused image.
+
+A refused hand-over does not enter the queue, so a wrong changed rectangle cannot hold up
+later ones; the next content is copied whole. design/028's latch keeps its own rule for
+refusals that are nobody's mistake (no memory, a lost GPU), with point 2 added when the
+session layer is built (roadmap M4).
+
+## D-186 — After a GPU failure the failure is told first; batches may end by tiles too (2026-12-25)
+
+Until the application recovers, every call about a frame returns the failure, also for a
+frame that had finished before it. For now: what an application should see is looked at
+again once there is a better model of one. And D-84's rule is widened: the number of
+coverage batches may follow the total of edge pieces and the total of tiles that shapes
+span, still never the number of shapes.
+
+## D-187 — Colours, the old GPU tests on per-tile, one reason for a refused effect (2026-12-25)
+
+- Spinext refuses a colour outside its range and Shapeland holds its colours to 0 to 1 when
+  it translates them. A colour that is not a number is refused by both (Spinext takes floats
+  for a gradient's stops only, and refuses there already; Shapeland's check is to be added).
+- A build option for tests, off by default, makes per-tile the default, so that the old GPU
+  tests run on both paths. It goes once per-tile is the default.
+- An effect that breaks several limits is refused with the first, in a fixed order. For now:
+  who is told, and why, waits for a model of an application (OQ-116).
+
+## D-188 — The rule on checking input is written down; small rulings kept (2026-12-25)
+
+D-185's rule stands in `CLAUDE.md`, `plan/background.md` and `spinext/README.md`, the last
+two so that it does not depend on one tool (Josh). The fifteen small rulings of the
+walkthrough are kept; the demo's wait for frames with effects is looked at again when it is
+made into a product. The renderer's part of design/025 waits for a recording of real frosted
+glass under per-tile.
+
+## D-189 — Frosted glass reads the scene beyond the screen's edge (2026-12-25)
+
+Kept as built. The layer above is to give the scene content there, such as a background that
+reaches past the screen; Spinext's public documentation says so (`spinext/README.md`, and
+`spinext-effects`' own at its next step). Images of effects beneath the glass: OQ-118.
+
+## D-190 — The CPU tells a producer that its image is free; shared levels stay (2026-12-25)
+
+- design/028's question 3, gone over: option (a) stays. A signal by the GPU is looked into only
+  if profiling shows the wait for the CPU to matter; the note stands in `latch.rs`, and step
+  o3 records the time.
+- design/027 and 032 stay. The unjudged row is timed again under D-166's rule in a long
+  quiet run; nothing waits for it. The README tells the layer above when a path is cheap to
+  zoom.
+
+## D-191 — The full check: the sort's GPU suite when needed, the timing tests once (2026-12-25)
+
+Josh approved both (`spinext/reports/test-reference.md`), about 11 of 36 minutes:
+
+- `spinext-sort`'s GPU suite runs when the crate, the dependencies, the compiler or macOS has
+  changed since it last passed on this machine.
+- `spinext-timing`'s tests run once, with the features; the few that only the default build has
+  run there. Given up: seeing a fault that shows only without the features.
+
+## D-192 — A probe of images against buffers, after per-tile's comparison (2026-12-25)
+
+Approved as a throwaway, nothing merged (OQ-120): a blur with its in-between steps in buffers
+and in textures; a render target in a compressed texture; the window image by the copy and
+drawn straight into. The question stays a topic of its own for the Vulkan and phone versions,
+where bandwidth is scarcer and compute writes lose compression on Mali.
+
+## D-193 — Our stroker: lines for a level, and never a hole (2026-12-25)
+
+Two of the six questions of `research/stroking-findings.md`; the design is still to be written,
+after design/036. Q1 (a): it emits lines at a level's tolerance, without a curve fit; which
+layer knows the level is OQ-121, and the design weighs it. Q2 (a): the swept shape, never a
+hole, and winding 0 or 1 wherever a local rule can give it.
+
+## D-194 — Our own stroker is parked; kurbo stays (2026-12-25)
+
+Josh: the renderer is already being rewritten, so the stroker need not be too. Strokes stay
+with kurbo, with design/036's corner fix and the error split of D-181. What is given up for
+now: kurbo's holes where a stroke is wide against its bend (three of five test shapes), about
+half of the Tiger's edges, some speed, and strokes whose width varies.
+
+Taken up again when one of these comes: a use that wants more expression than SVG-like strokes
+(a width that varies along the line; Josh's first reason for a stroker of ours), a hole seen in
+real art, or strokes that matter in a real application's frame time.
+
+All of this is weighed again when the stroker is taken up, D-193 included: circumstances may
+have changed (Josh). Where it would start: D-193, and the picks for the other questions of
+`research/stroking-findings.md`, which are not decisions: Q3, steps estimated by curve and by
+angle, each checked against G's bound (`spinext/reports/stroke-probe.md`; that bound is not
+fully proved, and the two were not tried together); Q4 (a), through the centre points. OQ-121
+rests with it.
+
+## D-195 — Per-tile is tested by its coverage (2026-12-25)
+
+A renderer that keeps finished coverage and no list of entries is compared with `cpu` by that
+coverage, byte for byte and zero elsewhere, in place of R47's item 2. The exact words for
+`SPEC.md`, with one more sentence for R30, are shown to Josh before per-tile merges. Coverage
+is not stored on disk. What this buys is written for newcomers in `spinext/TESTING.md`;
+diagrams come later (Josh). Also kept: what lies behind a wrong coverage batch counts as lost.
+
+## D-196 — Scrolled content snaps to whole pixels; a memory limit for kept shapes (2026-12-25)
+
+Both above Spinext, which places a shape wherever it is told and does not know what a glyph
+is. Neither is built before per-tile lands.
+1. **Snapping** is the default of whoever turns a scroll offset into positions (the UI toolkit
+   or Shapeland's client library), and an application can turn it off. Everything in one
+   scrolled area snaps by the same amount. **Josh looks at slow scrolling of body text in a
+   window, snapped and not, before the default is settled.** Kept phases between pixels only
+   if he sees jerks.
+2. **A limit in bytes, least recently used first**, in the retention layer, which knows keys and sizes only.
+   The caller says which of its shapes to keep beyond the frame, as text code would for glyphs.
+   First count what a page of Chinese or Japanese needs; the count may show that today's rule
+   (drop what a frame did not use) is enough.
+
+## D-197 — The new coverage rule (rule I) is approved, contingent on its checks (2026-12-25)
+
+Josh looked at the pixels ("Pixels look fine") and approved the rule: its text in `SPEC.md` and
+`COUNTERS.md` and the remade reference images and fixtures, as `spinext/reports/rule-i/`
+on `spinext-rule` lists them (`for-owner.md`, `final-list.md`). It merges into `spinext` as
+design/034's step r5 without another question if both hold:
+1. the Tiger's timing with the faster form (`rule-r4-5`): no `frame_wall` row established more
+   than 1.03 times today's, twice;
+2. the full check on the merged tree.
+If either fails, back to Josh with the numbers.
+
+Told to him with it: per-tile does not strictly need the rule. Under today's rule it draws the
+same pixels but loses its lead on speed (D-109).

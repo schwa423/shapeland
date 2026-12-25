@@ -84,7 +84,12 @@ detail):
   count and emit stages, a 32-bit segment walk.
 - [ ] Per-tile rendering and its coverage rule (design/034, approved, D-156):
   the rule in one merge (r0 to r5), then the path behind a setting (t1 to
-  t10), then one judged comparison (c1).
+  t10), then one judged comparison (c1). Its coverage memory is held in chunks
+  (design/037, approved, D-174), built in the CPU model before t2.
+- [ ] Shapeland draws with Spinext (design/038, approved, D-176): s1 to s3,
+  after the gradients merge.
+- [ ] Spinext copies its render target into Shapeland's window, on the Mac
+  (design/039, approved, D-179): p1 and p2, after design/038's s3.
 - Research: GPU scaling and a per-tile probe (D-92, D-100;
   `research/spinext-gpu-scaling-findings.md`,
   `research/spinext-gpu-scaling-followup.md`); three application
@@ -140,7 +145,7 @@ Goal: make "near-optimal" quantitative.
     - [x] t5 (`spinext-simd` slices; lent threads dropped, D-125)
     - [ ] t6 (report drafted, `spinext/reports/tracing.md`; the cost of a
       traced frame still to be measured)
-    - [x] t7 (GPU stages placed by paired clock readings, D-129)
+    - [x] t7 (GPU stages placed by paired clock readings, D-129; taken out again, D-180)
 - Threshold heuristics and overlapping-rect handling (OQ-6).
 - Culling of subtrees that are fully clipped or otherwise hidden (e.g.
   fully occluded by an opaque layer above) even when internally dirty.
@@ -172,3 +177,23 @@ Goal: make "near-optimal" quantitative.
   Demo idea: text as a 2.5D shadow caster — move the lights around while
   animating text properties (weight/italic first; morphing typefaces would be
   sweet, later).
+- [ ] One pass over designs, SPEC, code and reports that fills the
+  [glossary](glossary.md) and aligns the wording (Josh, 2026-12-25; no date).
+- [ ] After per-tile lands: GPU steps side by side again (D-181, OQ-110).
+- [ ] After per-tile lands: where failure recovery's 0.1 ms of CPU time goes (D-184).
+- [ ] Session layer (M4): checks of client input, refusals told with a reason, the debug
+  pattern, previous content in newly filled shapes (D-185).
+- [ ] Cleanup, first after per-tile lands: one way to allow small pixel differences in tests
+  (OQ-117).
+- [ ] Shapeland's scene layer: backgrounds and scrolled content reach past the screen where
+  frosted glass needs them (D-189).
+- [ ] design/028 step o3, once a real producer exists: record how long a producer waits for
+  the CPU's signal after the GPU is done (D-190).
+- [ ] Shared levels on against off once more under D-166, in a long quiet run (18 min).
+- [ ] After per-tile's comparison: the probe of images against buffers (D-192, OQ-120), before
+  anything is built that draws straight into the window image.
+- [ ] Vulkan and phones: choose image or buffer for the render target, a blur's steps and kept
+  images from timings on the device, compression included (OQ-120).
+- [ ] Documentation for newcomers: diagrams, first for `spinext/TESTING.md` (D-195).
+- [ ] After per-tile lands: a demo of slow scrolling body text, snapped and unsnapped, for Josh
+  to look at; the count for a CJK page (D-196).
