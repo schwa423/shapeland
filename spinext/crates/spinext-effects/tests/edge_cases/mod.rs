@@ -390,7 +390,7 @@ impl Stage {
         };
         let decisions = Decisions {
             nodes: vec![(node.node, Verdict::Drawn)],
-            sessions: Vec::new(),
+            ..Decisions::default()
         };
         let blurs = &mut self.blurs;
         let shown = rig
@@ -828,7 +828,7 @@ pub fn the_allowance_holds(on: &mut dyn Passes, percent: u64) -> Met {
     let mut blurs = Blurs::new(surface, Limits::DEFAULT);
     let charge = |blurs: &Blurs, node: &BlurNode| match &blurs.entries(node)[..] {
         [] => 0,
-        [Entry::Effect(effect)] => effect.bytes,
+        [Entry::Effect(effect)] => effect.charge.bytes(),
         entries => panic!("one blur is one entry, not {entries:?}"),
     };
     let most = frames.iter().flatten().map(|n| charge(&blurs, n)).max();

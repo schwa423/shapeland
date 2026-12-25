@@ -337,9 +337,7 @@ impl Plan<'_> {
 
     /// The scratch it is charged.
     pub(crate) fn scratch(&self) -> u64 {
-        let Regions { input, output, .. } = self.regions;
-        let levels = 4 * (input.area() + output.0.area());
-        blur_charge(&self.regions, self.frame.kernel.level).saturating_sub(levels)
+        blur_charge(&self.regions, self.frame.kernel.level).scratch
     }
 
     /// The bytes of the images of both levels.
@@ -986,7 +984,9 @@ pub(crate) fn entries_of(plans: &[Plan], i: usize) -> Vec<Entry> {
         node: plan.node.node,
         backdrop: matches!(plan.frame.reads, Reads::Backdrop(_)),
         honoured: plan.is_honoured,
-        bytes: blur_charge(&plan.regions, plan.frame.kernel.level),
+        // What no image can hold and no pass can blur is not honoured.
+        within_size: true,
+        charge: blur_charge(&plan.regions, plan.frame.kernel.level),
         inside,
     })]
 }

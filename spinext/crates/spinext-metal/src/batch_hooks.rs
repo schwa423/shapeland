@@ -30,6 +30,7 @@
 
 use objc2::rc::Retained;
 use objc2_metal::{MTLCommandBuffer, MTLCommandEncoder};
+use spinext_core::Error;
 use spinext_core::layout::{BatchItem, Entry, MAX_KEY_CAPACITY, PoolState, RasterHeader};
 use spinext_sort::metal::{IndirectCount, ResultBuffer};
 
@@ -182,14 +183,32 @@ impl MetalRenderer {
     ///
     /// # Panics
     ///
-    /// As a render does, on an internal error.
+    /// Where [`Self::try_flush`] fails, and as a render does, on an
+    /// internal error.
     pub fn flush(&mut self) {
+        let flushed = self.try_flush();
+        self.timeline.or_panic(flushed);
+    }
+
+    /// [`Self::flush`], a failed command buffer an error.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::GpuFailed`] at a failed command buffer, seen here or
+    /// before (design/030); nothing of the pool is then read.
+    ///
+    /// # Panics
+    ///
+    /// As a render does, on an internal error.
+    pub fn try_flush(&mut self) -> Result<(), Error> {
+        self.timeline.check()?;
         let early = self.early_made();
-        if self.flush_queue(None).is_none() && early == 0 {
+        if self.flush_queue(None)?.is_none() && early == 0 {
             self.forget_last_chains();
             self.flush_log = FlushLog::default();
         }
-        self.sync_pool();
+        self.sync_pool()?;
+        Ok(())
     }
 
     /// See [`crate::renderer::testing::Hooks::flush_log`].
@@ -234,7 +253,8 @@ impl MetalRenderer {
 
     /// See [`crate::renderer::testing::Hooks::pool`].
     pub(crate) fn pool(&mut self) -> PoolBuffers {
-        self.wait_flushes();
+        let waited = self.wait_flushes();
+        self.timeline.or_panic(waited);
         self.pool.read_all(self.timeline_completed())
     }
 
@@ -271,7 +291,8 @@ impl MetalRenderer {
     /// See [`crate::renderer::testing::Hooks::force_compaction`].
     pub(crate) fn force_compaction(&mut self) {
         self.flush();
-        self.sync_pool();
+        let synced = self.sync_pool();
+        self.timeline.or_panic(synced);
         let command_buffer = self.kernels.command_buffer();
         let mut created = 0;
         let completed = self.timeline_completed();
@@ -286,7 +307,8 @@ impl MetalRenderer {
     /// See [`crate::renderer::testing::Hooks::flush_no_wait`].
     pub(crate) fn flush_no_wait(&mut self) {
         let early = self.early_made();
-        if self.flush_queue(None).is_none() && early == 0 {
+        let flushed = self.flush_queue(None);
+        if self.timeline.or_panic(flushed).is_none() && early == 0 {
             self.flush_log = FlushLog::default();
         }
     }
@@ -759,7 +781,8 @@ impl MetalRenderer {
     /// See [`crate::renderer::testing::Hooks::time_compaction`].
     pub(crate) fn time_compaction(&mut self) -> f64 {
         self.flush();
-        self.sync_pool();
+        let synced = self.sync_pool();
+        self.timeline.or_panic(synced);
         let command_buffer = self.kernels.command_buffer();
         let mut created = 0;
         let completed = self.timeline_completed();

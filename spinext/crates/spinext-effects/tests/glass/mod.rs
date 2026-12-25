@@ -21,7 +21,8 @@ pub mod cases;
 use std::collections::BTreeMap;
 
 use shapeland_effects::{
-    Conditions, Decisions, Draw, Entry, Limits, NodeId, SessionId, decide, reach, working_level,
+    Conditions, CostLimits, Decisions, Draw, Entry, Limits, NodeId, SessionId, ViewportEntry,
+    decide, reach, working_level,
 };
 use spinext_core::{
     Color, Fill, Frame, GroupClip, Instance, RasterId, Rect, SurfaceSize, Target, TileSize,
@@ -574,6 +575,9 @@ impl Given<'_> {
     }
 }
 
+/// The session that the scene is the content of. The root embeds it.
+pub const SESSION: SessionId = SessionId(1);
+
 /// The surface.
 pub struct GlassDesk {
     pub rig: Rig,
@@ -583,6 +587,8 @@ pub struct GlassDesk {
     pub size: SurfaceSize,
     /// The limits the next frame's verdicts are given by.
     pub limits: Limits,
+    /// The panels that the root lets [`SESSION`] have.
+    panels: u32,
     /// The bytes that all levels and the scratch may have.
     pub room: u64,
     pub target: Target,
@@ -600,6 +606,7 @@ impl GlassDesk {
             anew: Side::new(size),
             size,
             limits: roomy(),
+            panels: 0,
             room: u64::MAX,
             target: Target::filled(size, PAPER),
             table: Table::default(),
@@ -612,11 +619,13 @@ impl GlassDesk {
     /// Lets `n` panels of one size be drawn, whatever that size is.
     ///
     /// **This is the one place where these tests know what the limit is.**
-    /// Today it is a count. Should it become a budget of area, only this
-    /// changes: to `n` times what one panel is charged. The tests that call
-    /// it with less than there are give all panels one size and one sigma.
+    /// It is the count that an embedder names on a viewport: a display has
+    /// none of its own (design/035). Should it become a budget of area, only
+    /// this changes: to `n` times what one panel is charged. The tests that
+    /// call it with less than there are give all panels one size and one
+    /// sigma.
     pub fn room_for(&mut self, n: u32) {
-        self.limits.backdrops = n;
+        self.panels = n;
     }
 
     /// The verdicts on `items` as `side` has them.
@@ -637,7 +646,15 @@ impl GlassDesk {
             omits_effects: false,
         };
         let display = [self.size.width, self.size.height];
-        decide(SessionId(0), &entries, display, conditions, &self.limits)
+        let scene = [Entry::Viewport(ViewportEntry {
+            session: SESSION,
+            limits: CostLimits {
+                backdrops: self.panels,
+                ..CostLimits::default()
+            },
+            inside: entries,
+        })];
+        decide(SessionId(0), &scene, display, conditions, &self.limits)
     }
 
     /// Makes the rasters of `items`, for calls on [`Self::table`].

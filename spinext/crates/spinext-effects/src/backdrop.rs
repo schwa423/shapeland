@@ -174,8 +174,7 @@ pub struct Backdrops {
 
 impl Backdrops {
     /// Holds nothing. Of `limits` only the least sigma is read here: the
-    /// others, the limit on backdrops among them, are the caller's, for
-    /// `decide`.
+    /// others are the caller's, for `decide`.
     pub fn new(surface: SurfaceSize, limits: Limits) -> Self {
         Self {
             blurs: Blurs::new(surface, limits),

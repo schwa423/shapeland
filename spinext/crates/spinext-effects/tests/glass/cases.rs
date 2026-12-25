@@ -10,7 +10,7 @@ use std::ops::Range;
 
 use shapeland_damage::PixelRect;
 use shapeland_effects::{
-    Decisions, Draw, Kernel, Level, Limits, NodeId, Reason, TexelRect as Texels, Verdict,
+    Amount, Decisions, Draw, Kernel, Level, Limits, NodeId, Reason, TexelRect as Texels, Verdict,
     working_level,
 };
 use spinext_core::{
@@ -21,7 +21,7 @@ use spinext_cpu::CpuRenderer;
 use spinext_effects::{BackdropNode, BackdropRegion, Backdrops, Beneath, BlurJob, PassLog};
 use spinext_testkit::rng::Rng;
 
-use super::{Glass, GlassDesk, Item, Levels, Mark, Shape, Soft, glass, mark};
+use super::{Glass, GlassDesk, Item, Levels, Mark, SESSION, Shape, Soft, glass, mark};
 use crate::common::desk::{ALL, PAPER, roomy};
 use crate::common::reference::{PICTURE, Picture, gaussian};
 use crate::common::{Make, Rig, moved, slab};
@@ -268,7 +268,7 @@ pub fn a_root_with_an_effect_is_refused(make: Make) {
     };
     let decisions = Decisions {
         nodes: vec![(NodeId(1000), Verdict::Drawn), (NodeId(5), Verdict::Drawn)],
-        sessions: Vec::new(),
+        ..Decisions::default()
     };
 
     let mut errors = BTreeSet::new();
@@ -324,7 +324,7 @@ pub fn a_root_with_an_effect_is_refused(make: Make) {
 fn verdict(node: u64, verdict: Verdict) -> Decisions {
     Decisions {
         nodes: vec![(NodeId(node), verdict)],
-        sessions: Vec::new(),
+        ..Decisions::default()
     }
 }
 
@@ -1025,7 +1025,7 @@ pub fn over_the_limit(make: Make) {
             let drawn = if want.contains(&node.0) {
                 Verdict::Drawn
             } else {
-                Verdict::FallsBack(Reason::Allowance)
+                Verdict::FallsBack(Reason::Limit(Amount::Backdrops))
             };
             assert_eq!(verdict, drawn, "{node:?}, room for {room}");
         }
@@ -1085,7 +1085,7 @@ pub fn a_fallback_is_no_effect(make: Make) {
     type Set = fn(&mut Glass, &mut Limits);
     let ways: [(&str, Set); 5] = [
         ("no bytes", |_, limits| limits.display_areas = 0),
-        ("no effects", |_, limits| limits.effects = 0),
+        ("no passes", |_, limits| limits.passes = Some(0)),
         ("no depth", |_, limits| limits.depth = 0),
         ("sigma 0.29", |g, _| g.sigma = 0.29),
         ("sigma without measure", |g, _| g.sigma = 1e12),
@@ -1175,8 +1175,11 @@ pub fn charged_and_held_as_a_blur(make: Make) {
         let panel = glass(&mut items, 5).clone();
         let levels = Levels::of(&panel, STAGE);
         let decisions = desk.verdicts(&items);
-        let own = decisions.sessions[0].own;
-        assert_eq!((own.effects, own.bytes), (1, levels.charge()), "{what}");
+        let mut sessions = decisions.sessions.iter();
+        let own = sessions.find(|s| s.session == SESSION).unwrap().own;
+        let one = (1, u64::from(levels.level) + 3, levels.second_render());
+        assert_eq!((own.backdrops, own.passes, own.area), one, "{what}");
+        assert_eq!(own.bytes, levels.charge(), "{what}");
         desk.show(&items, &what);
 
         let round = |from: i32, to: i32| (-(-to).div_euclid(16) - from.div_euclid(16)) as u32 * 16;

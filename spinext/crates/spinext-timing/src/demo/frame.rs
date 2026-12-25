@@ -51,6 +51,7 @@ use spinext_testkit::scene::{FillId, SceneDesc, anchor_fills, from_corpus, map_p
 use spinext_trace::{counter, scope, span};
 
 use super::clip::{self, OVERSIZED_PX, Region};
+use super::loops::LoopCache;
 use super::scenes::{Home, MultiAppKind, stroke_tolerance};
 use super::view::{FrameKind, Guard, RendererKind, View, frame_kind, map_clip, place};
 
@@ -447,12 +448,15 @@ struct Last {
 
 /// The rasters the frames hold, by key, in the retention layer; the
 /// guard rectangle of the last guarded frame; each fill's transformed
-/// control-point box for the last L they were computed under; the last
-/// frame, for a move to shift.
+/// control-point box for the last L they were computed under; the loops
+/// of the clipped fills; the last frame, for a move to shift.
 pub struct RasterCache {
     rasters: Layer<Key, Held>,
     guard: Option<Guard>,
     boxes: Boxes,
+    /// The loops of the fills clipped so far, while the scene is the one
+    /// `resolved` holds.
+    pub(super) loops: LoopCache,
     last: Option<Last>,
     /// The instances' anchors and fills, for the full pass.
     resolved: Resolved,
@@ -469,6 +473,7 @@ impl Default for RasterCache {
             rasters: Layer::new(),
             guard: None,
             boxes: Boxes::default(),
+            loops: LoopCache::default(),
             last: None,
             resolved: Resolved::default(),
             full_only: false,
@@ -484,6 +489,7 @@ impl fmt::Debug for RasterCache {
             .field("rasters", &self.rasters.len())
             .field("guard", &self.guard)
             .field("boxes", &self.boxes)
+            .field("loops", &self.loops)
             .field("last", &self.last)
             .field("full_only", &self.full_only)
             .field("shifted", &self.shifted)
@@ -509,10 +515,11 @@ impl RasterCache {
 
     /// Empties it, returning every raster, for the caller to release
     /// (when the scene's fills are replaced); the guard rectangle, the
-    /// boxes and the last frame go too.
+    /// boxes, the loops and the last frame go too.
     pub fn take_all(&mut self) -> Vec<RasterId> {
         self.guard = None;
         self.boxes = Boxes::default();
+        self.loops.clear();
         self.last = None;
         self.rasters.take_all()
     }
@@ -608,13 +615,14 @@ pub fn build_frame<R: Renderer + ?Sized>(
 /// else made again around it ([`Guard::around`]); an instance whose
 /// fill's transformed control-point box misses G is culled (no raster, no
 /// instance); an oversized fill ([`clip::OVERSIZED_PX`]) meeting G, or
-/// used as a group clip, is clipped to G ([`clip::clip_fill`]) and placed
-/// at G's origin O; every other fill is prepared as [`build_frame`]
-/// prepares it. Group clips are never culled. On an error the cache
-/// (G included) and the renderer are as they were. A move within G
-/// (G not made again) shifts the last frame, as [`build_frame`]'s does:
-/// with L, every phase and G's place relative to the scene unchanged,
-/// every culling and clipping decision is the last frame's.
+/// used as a group clip, is clipped to G ([`clip::clip_fill`], without the
+/// loops that miss G: [`super::loops`]) and placed at G's origin O;
+/// every other fill is prepared as [`build_frame`] prepares it. Group
+/// clips are never culled. On an error the cache (G included) and the
+/// renderer are as they were. A move within G (G not made again) shifts
+/// the last frame, as [`build_frame`]'s does: with L, every phase and G's
+/// place relative to the scene unchanged, every culling and clipping
+/// decision is the last frame's.
 pub fn build_frame_guarded<R: Renderer + ?Sized>(
     scene: &DemoScene,
     view: &View,
@@ -975,6 +983,7 @@ fn full(
         if held.holds(scene) {
             held
         } else {
+            cache.loops.clear();
             Resolved::of(scene)
         }
     };
@@ -1123,18 +1132,14 @@ fn full(
                 let s = view.inverse_linear(p.phase);
                 match clip_at {
                     Some(g) => {
-                        let c = clip::clip_fill(
-                            &f.path,
-                            f.rule,
-                            m,
-                            s,
-                            &Region {
-                                guard: g,
-                                origin,
-                                offset: p.offset,
-                            },
-                        )
-                        .map_err(|e| format!("{what}: clipping {fill}: {e}"))?;
+                        let region = Region {
+                            guard: g,
+                            origin,
+                            offset: p.offset,
+                        };
+                        let near = cache.loops.near(fill, &f.path, m, s, &region);
+                        let c = clip::clip_fill(&near, f.rule, m, s, &region)
+                            .map_err(|e| format!("{what}: clipping {fill}: {e}"))?;
                         let held = Held {
                             clipped: true,
                             shortened: c.shortened,
@@ -1470,6 +1475,26 @@ impl Stage {
     pub fn switch(&mut self, kind: RendererKind) -> Result<(), String> {
         let next = DemoRenderer::new(kind)?;
         self.renderer = next;
+        self.forget();
+        Ok(())
+    }
+
+    /// Makes the renderer as new after a failed command buffer
+    /// (design/030, section 2), and empties the cache as [`Stage::switch`]
+    /// does: every raster, flat path and image it held is gone. Does
+    /// nothing without a failure the renderer has seen.
+    pub fn recover(&mut self) -> Result<(), String> {
+        if let DemoRenderer::Metal(r) = &mut self.renderer
+            && r.failure().is_some()
+        {
+            r.recover().map_err(|e| format!("recover: {e}"))?;
+            self.forget();
+        }
+        Ok(())
+    }
+
+    /// Empties the cache, whose rasters went with their renderer.
+    fn forget(&mut self) {
         self.cache.rasters.forget_all();
         let RasterCache {
             rasters, full_only, ..
@@ -1479,7 +1504,6 @@ impl Stage {
             full_only,
             ..RasterCache::new()
         };
-        Ok(())
     }
 
     /// Releases every raster the cache holds and every flat path its layer

@@ -14,6 +14,8 @@
 //!   the file check, the stroke outlines' levels. Every host.
 //! - `clip` (macOS): the clipper of oversized fills, with its copy of R18
 //!   to R20. Pure: no window, no GPU.
+//! - `loops` (macOS): a box for each closed loop of an oversized fill, so
+//!   that the clipper walks only the loops near the guard rectangle.
 //! - `frame` (macOS): the scene loader's use (tolerance, anchoring), the
 //!   multi-app scenes, the frame builder with culling and clipping against
 //!   the guard rectangle, and the renderers with their rasters
@@ -31,6 +33,8 @@ pub mod clip;
 pub mod frame;
 #[cfg(all(test, target_os = "macos"))]
 mod frame_oracle;
+#[cfg(target_os = "macos")]
+pub mod loops;
 #[cfg(target_os = "macos")]
 pub mod window;
 
