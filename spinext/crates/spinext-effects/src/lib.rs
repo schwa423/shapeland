@@ -17,6 +17,15 @@
 //!   `shapeland-effects`'; here are the images.
 //! - [`Backdrops`]: the effect `BackdropBlur` (step e8), by the same passes.
 //!
+//! **At the screen's edge** a backdrop blurs what lies beyond it too, as far
+//! as `shapeland_effects::reach` of its sigma, so that it neither darkens
+//! there nor smears what moves in. It can only read what the scene has: the
+//! frame's background reaches there by itself, but a shape made as large as
+//! the screen ends at the edge, and the blur then mixes in what is behind
+//! it. So the layer above should let backgrounds and content that scrolls in
+//! reach past the screen by that much. The images of a [`Blurs`]' node or of
+//! a shadow beneath a backdrop are still cut at the edge (D-189, OQ-118).
+//!
 //! What a frame costs (design/035) is told in the records of
 //! `shapeland-effects`. Before it is made: the entries of [`Blurs`] and
 //! [`Backdrops`] hold each node's charge, and `decide` lists what is not
