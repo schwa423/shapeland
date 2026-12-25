@@ -2566,3 +2566,19 @@ Later, if needed: OQ-114, OQ-115.
 Josh acknowledged `cpu1-C` after its investigation (D-170): kept. Recovery from GPU
 failures makes the CPU's work for early batches up to 0.1 ms longer on Paris frames that
 prepare new shapes: accepted, and tracked down after per-tile lands if it is still there.
+
+## D-185 — Client mistakes with images stop at the session layer; the renderer is strict (2026-12-25)
+
+As in Flatland, the layer that talks to clients checks what they send (format, size, part
+shown, changed rectangles) before it is queued, so nothing illegal reaches the renderer.
+What still arrives there wrong is a fault of ours: Spinext refuses the call, and the layer
+above treats that as a bug, not as a client's mistake. For a refused content:
+
+1. The client is told which content and why, apart from one skipped for being late.
+2. The image keeps its previous content, in shapes newly filled with it too.
+3. A debug mode draws a loud pattern in every shape that shows a refused image.
+
+A refused hand-over does not enter the queue, so a wrong changed rectangle cannot hold up
+later ones; the next content is copied whole. design/028's latch keeps its own rule for
+refusals that are nobody's mistake (no memory, a lost GPU), with point 2 added when the
+session layer is built (roadmap M4).

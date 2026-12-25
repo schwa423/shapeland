@@ -181,3 +181,5 @@ Goal: make "near-optimal" quantitative.
   [glossary](glossary.md) and aligns the wording (Josh, 2026-12-25; no date).
 - [ ] After per-tile lands: GPU steps side by side again (D-181, OQ-110).
 - [ ] After per-tile lands: where failure recovery's 0.1 ms of CPU time goes (D-184).
+- [ ] Session layer (M4): checks of client input, refusals told with a reason, the debug
+  pattern, previous content in newly filled shapes (D-185).

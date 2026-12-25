@@ -373,7 +373,7 @@ item when he has gone over it. He may undo any of them.
 - [ ] **To revisit with Josh (D-148):** design/028's give-back from the CPU;
   design/033, less waiting for the GPU, with its test helper; design/027 and
   032 merged on timing alone, one main row never officially judged.
-- [ ] **Images from outside: eight small choices while building (design/028,
+- [x] (D-185) **Images from outside: eight small choices while building (design/028,
       steps o1 and o2, branch `spinext-im`).** The three to look at:
       (a) if a producer names a changed rectangle that lies outside its image,
       later copies of that image are refused too, until the caller says
@@ -397,7 +397,7 @@ item when he has gone over it. He may undo any of them.
       From the recovery itself (g3): the big GPU buffers are used again as
       they are, without being cleared; a picture finished before the failure
       whose own error check nobody had read yet is no longer checked.
-- [ ] **Images from outside: two rulings after the step tests (design/028).**
+- [x] (D-185) **Images from outside: two rulings after the step tests (design/028).**
       (a) If one picture is refused, the image could no longer be moved until
       its producer sent another. Ruled: only the picture itself, the part of it
       shown and its opaque mark wait; moving, scaling and fading go on.
