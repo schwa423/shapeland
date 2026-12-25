@@ -194,3 +194,4 @@ Goal: make "near-optimal" quantitative.
   anything is built that draws straight into the window image.
 - [ ] Vulkan and phones: choose image or buffer for the render target, a blur's steps and kept
   images from timings on the device, compression included (OQ-120).
+- [ ] Documentation for newcomers: diagrams, first for `spinext/TESTING.md` (D-195).

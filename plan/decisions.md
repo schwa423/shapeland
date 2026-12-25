@@ -2664,3 +2664,11 @@ have changed (Josh). Where it would start: D-193, and the picks for the other qu
 angle, each checked against G's bound (`spinext/reports/stroke-probe.md`; that bound is not
 fully proved, and the two were not tried together); Q4 (a), through the centre points. OQ-121
 rests with it.
+
+## D-195 — Per-tile is tested by its coverage (2026-12-25)
+
+A renderer that keeps finished coverage and no list of entries is compared with `cpu` by that
+coverage, byte for byte and zero elsewhere, in place of R47's item 2. The exact words for
+`SPEC.md`, with one more sentence for R30, are shown to Josh before per-tile merges. Coverage
+is not stored on disk. What this buys is written for newcomers in `spinext/TESTING.md`;
+diagrams come later (Josh). Also kept: what lies behind a wrong coverage batch counts as lost.

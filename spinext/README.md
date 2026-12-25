@@ -5,6 +5,7 @@ same pixels on every backend: `cpu` (the simple reference), `simd` and `metal`.
 
 - `SPEC.md`: what is drawn, rule by rule. `COUNTERS.md`: how work is counted. `TRACE.md`:
   the trace.
+- `TESTING.md`: how the pixels are tested, and why coverage is compared by itself.
 - `../design/`: one document for each design; `../plan/`: decisions, open questions, the
   glossary. `PROGRESS.md`: the log of the work.
 
