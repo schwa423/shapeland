@@ -50,7 +50,7 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `spinext-sort` | Its work is merged; one progress note is not | kept as a record | Can be removed |
 | `spinext-cpu2` | More small CPU savings (D-83 item 1, `steps/cpu2.md`) | waiting | Built; each part timed alone in the next quiet run |
 | `spinext-fc` | design/033's first item: shapes reach the GPU while the frame is still being laid out (`steps/fc.md`) | kept as a record | Replaced by `spinext-stream` |
-| `spinext-stream` | design/033's first item on the checked commits (`spinext`, cpu1, tr5, cpu2) | waiting | When Josh approves design/033 and its timing holds; replaces `spinext-fc` |
+| `spinext-stream` | design/033's first item on the checked commits (`spinext`, cpu1, tr5, cpu2) | kept as a record | Dropped by its own rule (D-167) |
 | `probe-run` | Whether a whole moving scene handed over as one list would halve a zooming frame (`steps/run0.md`) | experiment | Never merged |
 | `probe-cover` | How cheap a tile covered by one opaque shape can be (`steps/cov0.md`) | experiment | Never merged |
 | `spinext-fr0` | Timing groups for application windows and cards | merged 2026-12-24 | Can be removed |

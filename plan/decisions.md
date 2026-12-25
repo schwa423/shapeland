@@ -2371,3 +2371,24 @@ step is reverted for it.
 It holds for comparisons started after this decision (15:22 PST): not for
 `loops-1` or `gf-1`. The table shows what the old rule would have said beside
 it. Basis: `research/spinext-drift-guard.md`.
+
+## D-167 — design/033 ends: its first step misses its own rule, the second goes with it (2026-12-24)
+
+By the rule Josh approved with the design (D-148), not by a new decision.
+Step S (shapes sent to the GPU while the frame is still being laid out) was
+to be kept if Paris at 1280 x 800, zooming back in to a held level, became at
+least 2.0 ms shorter. In `fc-S` (16 runs a side) it went from 17.80 to
+16.96 ms, 0.84 less, 1.25 at the far end of the interval. Not merged. Step M
+is dropped with S, as the design says.
+
+- Given up: 4.3 ms on the same frame at 2048 x 2048, and 1.1 to 1.5 ms on
+  steady Paris frames there.
+- Avoided: 7 to 8% more CPU time on steady Paris frames (judged by D-166,
+  one run), and frames that zoom out to a new level 6 to 12 ms longer
+  (withheld by the CPU probe).
+- No sound and small rule was found for sending early only where it helps.
+  What sorts the frames (the GPU being the longer half) is known only from
+  the frame before.
+- The branch `spinext-stream` stays as a record. If per-tile rendering
+  changes how the frame divides between CPU and GPU, M's saving may be asked
+  for again on its own.
