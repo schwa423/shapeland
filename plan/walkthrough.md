@@ -558,7 +558,8 @@ item when he has gone over it. He may undo any of them.
   look at: a tile with more than 2,048 shapes is refused until step t6; a shape with more
   than 4,096 pieces in one tile is found by the CPU first until then, which costs time;
   a setting for spare memory moves pauses for growth earlier and only sometimes makes
-  them fewer; an error in a batch of shapes is told by the next call that looks.
+  them fewer; an error in a batch of shapes is told by the next call that looks. Moved or
+  turned shapes of more than 4,096 pieces are first counted by the CPU as well.
 - [ ] **The coverage rule's third timing compared the wrong pair** (2026-12-25): the
   older build lacked loop skipping. Mine; repeated with the right pair.
 - [ ] **When the coverage memory is full, wait once before refusing** (2026-12-25,
