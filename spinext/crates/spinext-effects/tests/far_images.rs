@@ -54,6 +54,9 @@ fn pixels(rig: &mut Rig, frame: &Frame) -> Vec<u8> {
 /// What a frame shows, and where it may differ from the one before.
 type Shown = (Vec<u8>, Vec<Rect>);
 
+/// Shows a shape at a place, with the damage since the frame before.
+type Show<'a> = &'a mut dyn FnMut(&mut Rig, [i32; 2], &[Rect]) -> Shown;
+
 /// `beneath` with a panel of 60 × 50, whose shape is `clip`, that blurs it by
 /// sigma 5 with what `panels` keeps.
 fn frosted(
@@ -200,7 +203,7 @@ fn a_panel_over_an_image_from_afar() {
 fn comes_and_goes(
     rig: &mut Rig,
     near: [i32; 2],
-    show: &mut dyn FnMut(&mut Rig, [i32; 2], &[Rect]) -> Shown,
+    show: Show<'_>,
     anew: &mut dyn FnMut(&mut Rig, [i32; 2]) -> Vec<u8>,
 ) {
     let [x, y] = near;

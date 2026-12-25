@@ -82,6 +82,9 @@ mod timed {
 
     impl std::error::Error for CostError {}
 
+    /// The timers of one frame in commit order. `None` for what nobody named.
+    type Timers<T> = Vec<(Option<Timed>, T)>;
+
     /// The timers of the frames asked for, oldest first: of the one being
     /// made, and of those that are made and wait for the GPU. Without a frame
     /// asked for it holds nothing.
@@ -94,7 +97,7 @@ mod timed {
     #[derive(Debug)]
     pub(crate) struct FrameTimers<T> {
         open: Option<OpenFrame<T>>,
-        waiting: VecDeque<(FrameCost, Vec<(Option<Timed>, T)>)>,
+        waiting: VecDeque<(FrameCost, Timers<T>)>,
     }
 
     /// The frame being made.
@@ -103,8 +106,7 @@ mod timed {
         frame: u64,
         /// What the renders and the blurs from here on are of.
         effect: Option<Effect>,
-        /// In commit order. `None` for what nobody named.
-        timers: Vec<(Option<Timed>, T)>,
+        timers: Timers<T>,
     }
 
     #[derive(Clone, Copy, Debug)]
@@ -216,7 +218,7 @@ mod timed {
         /// the same call would be lost, and they are told once only.
         pub fn take(&mut self) -> Result<Vec<FrameCost>, CostError> {
             let mut known = Vec::new();
-            while let Some((cost, timers)) = self.waiting.front() {
+            while let Some((_, timers)) = self.waiting.front() {
                 let times = times(timers);
                 match times {
                     Ok(None) => break,

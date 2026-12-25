@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use cost_world::{Call, Recorder, SHADES, Shared, World};
 use shapeland_effects::{FrameCost, PassSeconds, Timed, Times};
-use spinext_effects::{MetalPasses, PassKind, Passes};
+use spinext_effects::{MetalPasses, PassKind};
 use spinext_metal::renderer::MetalRenderer;
 use spinext_metal::renderer::testing::Hooks;
 use spinext_testkit::rng::Rng;

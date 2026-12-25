@@ -11,7 +11,7 @@ use cost_scene::{BLUR, BLURS, PANEL, PANELS, Scene, blur_node, panel_node};
 use shapeland_effects::{Amount, Entry, Limits, NodeId, NodeWork, Reason, SessionId};
 use spinext_core::{RasterId, Rect, SurfaceSize};
 use spinext_cpu::CpuRenderer;
-use spinext_effects::{Backdrops, Blurs, CpuPasses, Passes};
+use spinext_effects::{Backdrops, Blurs, CpuPasses};
 
 /// The two nodes and their sessions.
 const NODES: [(NodeId, SessionId); 2] = [(BLUR, BLURS), (PANEL, PANELS)];
