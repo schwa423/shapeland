@@ -949,6 +949,11 @@ section.
   pixels in a row show and ten scattered ones do not; who may raise a
   budget; budgets a GPU family. Near OQ-55, OQ-61 and SPEC section 7.
   Status: **Open**.
+  Counted 2026-12-24 (`spinext/reports/pixel-differences.md`): stored exactly,
+  the differences float rounding makes take 149 bytes for all 769 goldens; a
+  stored histogram compared for equality catches an edge moved by 1/32 pixel
+  as nearly always as a hash; as limits, histograms work for rounding and not
+  for a change of rule. No second GPU was at hand.
 - **OQ-63 — Should a path carry the fact that it has no curves?** Josh,
   2026-12-23, on design/027: if the API lets a path say so, an on-disk
   form can record it, an import can skip work, and the file can be more
