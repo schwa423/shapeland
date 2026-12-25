@@ -544,3 +544,7 @@ item when he has gone over it. He may undo any of them.
   `spinext/reports/paints-for-owner.md`): the text of the two new rules, two
   departures from design/029, and four small test edits outside its list. Asked
   after the new coverage rule has merged.
+- [ ] **design/039, Spinext puts its own picture in Shapeland's window**
+  (2026-12-24, draft, reviewed and revised): seven picks, approval for steps p1 and
+  p2 on macOS. Drawing straight into the window's image is described there and asked
+  later, after the per-tile decision.
