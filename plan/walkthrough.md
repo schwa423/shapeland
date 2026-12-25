@@ -505,3 +505,15 @@ item when he has gone over it. He may undo any of them.
   (2026-12-24, `demo/window.rs`): both had changed the demo's frame of effects.
   It now waits so that a failure is reported, presents only a good frame, and
   shows costs beside it; after a recovery the old costs are forgotten.
+- [ ] **`cpu1-C` investigated** (2026-12-24, D-170; `reports/cpu1-c-investigated.md`):
+  no clear winner before one more run. The two slower rows give no reason to drop
+  it. But ten frames that prepare nothing read about 0.1 ms slower both times,
+  perhaps from how the program is laid out in memory. Tonight: today's Spinext
+  against itself with only this step taken out. Fixed before the run: at least 8 of
+  those 10 rows higher in `frame_cpu` with the step, by a median above 0.05 ms,
+  means drop. It stays in meanwhile.
+- [ ] **A figure in design/029 is not general** (2026-12-24, found by a test
+  author): nine uneven stops with a gap of 0.0012 were said to be within 1.1 levels
+  at 2,000 px. That holds for some sets; right beside such a gap a correct ramp can
+  be 7 to 13 levels off, on one to three pixels. The tests hold what is true in
+  general: 1.06 levels everywhere else. The approved text is not edited.

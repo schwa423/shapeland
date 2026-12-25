@@ -63,6 +63,7 @@ measured, may never merge); **parked** (stopped, may be taken up again);
 | `probe-chunks` | Count: working on only the part of a large outline in view (OQ-89) | active experiment | Never: a probe |
 | `spinext-e8` | Frosted glass and the cards' animations (design/022, step e8) | merged 2026-12-24 | Can be removed |
 | `probe-clk` | Whether the time of a frame's first commit sets the GPU's clock (`steps/clk.md`) | parked | Never merged |
+| `probe-no-c` | Today's Spinext without the saving `cpu1-C`, for one comparison (D-170) | experiment | Never merges; remove after the run |
 
 ## Folders without a branch
 
