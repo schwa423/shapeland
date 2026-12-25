@@ -553,3 +553,11 @@ item when he has gone over it. He may undo any of them.
   (2026-12-24, draft, reviewed and revised): seven picks, approval for steps p1 and
   p2 on macOS. Drawing straight into the window's image is described there and asked
   later, after the per-tile decision.
+- [ ] **Per-tile's build steps t2 to t4: rulings made while building** (2026-12-25,
+  branches `spinext-pt3`, `spinext-pt4`; `spinext/steps/pt3.md`, `pt4.md`). The ones to
+  look at: a tile with more than 2,048 shapes is refused until step t6; a shape with more
+  than 4,096 pieces in one tile is found by the CPU first until then, which costs time;
+  a setting for spare memory moves pauses for growth earlier and only sometimes makes
+  them fewer; an error in a batch of shapes is told by the next call that looks.
+- [ ] **The coverage rule's third timing compared the wrong pair** (2026-12-25): the
+  older build lacked loop skipping. Mine; repeated with the right pair.
