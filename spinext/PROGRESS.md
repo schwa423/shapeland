@@ -1411,3 +1411,4 @@ them are in the log below (search for "S2").
 - 2026-12-24 22:35 PST: D-177: chunks stay at 64 KB, compared again once per-tile can be timed.
 - 2026-12-24 22:39 PST: per-tile's raster part is written for the GPU (`spinext-pt2`, ed22ca0d: 11 kernels, 14 dispatches a chain), never compiled; reviewed by reading before its first run.
 - 2026-12-24 22:48 PST: per-tile's raster part reviewed by reading: no unbounded loop, no access outside a buffer, no byte that differs from the model. To fix: two tests that cannot fail as meant, and a chain after a short one that would pass the short test (in the model too; cannot happen while every chain is waited for).
+- 2026-12-24 22:52 PST: per-tile's raster part: review findings fixed (dd72229d), tests tightened, two short chains and a full pool added (d8915f69). Ready to be compiled when the timing ends.
