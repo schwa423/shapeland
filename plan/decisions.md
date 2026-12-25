@@ -2543,3 +2543,12 @@ OQ-110. Another split of the allowed error between kurbo's curve fitting and our
 flattening (20 to 43% less stroke time on Tiger, 9 to 14% more edges, slightly other
 pixels; `spinext/reports/stroke-probe.md`) is built with design/036's step s3, whose
 reference images are remade anyway, and kept only if whole frames get faster.
+
+## D-182 — Per-tile's pool is one buffer on the Mac; a shape's work is limited (2026-12-25)
+
+One large buffer that is copied when it grows, for now (choosing among eight cost 4 to 10%
+of making coverage); several stay built for phones. A pool that gets its memory by the
+page is looked into (OQ-113), and with it Metal 4's queue (`research/spinext-metal4.md`),
+not before per-tile's comparison. A single shape estimated at more than about 1 s of GPU
+time is refused before anything is drawn, one more of the "absurd refusals"; the figure is
+timed before per-tile merges.

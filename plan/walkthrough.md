@@ -565,14 +565,14 @@ item when he has gone over it. He may undo any of them.
   `spinext-pt4`): design/037 lets a batch of shapes be refused while the GPU still works
   on earlier ones, so the same scene could pass or fail by timing. Ruled: wait for the
   GPU once, and only where that can make room; otherwise the answer is the same error.
-- [ ] **Per-tile's coverage memory is one large buffer on the Mac, not up to eight**
+- [x] (D-182) **Per-tile's coverage memory is one large buffer on the Mac, not up to eight**
   (2026-12-25, by design/037's own rule). Josh's chunks cost nothing measurable, even in
   random order; choosing among several buffers cost 4 to 10% of making coverage and up to
   8% of drawing Paris. Growing then copies the buffer. It grows at most once for each batch
   of shapes, in steps of a sixteenth, so that slow growth does not copy it every frame. One
   batch may ask for at most 2 GB by its upper bounds; more is refused and must be split. Several buffers stay built and
   tested for phones that limit a buffer to 128 MB.
-- [ ] **A limit on the work of one shape in per-tile** (2026-12-25, `spinext-pt6`): a
+- [x] (D-182) **A limit on the work of one shape in per-tile** (2026-12-25, `spinext-pt6`): a
   shape that would take more than about 1 s of GPU time by itself is refused before
   anything is drawn (about 500 million steps; the whole Tiger as one shape over the
   largest allowed box is 38 million). The CPU renderers do draw such a shape. The figure
