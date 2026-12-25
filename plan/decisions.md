@@ -2513,3 +2513,14 @@ as he decides them, and one pass over all documents and code later. First entrie
 image** for Metal's drawable and Vulkan's swapchain image, and **draw** and **copy** for
 the two steps. design/039 (a draft) is brought into line now; approved documents wait
 for the later pass.
+
+## D-179 — design/039 approved: Spinext copies its render target into the window (2026-12-25)
+
+Josh approved picks 1 to 7 and steps p1 and p2, on macOS, after design/038's s3. Spinext
+draws into one render target, and a copy on the same GPU queue takes it to the window
+image, with no wait on the CPU and up to two frames in flight. The whole window is copied
+each frame on macOS, where a window image's age is unknown. After a GPU failure up to two
+bad frames may show before a full redraw. While the window is hidden nothing is drawn: the
+changed areas are gathered, and the next visible frame draws the current scene in them.
+Not covered: drawing straight into the window image (picks 8 to 11, d0), Vulkan, a display
+link in Shapeland.

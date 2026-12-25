@@ -1284,3 +1284,7 @@ section.
   barriers of our own in place of the tracking. Steps side by side saved 8% in one probe
   (`research/spinext-overlap.md` has the bounds within a frame). No use case asks for it
   yet; the likeliest is a zoom that makes much new coverage while the GPU is the limit.
+- **OQ-111** Shapeland's frame timing: a render thread, a display link and a scheduler of
+  its own (design/039). Until then a late frame is not noticed.
+- **OQ-112** Should Spinext's CPU renderers use design/039's copy as well, in place of
+  wgpu's upload (design/039)?

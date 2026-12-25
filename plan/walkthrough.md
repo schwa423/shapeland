@@ -549,10 +549,9 @@ item when he has gone over it. He may undo any of them.
   `spinext/reports/paints-for-owner.md`): the text of the two new rules, two
   departures from design/029, and four small test edits outside its list. Asked
   after the new coverage rule has merged.
-- [ ] **design/039, Spinext puts its own picture in Shapeland's window**
-  (2026-12-24, draft, reviewed and revised): seven picks, approval for steps p1 and
-  p2 on macOS. Drawing straight into the window's image is described there and asked
-  later, after the per-tile decision.
+- [x] **design/039, Spinext copies its render target into Shapeland's window**: all
+  seven picks gone through and approved 2026-12-25 (D-179), p1 and p2 on macOS.
+  Drawing straight into the window image: asked later, after the per-tile decision.
 - [ ] **Per-tile's build steps t2 to t4: rulings made while building** (2026-12-25,
   branches `spinext-pt3`, `spinext-pt4`; `spinext/steps/pt3.md`, `pt4.md`). The ones to
   look at: a tile with more than 2,048 shapes is refused until step t6; a shape with more

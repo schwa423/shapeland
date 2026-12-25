@@ -1,5 +1,5 @@
 # 039 — Spinext copies its render target into the window
-Status: Draft
+Status: Approved (2026-12-25, D-179), picks 1 to 7, steps p1 and p2
 Answers: D-37 items 3 and 4; the render-target half of OQ-24. Bears on OQ-36.
 Basis: D-172, D-175, D-176; design/038 section 8.
 
@@ -34,7 +34,7 @@ For approval now, macOS only:
 | 4 (answered) | Frames in flight (D-37 item 3) | one render target; up to two frames in flight, two sets of the lists the CPU writes | one queue: a render target a slot gains nothing |
 | 5 (answered) | Damage (D-37 item 4) | age unknown: the window's whole area. Age known: the tiles damaged since that image was drawn. The parameter stays | 66 to 81 µs [M, raw]; a port needs the union |
 | 6 (answered) | A lost GPU | `FrameError::Lost` from `draw`; recover; a full frame; `Lost` again, and a new try next frame, if recovery fails | design/030; up to two bad frames may have been shown [N] |
-| 7 | Skipped | nothing drawn; the damage is held for the next frame | no GPU work, and no hang, for a hidden window |
+| 7 (answered) | Skipped | nothing drawn; the damage is held for the next frame | no GPU work, and no hang, for a hidden window |
 
 Section 8 describes the direct form, with picks 8 to 11 of its own,
 for a later approval after the per-tile decision.
