@@ -163,8 +163,9 @@ fn is_met(kept: u32, left_out: u32) {
 /// where the shape is past any limit already as it is given. The same for a
 /// blur that falls back, whose content is drawn on the surface.
 ///
-/// Catches: the offset in the input not looked at; one at the limit taken
-/// for one past it; one axis or one sign left out.
+/// Catches: the offset in the input not looked at; one axis or one sign left
+/// out. A shape at the limit taken for one past it changes no pixel; the unit
+/// test of a moved frame looks at the offsets.
 #[test]
 fn far_shapes_in_a_blur() {
     let mut rig = cpu();
