@@ -59,3 +59,17 @@ named, that adds the eighth page.
 Rules: `o1.md` "Rules"; "Kernel safety" of `g3.md`; `pt0k.md`'s last section. No commit but
 `wip` on your branch, by path. Hand back: files, cases, what the designs left unclear (with
 the reading you took), mutations expected.
+
+## After the review of the code (for the tests' author, second round)
+
+1. The growth and slot-word cases use many copies of one shape, so a chunk or words mixed
+   up between equal shapes leave the same bytes. Give each raster its own content (a phase
+   for `dots`, a shift for `diamond`), and assert after each step that no two live rasters'
+   slot words name the same block (the builder's hook gives the places).
+2. Refused, then tried again at once: `rasterize_all(five)` refused at the fifth, then
+   `rasterize_all(four)` passes, chains held or not; a scene that cannot fit is refused
+   without a wait. `pool/full` case 2 changes with the ruling (wait once if it can help).
+3. The `invariant` script with nothing held back, bytes compared only.
+4. The renderer's own commit rule: 200 single `rasterize` calls without a split,
+   `queued_fills()` stays below 64, then a frame. More than 64 command buffers in one call.
+5. `ready_at` after a word move. Drop with three chains held, then a new renderer draws.
