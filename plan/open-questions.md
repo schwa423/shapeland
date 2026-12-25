@@ -1346,4 +1346,8 @@ section.
   today `effects.metal` reads half floats from a buffer one by one. The steps share one
   reused scratch, so a texture there costs no fitting into gaps; and a blur may already differ
   by a level between CPU and GPU, so a sampler's weights are allowed. Probe: the same blur both
-  ways, throwaway, after per-tile's comparison; again on the first Vulkan device.
+  ways, throwaway, after per-tile's comparison; again on the first Vulkan device. Bandwidth is
+  the other reason (Josh): only a texture can be compressed without loss by the driver, and a
+  buffer never is. That concerns the render target and large kept images most, and phones more
+  than this Mac. By Arm's guide compression on Mali is lost where compute writes an image, so
+  there it would also ask for the pass to be a render pass.
