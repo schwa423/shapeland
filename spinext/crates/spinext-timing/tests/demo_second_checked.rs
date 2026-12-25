@@ -16,12 +16,13 @@
 //! - `checked_frames_as_recorded`: at levels kept 1 and 2, `cpu`, `simd`
 //!   at all threads and `simd` at 1 thread give at every frame the
 //!   level by hand, byte-equal frames and equal `SecondBuilt`; each
-//!   frame's FNV-1a hash and `SecondBuilt` equal those recorded here
-//!   from the demo at `78cc801` (before h2), through the same public
-//!   surface.
+//!   frame's FNV-1a hash and `SecondBuilt` equal those recorded here:
+//!   `SecondBuilt` from the demo at `78cc801` (before h2), through the
+//!   same public surface; the hashes from `cpu`'s frames on the coverage
+//!   rule of design/034 (SPEC R24 to R26), which moves slanted edges and
+//!   none of the counts.
 //!
-//! The recorded values hold before h2 as after it, so the test is not
-//! ignored: it guards h2's change to the demo. `gpu_demo_second_checked.rs`
+//! The test guards h2's change to the demo. `gpu_demo_second_checked.rs`
 //! is its `metal` twin.
 
 #![cfg(target_os = "macos")]
@@ -72,26 +73,28 @@ const LEVELS: [f64; 7] = [2.0, 2.0, 8.0, 8.0, 2.0, 8.0, 8.0];
 /// level 8) are the same bytes.
 type Recorded = (u64, f64, [usize; 6], u64);
 
-/// The frames at levels kept 1, recorded at `78cc801`.
+/// The frames at levels kept 1: the hashes of `cpu`'s frames on
+/// design/034's rule, the rest recorded at `78cc801`.
 const RECORDED_KEPT_1: [Recorded; 7] = [
-    (18066186131386440879, 2.0, [8, 298, 0, 8, 0, 8], 2424),
-    (11620226598480457163, 2.0, [8, 298, 0, 0, 0, 8], 2424),
-    (16444491711188835935, 8.0, [8, 547, 0, 8, 8, 8], 4416),
-    (13943761934717085805, 8.0, [8, 547, 0, 0, 0, 8], 4416),
-    (11620226598480457163, 2.0, [8, 298, 0, 8, 8, 8], 2424),
-    (16444491711188835935, 8.0, [8, 547, 0, 8, 8, 8], 4416),
-    (12453844641595189039, 8.0, [8, 547, 0, 0, 0, 8], 4416),
+    (8948152216114287054, 2.0, [8, 298, 0, 8, 0, 8], 2424),
+    (4888044484634478009, 2.0, [8, 298, 0, 0, 0, 8], 2424),
+    (8050976760751965619, 8.0, [8, 547, 0, 8, 8, 8], 4416),
+    (6706897715846536247, 8.0, [8, 547, 0, 0, 0, 8], 4416),
+    (4888044484634478009, 2.0, [8, 298, 0, 8, 8, 8], 2424),
+    (8050976760751965619, 8.0, [8, 547, 0, 8, 8, 8], 4416),
+    (17551244940191926055, 8.0, [8, 547, 0, 0, 0, 8], 4416),
 ];
 
-/// The frames at levels kept 2, recorded at `78cc801`.
+/// The frames at levels kept 2: as [`RECORDED_KEPT_1`]. The hashes are the
+/// same, since the levels are.
 const RECORDED_KEPT_2: [Recorded; 7] = [
-    (18066186131386440879, 2.0, [8, 298, 0, 8, 0, 8], 2424),
-    (11620226598480457163, 2.0, [8, 298, 0, 0, 0, 8], 2424),
-    (16444491711188835935, 8.0, [8, 547, 0, 8, 0, 16], 6840),
-    (13943761934717085805, 8.0, [8, 547, 0, 0, 0, 16], 6840),
-    (11620226598480457163, 2.0, [8, 298, 0, 0, 0, 16], 6840),
-    (16444491711188835935, 8.0, [8, 547, 0, 0, 0, 16], 6840),
-    (12453844641595189039, 8.0, [8, 547, 0, 0, 0, 16], 6840),
+    (8948152216114287054, 2.0, [8, 298, 0, 8, 0, 8], 2424),
+    (4888044484634478009, 2.0, [8, 298, 0, 0, 0, 8], 2424),
+    (8050976760751965619, 8.0, [8, 547, 0, 8, 0, 16], 6840),
+    (6706897715846536247, 8.0, [8, 547, 0, 0, 0, 16], 6840),
+    (4888044484634478009, 2.0, [8, 298, 0, 0, 0, 16], 6840),
+    (8050976760751965619, 8.0, [8, 547, 0, 0, 0, 16], 6840),
+    (17551244940191926055, 8.0, [8, 547, 0, 0, 0, 16], 6840),
 ];
 
 fn snippet() -> DemoScene {
@@ -168,8 +171,8 @@ fn run(kept: u8) -> Vec<Recorded> {
     out
 }
 
-/// The frames and counts at levels kept 1 and 2 as recorded before h2,
-/// equal on `cpu` and `simd`.
+/// The frames and counts at levels kept 1 and 2 as recorded, equal on
+/// `cpu` and `simd`.
 ///
 /// Mutations caught: the demo's checked requests refusing a path the
 /// unchecked ones accepted (the witness's level not the frame's: a

@@ -485,7 +485,9 @@ fn for_each_column(xl: i32, xr: i32, h: i32, mut emit: impl FnMut(i32, i32, i32)
         emit(i, 0, 2 * SUB * h - (after - before));
         before = after;
     }
-    // Column r − 1.
+    // Column r − 1, whose pair is often (0, 0). Passing that on would change
+    // no raster value and no pixel: the test only avoids storing a tile that
+    // holds nothing else.
     let after = h * w + 2 * h * (SUB * i + SUB - xr);
     let area = 2 * SUB * h - (after - before);
     if area != 0 {
