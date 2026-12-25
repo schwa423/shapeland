@@ -260,9 +260,15 @@ fn check(s: &Segment) -> bool {
     let mut whole = Vec::new();
     segment_pieces(s, |i, j, c, a| whole.push((i, j, c, a)));
     // The bound, the box and the ranges of the key's fields.
-    let bound = crate::raster::piece_bound(s);
-    assert!(whole.len() as u64 <= bound, "{s:?}: {bound}");
+    // The bound is `segment_pieces`' own statement, not
+    // `raster::piece_bound()`: that module is built for macOS alone.
     let (x0, y0, x1, y1) = ends(s);
+    let bound = if y0 == y1 {
+        0
+    } else {
+        1 + lines_of(y0, y1).count + lines_of(x0, x1).count
+    };
+    assert!(whole.len() as u64 <= bound, "{s:?}: {bound}");
     let within =
         |v: i64, a: i64, b: i64| (a.min(b).div_euclid(32)..=a.max(b).div_euclid(32)).contains(&v);
     for &(i, j, c, a) in &whole {
